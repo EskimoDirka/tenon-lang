@@ -479,6 +479,19 @@ fn linked_folders_have_one_issuer() {
     assert!(log.contains("\"sig\""), "{log}");
 }
 
+/// The real programs folder names one valid issuer, so bare names cannot write there.
+#[test]
+fn programs_have_an_issuer() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let issuer = tenon::keys::issuer_for(&root.join("programs/new.tn")).unwrap();
+    let file = std::fs::read_to_string(root.join("programs").join(TRUST_FILE)).unwrap();
+    assert_eq!(issuer, Some(file.trim_end().to_string()));
+    let d = Dir::new("programs", "");
+    std::fs::write(d.0.join(TRUST_FILE), file).unwrap();
+    let (x, j) = d.tenon("edit copy --as ann --base new --why x", &sample("copy"));
+    assert!(x == 1 && has(&j, "E-APPROVAL") && !d.file().exists(), "{j}");
+}
+
 /// The commands that agents use to get a key.
 #[test]
 fn key_commands() {
