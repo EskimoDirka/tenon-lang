@@ -161,7 +161,8 @@ fn show(file: &str, block: Option<&str>, header: bool) {
 
 fn review(file: &str) {
     let (src, log) = load(file);
-    let J::Obj(kv) = edit::open_items(&parsed(&src), &log.unwrap_or_default()) else { unreachable!() };
+    let blocks = if src.is_empty() { vec![] } else { parsed(&src) };
+    let J::Obj(kv) = edit::open_items(&blocks, &log.unwrap_or_default()) else { unreachable!() };
     answer(true, kv.iter().map(|(k, v)| (k.as_str(), v.clone())).collect())
 }
 

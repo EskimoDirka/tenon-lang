@@ -123,6 +123,13 @@ fn long_loops_can_still_be_proven() {
     let r = &c.reports[0];
     assert!(r.tests.as_ref().unwrap().unfinished > 0);
     assert!(r.mutants.as_ref().unwrap().caught > 10);
+
+    // Losing L2 must not claim tests that did not finish.
+    let d = Dir::new("long", t);
+    let (x, j) = d.tenon("challenge t --as eve --why zero-is-valid n=0", "");
+    assert_eq!(x, 0, "{j}");
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 1 && has(&j, "C-CHALLENGED") && has(&j, "\"level\":\"L0\""), "{j}");
 }
 
 /// Inputs that `need` almost rules out are too few to count as tests.
@@ -181,6 +188,9 @@ fn loose_is_strong_only_with_approval() {
     let (x, j) = d.tenon("edit copy_into --as ann --base new --why tail-is-scratch", &src);
     assert!(x == 1 && has(&j, "\"applied\":false,\"proposal\":1"), "{j}");
     assert!(!d.file().exists());
+    let (x, j) = d.tenon("review", "");
+    assert!(x == 0 && has(&j, "\"why\":\"tail-is-scratch\"") && has(&j, "\"stale\":false"), "{j}");
+    assert_eq!(d.tenon("check", "").0, 1, "nothing to accept yet");
     for who in ["ann", "-"] {
         let (x, j) = d.tenon(&format!("approve 1 --as {who} --why ok"), "");
         assert!(x == 1 && has(&j, "E-APPROVAL"), "{j}");

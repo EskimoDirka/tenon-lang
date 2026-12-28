@@ -47,7 +47,11 @@ pub fn snapshot(file: &Path) -> Result<(String, Option<State>), Refusal> {
             lock(&f, libc::LOCK_SH, &log)?;
             let mut t = String::new();
             io(f.read_to_string(&mut t), &log)?;
-            let src = io(std::fs::read_to_string(file), file)?;
+            let src = match std::fs::read_to_string(file) {
+                // The first block of a new file can still wait for approval.
+                Err(e) if e.kind() == ErrorKind::NotFound && !t.is_empty() => String::new(),
+                r => io(r, file)?,
+            };
             // A refused first change can leave an empty log behind.
             Ok((src, if t.is_empty() { None } else { Some(State::read(&t)?) }))
         }

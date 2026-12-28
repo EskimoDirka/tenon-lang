@@ -77,6 +77,8 @@ pub struct Report {
     /// strong, weak, vacuous, undefined, unknown, or null if not reached
     pub contract: Option<&'static str>,
     pub tests: Option<Tests>,
+    /// The generated tests meet the rules for L1, whatever `level` says.
+    pub tested: bool,
     pub mutants: Option<Score>,
     pub problems: Vec<Problem>,
 }
@@ -134,6 +136,7 @@ fn run_tests(b: &Block, i: &Inputs, o: &Opts, r: &mut Report) {
     }
     let enough = t.passed >= MIN_TESTS || (b.ins.is_empty() && t.passed > 0);
     if t.failed.is_none() && t.unfinished == 0 && enough {
+        r.tested = true;
         r.level = r.level.max(Level::Tested);
     }
     let broken = t.failed.clone();
@@ -171,6 +174,7 @@ fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
         level: Level::None,
         contract: None,
         tests: None,
+        tested: false,
         mutants: None,
         problems: vec![],
     };
@@ -636,7 +640,7 @@ pub struct Logged<'a> {
 /// What the approval log says about these headers (SPEC section 9).
 fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, errors: &mut Vec<Problem>) {
     let cap = |r: &mut Report, p: Problem| {
-        r.level = if r.level == Level::Proven { Level::Tested } else { r.level };
+        r.level = r.level.min(if r.tested { Level::Tested } else { Level::Safe });
         r.problems.push(p);
     };
     let Some(Logged { log, whole }) = logged else {
