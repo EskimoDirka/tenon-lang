@@ -185,24 +185,25 @@ class Tenon(Lang):
 
 class Zero(Lang):
     file = "solution.hex"
-    helpers = ("index", "slice", "search", "lint", "lint-offsets", "offset", "fmt")
+    helpers = ("help", "index", "slice", "search", "lint", "lint-offsets", "offset", "fmt")
     CALLER_SAVED = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]
     note = (
-        "Write the solution as x86-64 machine code for Zero, whose agent guide and verifier documentation are above. Submit one "
+        "Write the solution as x86-64 machine code for Zero, whose short guide is above. Submit one "
         "routine as a `.hex` file: a line per instruction, `offset: bytes ; comment`. Arguments and return value are in the "
         "registers listed below. It is accepted when `zero verify-leaf --profile zerolang-func-v2 --contract contract.json` "
         "says `verified`, and the examples pass. The contract is given below; its code digest and size are filled in for you. "
-        "It lets you overwrite any caller-saved register. Zero's catalog, projects and calls are not available in this task."
+        "It lets you overwrite any caller-saved register. Zero's catalog, projects and calls are not available in this task. "
+        "`zero fmt` runs on every submission before the check."
     )
-    helper_note = "`helper` runs these `zero` commands on your last submission, with FILE for its name: " + ", ".join(helpers) + "."
-    DOCS = [
-        "skills/zerolang/SKILL.md",
-        "skills/zerolang/references/targets.md",
-        "skills/zerolang/references/errors.md",
-        "docs/content/docs/verifier/proof-core.mdx",
-        "docs/content/docs/verifier/isa-and-decoders.mdx",
-        "docs/content/docs/catalog/contracts.mdx",
-    ]
+    helper_note = "`helper` runs these `zero` commands on your last submission, with FILE for its name: " + ", ".join(helpers[1:]) + ". `helper help TOPIC` works at any time."
+    DOCS = {
+        "guide": "skills/zerolang/SKILL.md",
+        "targets": "skills/zerolang/references/targets.md",
+        "errors": "skills/zerolang/references/errors.md",
+        "proofs": "docs/content/docs/verifier/proof-core.mdx",
+        "isa": "docs/content/docs/verifier/isa-and-decoders.mdx",
+        "contracts": "docs/content/docs/catalog/contracts.mdx",
+    }
 
     def contract(self, task, code):
         lengths = {}
@@ -259,7 +260,13 @@ class Zero(Lang):
         return f"{regs}\n\ncontract.json:\n{json.dumps(self.contract(task, b''), separators=(',', ':'))}\n"
 
     def reference(self):
-        return "\n\n".join(f"<!-- {f} -->\n" + strip_figures((ZERO / f).read_text()) for f in self.DOCS)
+        """Ours, as short as Tenon's. Zero's own documents, which the pilots gave in full, are behind `help`."""
+        return (HERE / "ZERO.md").read_text()
+
+    def help(self, topic):
+        if topic not in self.DOCS:
+            return "the topics are: " + ", ".join(self.DOCS)
+        return strip_figures((ZERO / self.DOCS[topic]).read_text())
 
     def code(self, d):
         out = b""
@@ -275,6 +282,7 @@ class Zero(Lang):
         return sh([NODE, ZERO / "src/cli.ts", *args], d)
 
     def check(self, task, d):
+        self.zero(d, "fmt", "--file", self.file)
         code = self.code(d) or b""  # if we cannot read it, Zero says why
         (d / "contract.json").write_text(json.dumps(self.contract(task, code)))
         status, out = self.zero(d, "verify-leaf", "--profile", "zerolang-func-v2", "--file", self.file, "--contract", "contract.json")
@@ -287,6 +295,8 @@ class Zero(Lang):
         return ("bytes", code) if code else None
 
     def helper(self, task, d, args):
+        if args[0] == "help":
+            return 0, self.help(*args[1:2]) if args[1:] else self.reference()
         return self.zero(d, *[self.file if a == "FILE" else a for a in args])
 
 

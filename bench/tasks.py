@@ -643,3 +643,263 @@ task(
 
 HARDER = ["delete_range", "insert_sorted", "copy_line", "three_fields"]
 PILOT = ["insert_byte", "two_fields", "add192"]
+
+# ---- the full comparison ----
+# Chosen by use (parsers, crypto, allocators, drivers, hot loops, a change to existing code) and fixed
+# before anyone tried to solve them in any language. They stay, whatever a language makes of them.
+
+
+def parse_u16(c):
+    s = c["s"]
+    ok = 1 <= len(s) <= 5 and all(48 <= x <= 57 for x in s) and int(s) <= 65535
+    return int(s) if ok else MAX, {}
+
+
+def gen_u16(r):
+    k = r.random()
+    s = str(r.randrange(10 ** r.randrange(1, 6)) if k < 0.6 else r.randrange(65500, 65570)).encode()
+    if k > 0.85:
+        s = bytearray(s)
+        s[r.randrange(len(s))] = r.choice([47, 58, 32, 45, 0, 255, 176, r.randrange(256)])
+        s = bytes(s)
+    elif k > 0.75:
+        s = s.rjust(r.randrange(1, 8), b"0")
+    return {"s": s, "n": len(s)}
+
+
+task(
+    id="parse_u16",
+    group="full",
+    text="s holds n bytes of text. If they are a decimal number, that is 1 to 5 digits 0 to 9 and nothing else, and its value is at "
+    "most 65535, return the value. Zeros at the start are allowed and count as digits. For anything else return "
+    "0xffffffffffffffff. n may be 0 or larger than 5.",
+    params=[region("s", "n"), num("n")],
+    ret="r",
+    model=parse_u16,
+    gen=gen_u16,
+    edges=[{"s": s, "n": len(s)} for s in (b"", b"0", b"9", b"/", b":", b"00000", b"000000", b"65535", b"65536", b"65540", b"65600", b"66000", b"70000", b"99999", b"100000", b"012", b"1 ", b" 1", b"-1", b"1234x", b"x1234", b"12\x0034", b"1" * 300)],
+    examples=[{"s": b"8080", "n": 4}, {"s": b"70000", "n": 5}],
+)
+
+
+def utf8_decode(c):
+    b = c["buf"]
+    for k in range(1, 5):
+        try:
+            return k << 24 | ord(b[:k].decode("utf-8")), {}
+        except (UnicodeDecodeError, TypeError):
+            pass
+    return MAX, {}
+
+
+def gen_utf8(r):
+    k = r.random()
+    if k < 0.6:
+        x = r.choice([r.randrange(0x80), r.randrange(0x80, 0x800), r.randrange(0x800, 0xD800), r.randrange(0xE000, 0x10000), r.randrange(0x10000, 0x110000)])
+        b = chr(x).encode()
+    else:
+        first = r.choice([r.randrange(0x80, 0x100), r.choice([0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xED, 0xEF, 0xF0, 0xF4, 0xF5, 0xFF])])
+        b = bytes([first] + [r.choice([0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, r.randrange(256)]) for _ in range(3)])
+    b += r.randbytes(r.randrange(4))
+    if k > 0.9:
+        b = b[: r.randrange(len(b))]
+    return {"buf": b, "n": len(b)}
+
+
+task(
+    id="utf8_decode",
+    group="full",
+    text="buf holds n bytes. Decode the UTF-8 character that starts at buf[0]. If it is valid, return 16777216 times its size in bytes "
+    "(1 to 4) plus its code point. If n is 0 or the character is not valid, return 0xffffffffffffffff. Valid forms, as ranges of the "
+    "bytes: 00-7F; C2-DF 80-BF; E0 A0-BF 80-BF; E1-EC 80-BF 80-BF; ED 80-9F 80-BF; EE-EF 80-BF 80-BF; F0 90-BF 80-BF 80-BF; "
+    "F1-F3 80-BF 80-BF 80-BF; F4 80-8F 80-BF 80-BF. The code point is made of the low 7, 5, 4 or 3 bits of the first byte, for sizes "
+    "1 to 4, followed by the low 6 bits of each other byte. Bytes after the character do not matter.",
+    params=[region("buf", "n"), num("n")],
+    ret="r",
+    model=utf8_decode,
+    gen=gen_utf8,
+    edges=[
+        {"buf": bytes.fromhex(h), "n": len(h) // 2}
+        for h in "|00|7f|80|bf|c080|c1bf|c280|c2|dfbf|df7f|dfc0|e0a080|e09fbf|e0a0|ecbfbf|ed9fbf|eda080|ee8080|efbfbf|efbf|f0908080|f08fbfbf|f1808080|f3bfbfbf|f48fbfbf|f4908080|f5808080|f48fbf|ff|41ff|c3a9ff|e282ac00|f09f9880ff".split("|")
+    ],
+    examples=[{"buf": bytes.fromhex("e282ac41"), "n": 4}, {"buf": bytes.fromhex("c0af"), "n": 2}],
+)
+
+
+def cond_swap(c):
+    a, b = c["a"], c["b"]
+    return None, {"a": b, "b": a} if c["bit"] == 1 else {"a": a, "b": b}
+
+
+def gen_swap(r):
+    n = length(r)
+    return {"a": r.randbytes(8 * n), "b": r.randbytes(8 * n), "n": n, "bit": r.randrange(2)}
+
+
+task(
+    id="cond_swap",
+    group="full",
+    text="a and b hold n 64-bit words each. If bit is 1, exchange the contents of a and b. If bit is 0, leave both as they are. The "
+    "caller guarantees that bit is 0 or 1. n may be 0.",
+    params=[region("a", "n", 8, mut=True), region("b", "n", 8, mut=True), num("n"), num("bit")],
+    ret=None,
+    model=cond_swap,
+    gen=gen_swap,
+    edges=[{"a": words(*range(n)), "b": words(*[MAX - i for i in range(n)]), "n": n, "bit": k} for n in (0, 1, 2, 3, 40) for k in (0, 1)],
+    examples=[{"a": words(1, 2), "b": words(3, 4), "n": 2, "bit": 1}, {"a": words(1, 2), "b": words(3, 4), "n": 2, "bit": 0}],
+    needs=["bit <= 1"],
+)
+
+
+def reduce_once(c):
+    a, m = (x[0] + (x[1] << 64) for x in (unwords(c["a"]), unwords(c["m"])))
+    r = a - m if a >= m else a
+    return int(a >= m), {"r": words(r & MAX, r >> 64)}
+
+
+def gen_reduce(r):
+    w = lambda: r.choice([0, 1, MAX, MAX - 1, 1 << 63, r.randrange(1 << 64), r.randrange(1 << 64)])
+    a, m = [w(), w()], [w(), w()]
+    if r.random() < 0.4:
+        m[1] = a[1]
+    if r.random() < 0.2:
+        m[0] = a[0]
+    return {"r": r.randbytes(16), "a": words(*a), "m": words(*m)}
+
+
+task(
+    id="reduce_once",
+    group="full",
+    text="a and m are 128-bit unsigned numbers, each held as two 64-bit words with the least significant word first. If a >= m, store "
+    "a - m in r and return 1. Otherwise store a in r and return 0. r has the same layout.",
+    params=[region("r", 2, 8, mut=True), region("a", 2, 8), region("m", 2, 8)],
+    ret="t",
+    model=reduce_once,
+    gen=gen_reduce,
+    edges=[
+        {"r": b"\x55" * 16, "a": words(*a), "m": words(*m)}
+        for a, m in (([0, 0], [0, 0]), ([0, 1], [1, 0]), ([5, 7], [5, 7]), ([4, 7], [5, 7]), ([6, 7], [5, 7]), ([0, 8], [5, 7]), ([MAX, 6], [0, 7]), ([MAX, MAX], [0, 0]), ([0, MAX], [MAX, MAX]), ([0, 1 << 63], [1, 0]), ([MAX, 0], [0, 1]))
+    ],
+    examples=[{"r": words(9, 9), "a": words(0, 3), "m": words(1, 1)}, {"r": words(9, 9), "a": words(5, 1), "m": words(6, 1)}],
+)
+
+
+def take_slot(c):
+    i = c["used"].find(b"\0")
+    if i < 0:
+        return MAX, {"used": c["used"]}
+    return i, {"used": c["used"][:i] + b"\1" + c["used"][i + 1 :]}
+
+
+def gen_slots(r):
+    n = length(r)
+    return {"used": bytes(0 if r.random() < 0.1 else r.randrange(1, 256) for _ in range(n)), "n": n}
+
+
+task(
+    id="take_slot",
+    group="full",
+    text="used holds one byte for each of the n slots of a memory pool. A slot is free if its byte is 0; any other value means that it is "
+    "taken. Take the free slot with the lowest index: set its byte to 1, change nothing else, and return its index. If no slot is "
+    "free, change nothing and return 0xffffffffffffffff. n may be 0.",
+    params=[region("used", "n", mut=True), num("n")],
+    ret="r",
+    model=take_slot,
+    gen=gen_slots,
+    edges=[{"used": u, "n": len(u)} for u in (b"", b"\0", b"\1", b"\2\0\0", b"\xff\xff", b"\1" * 255 + b"\0", b"\0" * 9, b"\1" * 300)],
+    examples=[{"used": b"\1\7\0\1\0", "n": 5}, {"used": b"\1\1", "n": 2}],
+)
+
+
+def ring_read(c):
+    q, cap, k, dst = unwords(c["q"]), c["cap"], c["k"], c["dst"]
+    if q[0] >= cap or q[1] > cap:
+        return MAX, {"dst": dst, "q": c["q"]}
+    t = min(k, q[1])
+    got = bytes(c["buf"][(q[0] + i) % cap] for i in range(t))
+    return t, {"dst": got + dst[t:], "q": words((q[0] + t) % cap, q[1] - t)}
+
+
+def gen_ring(r):
+    cap, k = max(1, length(r)), length(r)
+    q = [r.randrange(cap), r.randrange(cap + 1)]
+    if r.random() < 0.15:
+        q[r.randrange(2)] = r.choice([cap, cap + 1, MAX, 1 << 63])
+    return {"dst": r.randbytes(k), "k": k, "buf": r.randbytes(cap), "cap": cap, "q": words(*q)}
+
+
+task(
+    id="ring_read",
+    group="full",
+    text="buf is a circular byte queue with room for cap bytes. q[0] is the index in buf of the oldest byte and q[1] is how many bytes are "
+    "queued. They come from a device and may hold anything. If q[0] >= cap or q[1] > cap, change nothing and return "
+    "0xffffffffffffffff. Otherwise take the oldest bytes from the queue, as many as are queued but at most k, and store them at the "
+    "start of dst, oldest first. The place after index cap - 1 is index 0. Update q[0], which must stay below cap, and q[1], leave "
+    "the rest of dst as it was, and return how many bytes were taken. k may be 0.",
+    params=[region("dst", "k", mut=True), num("k"), region("buf", "cap"), num("cap"), region("q", 2, 8, mut=True)],
+    ret="r",
+    model=ring_read,
+    gen=gen_ring,
+    edges=[
+        {"dst": b"." * k, "k": k, "buf": bytes(range(1, cap + 1)), "cap": cap, "q": words(*q)}
+        for cap, k, q in ((0, 3, (0, 0)), (1, 1, (0, 1)), (1, 0, (0, 1)), (4, 4, (0, 4)), (4, 4, (3, 4)), (4, 1, (3, 4)), (4, 2, (2, 2)), (4, 9, (2, 3)), (4, 9, (1, 3)), (4, 2, (0, 0)), (4, 2, (4, 1)), (4, 2, (0, 5)), (4, 2, (MAX, 1)), (4, 2, (1, MAX)))
+    ],
+    examples=[{"dst": b"....", "k": 4, "buf": b"cdxxab", "cap": 6, "q": words(4, 3)}, {"dst": b"..", "k": 2, "buf": b"abc", "cap": 3, "q": words(3, 1)}],
+)
+
+
+def split_rgb(c):
+    return None, {"r": c["src"][0::3], "g": c["src"][1::3], "b": c["src"][2::3]}
+
+
+def gen_rgb(r):
+    n = length(r)
+    return {"r": r.randbytes(n), "g": r.randbytes(n), "b": r.randbytes(n), "src": r.randbytes(3 * n), "n": n, "m": 3 * n}
+
+
+task(
+    id="split_rgb",
+    group="full",
+    text="src holds n pixels of 3 bytes each: red, green, blue. m is the length of src, and the caller guarantees that it is exactly "
+    "3 * n. Store the red bytes in r, the green bytes in g and the blue bytes in b, in order. n may be 0.",
+    params=[region("r", "n", mut=True), region("g", "n", mut=True), region("b", "n", mut=True), region("src", "m"), num("n"), num("m")],
+    ret=None,
+    model=split_rgb,
+    gen=gen_rgb,
+    edges=[{"r": b"." * n, "g": b"." * n, "b": b"." * n, "src": bytes(i % 251 for i in range(3 * n)), "n": n, "m": 3 * n} for n in (0, 1, 2, 3, 255, 300)],
+    examples=[{"r": b"..", "g": b"..", "b": b"..", "src": b"RGBrgb", "n": 2, "m": 6}],
+    needs=["n <= 0x1000000000000000", "m == 3 * n"],
+    alias={"m": ("n", 3)},
+)
+
+
+def find_header_end(c):
+    i = c["buf"].find(b"\r\n\r\n")
+    return MAX if i < 0 else i + 4, {}
+
+
+def gen_header(r):
+    b = b"".join(r.choice([b"\r\n", b"\r", b"\n", b"a", b"\r\n\r", bytes([r.randrange(256)])]) for _ in range(length(r)))[:300]
+    if r.random() < 0.3:
+        at = r.randrange(len(b) + 1)
+        b = b[:at] + b"\r\n\r\n" + b[at:]
+    return {"buf": b, "n": len(b)}
+
+
+task(
+    id="find_header_end",
+    group="full",
+    text="Change code that exists. The code below, find_crlf, returns the index of the first place in buf where byte 13 is directly "
+    "followed by byte 10. Write find_header_end: find the first place in the n bytes of buf where the four bytes 13, 10, 13, 10 stand "
+    "in a row, and return the index of the byte after them, which may be n. If there is no such place, return 0xffffffffffffffff. n "
+    "may be 0. Keep, change or drop any of the old code; find_crlf itself is no longer needed.",
+    params=[region("buf", "n"), num("n")],
+    ret="r",
+    model=find_header_end,
+    gen=gen_header,
+    edges=[{"buf": b, "n": len(b)} for b in (b"", b"\r", b"\r\n", b"\r\n\r", b"\r\n\r\n", b"\n\r\n\r\n", b"\r\r\n\r\n", b"\r\n\r\r\n\r\n", b"\r\n\n\r\n\r\n", b"\r\n\r\n\r\n", b"\r\n\r\na", b"a\r\n\r\n", b"\r\n\r" * 40, b"x" * 299 + b"\r\n\r\n", b"\n\r\n\r")],
+    examples=[{"buf": b"A: b\r\n\r\nxy", "n": 10}, {"buf": b"A: b\r\n\r", "n": 7}],
+    base="find_crlf",
+)
+
+FULL = ["parse_u16", "utf8_decode", "cond_swap", "reduce_once", "take_slot", "ring_read", "split_rgb", "find_header_end"]
