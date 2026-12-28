@@ -2,11 +2,13 @@
 
 Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree, that is a bug in one of them. The syntax is provisional until the format experiment (DECISIONS D2).
 
-**This build** (milestone 3) has everything below except what is marked *later*: `build` with a second solver, and trusted blocks.
+**This build** (milestone 4) has everything below except what is marked *later*: `build` with a second solver, and trusted blocks.
 
 Tenon is assembly for x86-64 with contracts. You write real instructions. The tool checks them and never adds, removes, reorders or replaces one.
 
 ```text
+tenon help [SECTION|CODE]               the short reference (REFERENCE.md), a section of this file, or an error code, as plain text
+tenon fmt FILE                          give the file its canonical spelling (section 9)
 tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
 tenon run FILE BLOCK NAME=VALUE...      run a checked block on this CPU: n=5 src=text:hello or src=0x68656c6c6f
 tenon run FILE BLOCK --trace NAME=VALUE...   step through any block on the model, accepted or not
@@ -238,7 +240,7 @@ A callee's `clobber` registers and `flags` belong in the caller's `clobber`, unl
 - Everything is recorded in `FILE.log`, one JSON object per line, each with the hash of the line before. Never edit it. A log that breaks a rule is `E-LOG`. Once it exists, every header in the file must be the approved one, else `E-APPROVAL`. Without a log, the report lists `headers-unlogged` under `assumed`: nobody has vouched for the headers. With an unsigned one, it lists `agent-names`; with a signed one, `key-issuer`, and `issuer` holds the issuer's public key.
 - **Approving, rejecting and dismissing need a signed log.** It starts when the program's folder, or one above it, holds `tenon.trust`: one line with the public key of an issuer. Every agent then has one key, certified by the issuer under one name, and signs each line it writes. A line without a certified signature is `E-LOG`. Without `tenon.trust`, `--as NAME` is only a claim: you can edit, propose and challenge, but nobody can approve.
 - To get a key: run `tenon key new KEYFILE`, send the printed `public` value to the issuer, then run `tenon key accept` with the `name`, `cert` and `issuer` you get back. The certificate is not secret. Never show, copy, commit or lend the key file, and never ask for a second name.
-- There is one canonical form: two-space indent, single spaces, sorted clobbers, numbers in decimal below 65536 and lowercase hex from there. The tool rejects other spellings and returns the canonical text.
+- There is one canonical form: two-space indent, single spaces, sorted clobbers, numbers in decimal below 65536 and lowercase hex from there. `check` refuses other spellings with `E-CANON`, `fmt` rewrites them, and `edit` stores the canonical text and says `"respelled":true`. The program stays the same.
 
 ## 10. Trusted blocks
 
@@ -264,14 +266,15 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 - `ok` is true only when every block is L2 with no errors and the text is canonical. `level` is `null`, `"L0"`, `"L1"` or `"L2"`. `contract` is `strong`, `weak`, `undefined`, `vacuous` or `unknown`.
 - `tests` is like `{"seed":1,"passed":227}`, plus `failed` with an input if one broke the contract, and `unfinished` if some runs hit the step limit. `mutants` holds the counts of check 4. Both are `null` if the block did not get that far.
 - `held_back_by`, `assumes`, `unchecked` and `callers` (sections 8 and 9) appear only when there is something to list. Tests and mutants run the real callees. A callee that breaks its own header is reported there, not in the caller.
-- Problems with the file itself are in a top-level `errors` list. With `E-CANON`, the field `canonical` holds the text to use instead.
+- Problems with the file itself are in a top-level `errors` list. With `E-CANON`, the field `respelled` lists the lines that change, as `line`, `from` and `to`; it is empty if the number of lines changes. The blocks are checked all the same.
 - If a block fails L0, only its L0 errors and contract errors are shown.
 - `example.kind` is `run` when executing the block on that input really fails, or `step` when the solver only found a loop state that your `inv` lines allow. A `step` usually means a missing `inv`. The tool looks for the smallest `run` first.
 - A repair is one or two edits. After all of its edits the whole block passes; this was checked. It never edits a header. No `repairs` field means none was found, not that none exists.
 
 | Code | Meaning | Usual fix |
 |---|---|---|
-| `E-PARSE` `E-CANON` | not valid, or not canonical | use the returned text |
+| `E-PARSE` | not valid | rewrite the line it names |
+| `E-CANON` | valid, but not the canonical spelling | run `tenon fmt FILE` |
 | `E-INSTR` | instruction or form not in section 4 | rewrite with listed ones |
 | `E-JUNK` `E-FLAG` | reads an unknown register or flag | set it first, or save it before the `call` |
 | `E-PTR` | pointer used in a way section 3 forbids | keep pointers in registers |

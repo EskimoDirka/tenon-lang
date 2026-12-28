@@ -311,7 +311,7 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, small: &[Input], o: &Ob, sv: &mu
             return None;
         }
     }
-    let vals = match sv.prove(&o.facts, o.l0, &o.goal, &o.cands, &show) {
+    let vals = match sv.prove_numbers(&o.facts, o.l0, &o.goal, &o.cands, &show) {
         Verdict::Proved => {
             *relies |= promised;
             return None;
@@ -398,7 +398,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
             if undefined.iter().chain(&unknown).any(|p: &Problem| p.d.line == o.d.line) {
                 continue;
             }
-            match sv.prove(&o.facts, false, &o.goal, &[], &show) {
+            match sv.prove_numbers(&o.facts, false, &o.goal, &[], &show) {
                 Verdict::Proved => {}
                 Verdict::Refuted(v) => {
                     let mut p = Problem::from(o.d.clone());
@@ -496,7 +496,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
     }
     let outs: Vec<T> = b.outs.iter().flat_map(|o| [na[&o.name], nb[&o.name]]).collect();
     for (name, g) in goals {
-        let why = match sv.prove(&facts, false, &g, &outs, &[]) {
+        let why = match sv.prove_shifted(&facts, &g, &outs) {
             Verdict::Proved => continue,
             Verdict::Unknown(why) => {
                 let m = format!("could not decide whether the contract fixes `{name}`: {why}");
@@ -511,7 +511,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
                 ("weak", vec![p])
             }
             None => {
-                let m = format!("could not prove that the contract allows only one result for `{name}`, nor find two");
+                let m = format!("could not prove that the contract allows only one result for `{name}`, nor find two; rules about entry values (`old d[i]`) are easier to show than rules about new ones");
                 ("unknown", vec![Diag::new("C-WEAK", b.give[0].line, m).into()])
             }
         };
@@ -790,15 +790,15 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
         J::Obj(kv)
     };
     let mut errors = vec![];
-    let mut canonical = None;
+    let mut spelling = None;
     let blocks = match parse(src) {
         Ok(b) => {
             let want = print(&b);
             if want != src {
                 let at = want.lines().zip(src.lines()).position(|(a, b)| a != b);
                 let at = at.unwrap_or(want.lines().count().min(src.lines().count()).saturating_sub(1)) + 1;
-                errors.push(Problem::from(Diag::new("E-CANON", at, "not the canonical text; use the text in `canonical`")));
-                canonical = Some(want);
+                errors.push(Problem::from(Diag::new("E-CANON", at, "not the canonical text; `tenon fmt FILE` rewrites it")));
+                spelling = Some(crate::edit::respelled(src, &want));
             }
             b
         }
@@ -861,8 +861,8 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     if !errors.is_empty() {
         kv.push(("errors", J::Arr(errors.iter().map(diag).collect())));
     }
-    if let Some(c) = canonical {
-        kv.push(("canonical", s(c)));
+    if let Some(j) = spelling {
+        kv.push(("respelled", j));
     }
     kv.push(("blocks", J::Arr(reports.iter().map(block).collect())));
     if !left.is_empty() {

@@ -249,7 +249,6 @@ fn stale_edits_fail_and_return_the_text() {
         ("edit gone --as ann --base 0123", sample("copy").replace("block copy", "block gone"), "E-STALE"),
         ("edit copy --as ann --base new", sample("find_byte"), "E-PARSE"),
         ("edit copy --as ann --base new", two(), "E-PARSE"),
-        ("edit copy --as ann --base new", v2.replace("rcx, 1", "rcx,1"), "E-CANON"),
     ] {
         let before = d.src();
         let (x, j) = d.tenon(args, &text);
@@ -260,6 +259,44 @@ fn stale_edits_fail_and_return_the_text() {
     let bad = v2.replace("jb @next", "jbe @next");
     let (x, j) = d.tenon(&format!("edit copy --as ann --base {}", d.rev("copy")), &bad);
     assert!(x == 1 && has(&j, "\"applied\":true") && has(&j, "E-INV"), "{j}");
+}
+
+#[test]
+fn another_spelling_is_rewritten_not_refused() {
+    let odd = sample("copy").replace("add rcx, 1", "add  rcx,0x1");
+    let d = Dir::new("spelling", &odd);
+    // `check` refuses it and says what to write; `edit` wants a canonical file.
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 1 && has(&j, "E-CANON") && has(&j, "\"level\":\"L2\""), "{j}");
+    let (x, j) = d.tenon("edit copy --as ann --base new", &odd);
+    assert!(x == 1 && has(&j, "E-CANON"), "{j}");
+    // `fmt` waits for whoever is changing the file, although there is no log yet.
+    std::fs::write(d.file(), &odd).unwrap();
+    let held = std::fs::OpenOptions::new().append(true).create(true).open(edit::log_path(&d.file())).unwrap();
+    assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&held), libc::LOCK_EX) }, 0);
+    let busy = std::thread::scope(|t| {
+        let run = t.spawn(|| edit::fmt(&d.file()).is_ok());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let waits = d.src() == odd;
+        drop(held);
+        waits && run.join().unwrap()
+    });
+    assert!(busy, "fmt did not wait");
+    std::fs::write(d.file(), &odd).unwrap();
+    let (x, j) = d.tenon("fmt", "");
+    assert!(x == 0 && has(&j, "\"changed\":true") && has(&j, "\"to\":\"add rcx, 1\""), "{j}");
+    assert_eq!(d.src(), sample("copy"));
+    let (x, j) = d.tenon("fmt", "");
+    assert!(x == 0 && has(&j, "\"changed\":false"), "{j}");
+    // An edit in another spelling stores the canonical one.
+    let (x, j) = d.tenon(&format!("edit copy --as ann --base {}", d.rev("copy")), &odd);
+    assert!(x == 0 && has(&j, "\"applied\":true") && has(&j, "\"respelled\":true"), "{j}");
+    assert_eq!(d.src(), sample("copy"));
+    // What does not parse is left alone.
+    let bad = odd.replace("  ret\n", "  return\n");
+    std::fs::write(d.file(), &bad).unwrap();
+    let (x, _) = d.tenon("fmt", "");
+    assert_eq!((x, d.src()), (1, bad));
 }
 
 #[test]

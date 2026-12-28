@@ -14,10 +14,12 @@ use tenon::log::State;
 use tenon::native::{self, Outcome};
 use tenon::solve::Solver;
 use tenon::syntax::*;
-use tenon::{encode, known};
+use tenon::{encode, help, known};
 
 const USAGE: &str = "usage:
+  tenon help [SECTION|CODE]                  the short reference, a section of SPEC.md, or an error code
   tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
+  tenon fmt FILE                             give the file its canonical spelling
   tenon run FILE BLOCK [NAME=VALUE...]       run a checked block on this CPU
   tenon run FILE BLOCK --trace [NAME=VALUE...]   step through any block on the model, checked or not
   tenon known FILE LINE                      what the checker knows on arrival at this line
@@ -50,6 +52,15 @@ fn main() {
             let values: Vec<&str> = a[3..].iter().copied().filter(|x| *x != "--trace").collect();
             trace(file, block, &values)
         }
+        ["help"] => print!("{}", help::help("").unwrap()),
+        ["help", topic] => match help::help(topic) {
+            Some(t) => print!("{t}"),
+            None => die(&help::topics()),
+        },
+        ["fmt", file] => match edit::fmt(Path::new(file)) {
+            Ok(kv) => answer(true, kv),
+            Err(r) => refuse(r),
+        },
         ["known", file, line] => what_is_known(file, line),
         ["run", file, block, ..] => run(file, block, &a[3..]),
         ["list", file, block] => list(file, block),

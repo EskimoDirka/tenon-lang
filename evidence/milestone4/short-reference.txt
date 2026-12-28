@@ -1,0 +1,13 @@
+model              lang   task         runs right first wrong tries  output new-in  cached     all   cost  secs other
+claude-haiku-5-5   tenon  all             4     4     2     0   1.8       0      0       0   70907   0.00   138     2
+claude-haiku-5-5   tenon  copy_line       1     1     1     0   1.0       0      0       0   56699   0.00    86     1
+claude-haiku-5-5   tenon  delete_range    1     1     1     0   1.0       0      0       0   72067   0.00   148     0
+claude-haiku-5-5   tenon  insert_sorted    1     1     0     0   3.0       0      0       0   76241   0.00   177     0
+claude-haiku-5-5   tenon  three_fields    1     1     0     0   2.0       0      0       0   78620   0.00   142     1
+claude-opus-5-6    tenon  all             4     4     4     0   1.0       0      0       0   44358   0.00    32     0
+claude-opus-5-6    tenon  copy_line       1     1     1     0   1.0       0      0       0   41910   0.00    18     0
+claude-opus-5-6    tenon  delete_range    1     1     1     0   1.0       0      0       0   42742   0.00    51     0
+claude-opus-5-6    tenon  insert_sorted    1     1     1     0   1.0       0      0       0   42193   0.00    24     0
+claude-opus-5-6    tenon  three_fields    1     1     1     0   1.0       0      0       0   50589   0.00    37     0
+
+8 runs, 461061 tokens, $0.00
