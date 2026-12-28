@@ -1,0 +1,58 @@
+block first_max
+  in rdi = p: &[u8; n]
+  in rsi = n: u64
+  out rax = r: u64
+  clobber rcx, rdx, flags
+  stack 0
+  need n > 0
+  give r < n
+  give forall i in 0..r: p[i] < p[r]
+  give forall i in r..n: p[i] <= p[r]
+{
+  xor eax, eax
+  xor ecx, ecx
+  movzx edx, byte [rdi]
+loop @next
+  inv rcx < n
+  inv rax <= rcx
+  inv rdx == p[rax]
+  inv forall i in 0..rax: p[i] < p[rax]
+  inv forall i in rax..rcx: p[i] <= p[rax]
+  dec n - rcx
+  cmp byte [rdi + rcx], dl
+  jbe @skip
+  mov rax, rcx
+  movzx edx, byte [rdi + rcx]
+@skip:
+  add rcx, 1
+  cmp rcx, rsi
+  jb @next
+  ret
+}
+
+block fill_from
+  in rdi = p: &mut [u8; n]
+  in rsi = from: u64
+  in rdx = n: u64
+  in cl = v: u8
+  clobber rsi, flags
+  stack 0
+  need from <= n
+  give forall i in 0..from: p[i] == old p[i]
+  give forall i in from..n: p[i] == v
+{
+  cmp rsi, rdx
+  je @done
+loop @next
+  inv from <= rsi
+  inv rsi < n
+  inv forall i in 0..from: p[i] == old p[i]
+  inv forall i in from..rsi: p[i] == v
+  dec n - rsi
+  mov byte [rdi + rsi], cl
+  add rsi, 1
+  cmp rsi, rdx
+  jb @next
+@done:
+  ret
+}

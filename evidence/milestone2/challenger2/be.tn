@@ -1,0 +1,10 @@
+block read_be16
+  in rdi = p: &[u8; 2]
+  out rax = r: u64
+  clobber none
+  stack 0
+  give r == p[0] + 256 * p[1]
+{
+  movzx eax, word [rdi]
+  ret
+}
