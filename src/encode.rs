@@ -1,8 +1,9 @@
 //! The encoder: one fixed encoding per instruction form.
 //!
 //! TRUSTED. tests/encoder.rs decodes every form with iced-x86 and objdump.
+use crate::calls::Callees;
 use crate::flow::target;
-use crate::model::{Cond, Op};
+use crate::model::Op;
 use crate::syntax::*;
 
 /// Opcode of the `r/m, r` form, of the `r, r/m` form, and the /digit of the
@@ -15,11 +16,16 @@ struct Row {
 fn row(op: Op) -> Row {
     match op {
         Op::Add => Row { mr: 0x01, rm: Some(0x03), digit: 0 },
+        Op::Or => Row { mr: 0x09, rm: Some(0x0b), digit: 1 },
+        Op::Adc => Row { mr: 0x11, rm: Some(0x13), digit: 2 },
+        Op::Sbb => Row { mr: 0x19, rm: Some(0x1b), digit: 3 },
+        Op::And => Row { mr: 0x21, rm: Some(0x23), digit: 4 },
+        Op::Sub => Row { mr: 0x29, rm: Some(0x2b), digit: 5 },
         Op::Xor => Row { mr: 0x31, rm: Some(0x33), digit: 6 },
         Op::Cmp => Row { mr: 0x39, rm: Some(0x3b), digit: 7 },
         Op::Test => Row { mr: 0x85, rm: None, digit: 0 },
         Op::Mov => Row { mr: 0x89, rm: Some(0x8b), digit: 0 },
-        Op::Movzx => unreachable!("movzx has its own rows"),
+        _ => unreachable!("{op:?} has its own encoding"),
     }
 }
 
@@ -86,8 +92,34 @@ pub fn encode(i: &Ins) -> Vec<u8> {
         let op = if i.src.width() == Some(8) { 0xb6 } else { 0xb7 };
         return emit(32, &[0x0f, op], d, &i.src, low8, &[]);
     }
-    let t = row(i.op);
     let narrow = |op: u8| if w == 8 { op - 1 } else { op };
+    // One operand, or an operand and a constant count: opcode and /digit.
+    let one = match i.op {
+        Op::Not => Some((0xf7, 2)),
+        Op::Neg => Some((0xf7, 3)),
+        Op::Rol => Some((0xc1, 0)),
+        Op::Ror => Some((0xc1, 1)),
+        Op::Shl => Some((0xc1, 4)),
+        Op::Shr => Some((0xc1, 5)),
+        Op::Sar => Some((0xc1, 7)),
+        _ => None,
+    };
+    match (one, i.op, i.dst, i.src) {
+        (Some((op, digit)), _, dst, Opnd::Imm(1)) => return emit(w, &[narrow(op + 0x10)], digit, &dst, low8, &[]),
+        (Some((op, digit)), _, dst, Opnd::Imm(k)) => return emit(w, &[narrow(op)], digit, &dst, low8, &[k as u8]),
+        (Some((op, digit)), _, dst, _) => return emit(w, &[narrow(op)], digit, &dst, low8, &[]),
+        (_, Op::Mul, _, src) => return emit(64, &[0xf7], 4, &src, false, &[]),
+        (_, Op::Imul, Opnd::Reg((d, _)), src) => return emit(64, &[0x0f, 0xaf], d, &src, false, &[]),
+        (_, Op::Lea, Opnd::Reg((d, _)), src) => return emit(64, &[0x8d], d, &src, false, &[]),
+        (_, Op::Cmov(c), Opnd::Reg((d, _)), src) => return emit(64, &[0x0f, 0x40 | c.code()], d, &src, false, &[]),
+        (_, Op::Bswap, Opnd::Reg((d, _)), _) => {
+            let rex = if w == 64 { 0x48 } else { 0 } | if d >= 8 { 0x41 } else { 0 };
+            let tail = [0x0f, 0xc8 | (d & 7)];
+            return if rex == 0 { tail.to_vec() } else { vec![rex, tail[0], tail[1]] };
+        }
+        _ => {}
+    }
+    let t = row(i.op);
     match (i.dst, i.src) {
         (_, Opnd::Reg((s, _))) => emit(w, &[narrow(t.mr)], s, &i.dst, low8, &[]),
         (Opnd::Reg((d, _)), Opnd::Mem(_)) => {
@@ -126,7 +158,18 @@ pub fn encode(i: &Ins) -> Vec<u8> {
     }
 }
 
-/// Bytes per body item. Jumps start short and only ever grow.
+/// `push` and `pop`, which take only 64-bit registers.
+fn stack_op(base: u8, r: u8) -> Vec<u8> {
+    let op = base | (r & 7);
+    if r >= 8 {
+        vec![0x41, op]
+    } else {
+        vec![op]
+    }
+}
+
+/// Bytes per body item, with zeros where `call` names its target; `link` fills
+/// those in. Jumps start short and only ever grow.
 pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
     let n = b.body.len();
     let mut wide = vec![false; n];
@@ -134,6 +177,9 @@ pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
         let size = |i: usize| match &b.body[i].kind {
             Kind::Ins(x) => encode(x).len(),
             Kind::Jcc(..) => [2, 6][wide[i] as usize],
+            Kind::Jmp(_) => [2, 5][wide[i] as usize],
+            Kind::Push(r) | Kind::Pop(r) => stack_op(0, *r).len(),
+            Kind::Call(_) => 5,
             Kind::Ret => 1,
             Kind::Label(_) | Kind::Loop { .. } => 0,
         };
@@ -148,21 +194,23 @@ pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
                 Kind::Ins(x) => encode(x),
                 Kind::Ret => vec![0xc3],
                 Kind::Label(_) | Kind::Loop { .. } => vec![],
-                Kind::Jcc(c, l) => {
-                    let cc = match c {
-                        Cond::B => 2,
-                        Cond::E => 4,
-                        Cond::Be => 6,
+                Kind::Push(r) => stack_op(0x50, *r),
+                Kind::Pop(r) => stack_op(0x58, *r),
+                Kind::Call(_) => vec![0xe8, 0, 0, 0, 0],
+                Kind::Jcc(_, l) | Kind::Jmp(l) => {
+                    let (short, long) = match &b.body[i].kind {
+                        Kind::Jcc(c, _) => (0x70 | c.code(), vec![0x0f, 0x80 | c.code()]),
+                        _ => (0xeb, vec![0xe9]),
                     };
                     let d = at[target(b, l).unwrap()] - at[i + 1];
                     match (wide[i], i8::try_from(d)) {
-                        (false, Ok(d)) => vec![0x70 | cc, d as u8],
+                        (false, Ok(d)) => vec![short, d as u8],
                         (false, Err(_)) => {
                             wide[i] = true;
                             grew = true;
                             vec![]
                         }
-                        (true, _) => [&[0x0f, 0x80 | cc][..], &i32::try_from(d).unwrap().to_le_bytes()].concat(),
+                        (true, _) => [long, i32::try_from(d).unwrap().to_le_bytes().to_vec()].concat(),
                     }
                 }
             });
@@ -171,4 +219,50 @@ pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
             return out;
         }
     }
+}
+
+/// One block in a linked image.
+pub struct Placed {
+    pub id: String,
+    /// Offset of its first byte.
+    pub at: usize,
+    /// Bytes per body item.
+    pub items: Vec<Vec<u8>>,
+}
+
+/// `b` at offset 0, then every block it calls, directly or not, in the order
+/// the calls are met, with nothing in between.
+pub fn link(b: &Block, callees: &Callees) -> Vec<Placed> {
+    let mut blocks = vec![b];
+    let mut out: Vec<Placed> = vec![];
+    let mut at = 0;
+    while let Some(b) = blocks.get(out.len()).copied() {
+        let items = assemble(b);
+        let size = items.iter().map(|x| x.len()).sum::<usize>();
+        out.push(Placed { id: b.name.clone(), at, items });
+        at += size;
+        for c in crate::calls::called(b) {
+            if !blocks.iter().any(|x| x.name == c) {
+                blocks.push(&callees[c].b);
+            }
+        }
+    }
+    let start = |n: &str| out.iter().find(|p| p.id == n).unwrap().at;
+    let mut fixes = vec![];
+    for (k, b) in blocks.iter().enumerate() {
+        let mut end = out[k].at;
+        for (i, it) in b.body.iter().enumerate() {
+            end += out[k].items[i].len();
+            if let Kind::Call(c) = &it.kind {
+                fixes.push((k, i, i32::try_from(start(c) as i64 - end as i64).unwrap()));
+            }
+        }
+    }
+    for (k, i, d) in fixes {
+        out[k].items[i][1..].copy_from_slice(&d.to_le_bytes());
+    }
+    out
+}
+pub fn image(parts: &[Placed]) -> Vec<u8> {
+    parts.iter().flat_map(|p| p.items.concat()).collect()
 }

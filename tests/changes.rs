@@ -538,7 +538,7 @@ fn edits_at_the_same_time() {
                     // Everyone starts from the first version, then rereads after losing.
                     let mut base = edit::rev(&parse(&tiny(k, 0)).unwrap()[0]);
                     loop {
-                        match edit::edit(path, &format!("b{k}"), &base, edit::Who::Name(&format!("agent{t}")), "", &tiny(k, me)) {
+                        match edit::edit(path, &format!("b{k}"), &base, "", edit::Who::Name(&format!("agent{t}")), "", &tiny(k, me)) {
                             Ok(_) => won += 1,
                             Err(r) => {
                                 assert_eq!(r.d.code, "E-STALE", "{}", r.d.msg);

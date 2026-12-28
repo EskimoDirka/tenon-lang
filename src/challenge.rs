@@ -2,9 +2,9 @@
 //!
 //! The tool confirms the facts of an attack. Whether the result is wrong for
 //! the task is the challenger's claim, and another agent has to settle it.
+use crate::calls::flow_of;
 use crate::check::{check_block, Level, Opts};
 use crate::contract::*;
-use crate::flow;
 use crate::interp::{self, Input};
 use crate::json::{s, J};
 use crate::mutate::{input_json, result_json};
@@ -86,8 +86,9 @@ pub enum Attack<'a> {
     Code(&'a str),
 }
 
+/// `all` is the file that `b` belongs to.
 /// The confirmed facts, or why the attack fails. The outer error is bad usage.
-pub fn confirm(b: &Block, input: &[&str], a: &Attack, sv: &mut Solver) -> Result<Result<J, String>, String> {
+pub fn confirm(b: &Block, all: &[Block], input: &[&str], a: &Attack, sv: &mut Solver) -> Result<Result<J, String>, String> {
     resolve(b).map_err(|d| format!("the block has a broken header: {}", d.msg))?;
     let i = read_input(b, input)?;
     let rs = regions(b);
@@ -137,12 +138,12 @@ pub fn confirm(b: &Block, input: &[&str], a: &Attack, sv: &mut Solver) -> Result
             if print_header(c) != print_header(b) {
                 return Err("the attack must keep the header exactly".into());
             }
-            let r = check_block(c, &Opts::default(), sv);
+            let r = check_block(c, all, &Opts::default(), sv);
             if r.level != Level::Proven {
                 let m = r.problems.first().map_or(String::new(), |p| format!(": {} at line {}, {}", p.d.code, p.d.line, p.d.msg));
                 return Ok(Err(format!("Tenon does not accept this code{m}")));
             }
-            let f = flow::analyze(c).ok().unwrap();
+            let f = flow_of(c, all).ok().unwrap();
             Ok(match interp::run(c, &f, &i) {
                 Some(Ok(d)) => {
                     let result = result_json(&rs, &d.outs, &d.mem);

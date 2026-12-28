@@ -105,6 +105,10 @@ impl Ins {
 pub enum Kind {
     Ins(Ins),
     Jcc(Cond, String),
+    Jmp(String),
+    Push(u8),
+    Pop(u8),
+    Call(String),
     Ret,
     Label(String),
     Loop { name: String, inv: Vec<Clause>, dec: Clause },
@@ -136,10 +140,45 @@ const KEYWORDS: [&str; 17] = [
     "MAX", "block", "byte", "clobber", "dec", "def", "dword", "flags", "forall", "give", "in", "inv", "loop", "loose",
     "old", "qword", "word",
 ];
-/// Instructions in SPEC section 4 that this build does not have yet.
-const LATER: [&str; 31] = [
-    "lea", "bswap", "push", "pop", "sub", "adc", "sbb", "neg", "and", "or", "not", "imul", "mul", "shl", "shr", "sar",
-    "rol", "ror", "cmove", "cmovne", "cmovb", "cmovae", "jmp", "jne", "jae", "ja", "jl", "jge", "jle", "jg", "call",
+const CONDS: [(&str, Cond); 10] = [
+    ("e", Cond::E),
+    ("ne", Cond::Ne),
+    ("b", Cond::B),
+    ("ae", Cond::Ae),
+    ("be", Cond::Be),
+    ("a", Cond::A),
+    ("l", Cond::L),
+    ("ge", Cond::Ge),
+    ("le", Cond::Le),
+    ("g", Cond::G),
+];
+const OPS: [(&str, Op); 26] = [
+    ("mov", Op::Mov),
+    ("movzx", Op::Movzx),
+    ("lea", Op::Lea),
+    ("bswap", Op::Bswap),
+    ("neg", Op::Neg),
+    ("not", Op::Not),
+    ("add", Op::Add),
+    ("sub", Op::Sub),
+    ("cmp", Op::Cmp),
+    ("adc", Op::Adc),
+    ("sbb", Op::Sbb),
+    ("and", Op::And),
+    ("or", Op::Or),
+    ("xor", Op::Xor),
+    ("test", Op::Test),
+    ("imul", Op::Imul),
+    ("mul", Op::Mul),
+    ("shl", Op::Shl),
+    ("shr", Op::Shr),
+    ("sar", Op::Sar),
+    ("rol", Op::Rol),
+    ("ror", Op::Ror),
+    ("cmove", Op::Cmov(Cond::E)),
+    ("cmovne", Op::Cmov(Cond::Ne)),
+    ("cmovb", Op::Cmov(Cond::B)),
+    ("cmovae", Op::Cmov(Cond::Ae)),
 ];
 
 pub fn reg(name: &str) -> Option<Reg> {
@@ -465,6 +504,9 @@ impl Line {
             return Ok(Opnd::Reg(self.reg()?));
         }
         self.at += 1;
+        self.address(size)
+    }
+    fn address(&mut self, size: u8) -> R<Opnd> {
         self.want("[")?;
         let base = self.reg64()?;
         let mut m = Mem { size, base, index: None, disp: 0 };
@@ -510,46 +552,58 @@ impl Line {
     }
 
     fn ins(&mut self) -> R<Kind> {
-        let bad = |m: String| Err(Diag::new("E-INSTR", self.no, m));
+        let no = self.no;
+        let bad = |m: String| Err(Diag::new("E-INSTR", no, m));
         let m = match self.toks.first() {
             Some(Tok::Word(m)) => m.clone(),
             _ => return self.fail("an instruction or label"),
         };
-        let op = match m.as_str() {
-            "ret" => {
-                self.at = 1;
-                return Ok(Kind::Ret);
-            }
-            "je" | "jb" | "jbe" => {
-                self.at = 1;
-                let c = match m.as_str() {
-                    "je" => Cond::E,
-                    "jb" => Cond::B,
-                    _ => Cond::Be,
-                };
-                return Ok(Kind::Jcc(c, self.label()?));
-            }
-            "mov" => Op::Mov,
-            "movzx" => Op::Movzx,
-            "add" => Op::Add,
-            "cmp" => Op::Cmp,
-            "xor" => Op::Xor,
-            "test" => Op::Test,
-            _ if LATER.contains(&m.as_str()) => {
-                return bad(format!("`{m}` is in the language but not in this build; use mov movzx xor test add cmp je jb jbe ret"))
-            }
-            _ => return bad(format!("`{m}` is not a Tenon instruction")),
-        };
         self.at = 1;
+        match m.as_str() {
+            "ret" => return Ok(Kind::Ret),
+            "jmp" => return Ok(Kind::Jmp(self.label()?)),
+            "call" => return Ok(Kind::Call(self.name()?)),
+            "push" | "pop" => {
+                let r = self.reg()?;
+                if r.1 != 64 || r.0 == crate::model::RSP {
+                    return bad(format!("`{m}` takes a 64-bit register other than rsp"));
+                }
+                return Ok(if m == "push" { Kind::Push(r.0) } else { Kind::Pop(r.0) });
+            }
+            _ => {}
+        }
+        if let Some(c) = CONDS.iter().find(|c| m.strip_prefix('j') == Some(c.0)) {
+            return Ok(Kind::Jcc(c.1, self.label()?));
+        }
+        let Some(op) = OPS.iter().find(|o| o.0 == m).map(|o| o.1) else {
+            return bad(format!("`{m}` is not a Tenon instruction"));
+        };
         for t in &self.toks {
             if matches!(t, Tok::Word(w) if ["ah", "bh", "ch", "dh"].contains(&w.as_str())) {
                 return bad("ah, bh, ch and dh do not exist in Tenon".into());
             }
         }
+        if op.unary() || op == Op::Mul {
+            let r = self.reg()?;
+            let wide = r.1 == 64 || (op == Op::Bswap && r.1 == 32) || matches!(op, Op::Neg | Op::Not);
+            if !wide {
+                return bad(format!("`{m}` takes a {}64-bit register", if op == Op::Bswap { "32- or " } else { "" }));
+            }
+            let dst = if op == Op::Mul { (crate::model::RAX, 64) } else { r };
+            return Ok(Kind::Ins(Ins { op, dst: Opnd::Reg(dst), src: Opnd::Reg(r) }));
+        }
+        if op == Op::Lea {
+            let dst = Opnd::Reg(self.reg()?);
+            self.want(",")?;
+            let src = self.address(8)?;
+            if dst.width() != Some(64) {
+                return bad("lea takes a 64-bit register".into());
+            }
+            return Ok(Kind::Ins(Ins { op, dst, src }));
+        }
         let dst = self.operand()?;
         self.want(",")?;
         let mut src = self.operand()?;
-        let no = self.no;
         let bad = |m: &str| Err(Diag::new("E-INSTR", no, m));
         let Some(w) = dst.width() else { return bad("the destination cannot be a constant") };
         if let (Opnd::Mem(_), Opnd::Mem(_)) = (dst, src) {
@@ -563,6 +617,21 @@ impl Line {
         }
         if op == Op::Test && matches!(src, Opnd::Mem(_)) {
             return bad("test has no `r, m` form; swap the operands");
+        }
+        if op.shifts() {
+            return match (dst, src) {
+                (Opnd::Reg(_), Opnd::Imm(k)) if 0 < k && k < w as u64 => Ok(Kind::Ins(Ins { op, dst, src })),
+                _ => bad("shifts and rotates take a register and a constant from 1 to its width minus 1"),
+            };
+        }
+        if matches!(op, Op::Adc | Op::Sbb | Op::Imul | Op::Cmov(_)) && matches!(dst, Opnd::Mem(_)) {
+            return bad("this instruction has no form that writes memory");
+        }
+        if matches!(op, Op::Imul | Op::Cmov(_)) && (w != 64 || matches!(src, Opnd::Imm(_))) {
+            return bad("this instruction takes 64-bit registers and no constant");
+        }
+        if matches!((op, src), (Op::Cmov(_), Opnd::Mem(_))) {
+            return bad("cmov takes two registers; load the value first");
         }
         match &mut src {
             Opnd::Imm(v) => {
@@ -823,43 +892,40 @@ fn print_opnd(o: &Opnd, w: u8) -> String {
         }
         Opnd::Mem(m) => {
             let size = ["byte", "word", "dword", "qword"][m.size.trailing_zeros() as usize];
-            let mut s = format!("{size} [{}", REGS[m.base as usize]);
-            if let Some((i, k)) = m.index {
-                s += &format!(" + {}", REGS[i as usize]);
-                if k > 1 {
-                    s += &format!("*{k}");
-                }
-            }
-            if m.disp > 0 {
-                s += &format!(" + {}", num(m.disp as u64));
-            }
-            s + "]"
+            format!("{size} {}", print_address(m))
         }
     }
 }
+fn print_address(m: &Mem) -> String {
+    let mut s = format!("[{}", REGS[m.base as usize]);
+    if let Some((i, k)) = m.index {
+        s += &format!(" + {}", REGS[i as usize]);
+        if k > 1 {
+            s += &format!("*{k}");
+        }
+    }
+    if m.disp > 0 {
+        s += &format!(" + {}", num(m.disp as u64));
+    }
+    s + "]"
+}
 pub fn print_ins(i: &Ins) -> String {
-    let m = match i.op {
-        Op::Mov => "mov",
-        Op::Movzx => "movzx",
-        Op::Add => "add",
-        Op::Cmp => "cmp",
-        Op::Xor => "xor",
-        Op::Test => "test",
-    };
+    let m = OPS.iter().find(|o| o.1 == i.op).unwrap().0;
     let w = i.width();
-    format!("{m} {}, {}", print_opnd(&i.dst, w), print_opnd(&i.src, w))
+    match (i.op, &i.src) {
+        (Op::Lea, Opnd::Mem(a)) => format!("{m} {}, {}", print_opnd(&i.dst, w), print_address(a)),
+        (op, src) if op.unary() || op == Op::Mul => format!("{m} {}", print_opnd(src, w)),
+        (_, src) => format!("{m} {}, {}", print_opnd(&i.dst, w), print_opnd(src, w)),
+    }
 }
 pub fn print_kind(k: &Kind) -> String {
     match k {
         Kind::Ins(i) => print_ins(i),
-        Kind::Jcc(c, l) => {
-            let m = match c {
-                Cond::E => "je",
-                Cond::B => "jb",
-                Cond::Be => "jbe",
-            };
-            format!("{m} @{l}")
-        }
+        Kind::Jcc(c, l) => format!("j{} @{l}", CONDS.iter().find(|x| x.1 == *c).unwrap().0),
+        Kind::Jmp(l) => format!("jmp @{l}"),
+        Kind::Push(r) => format!("push {}", REGS[*r as usize]),
+        Kind::Pop(r) => format!("pop {}", REGS[*r as usize]),
+        Kind::Call(n) => format!("call {n}"),
         Kind::Ret => "ret".into(),
         Kind::Label(n) => format!("@{n}:"),
         Kind::Loop { name, .. } => format!("loop @{name}"),

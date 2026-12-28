@@ -1,10 +1,10 @@
 //! Decides each block's level and builds the report.
+use crate::calls::{called, flow_of};
 use crate::contract::*;
-use crate::flow::{self, Flow};
+use crate::flow::Flow;
 use crate::interp::{self, Fail, Input, V};
 use crate::json::{obj, s, J};
 use crate::log::State;
-use crate::model::Cond;
 use crate::mutate::{self, Score};
 use crate::solve::{Solver, Verdict};
 use crate::symex::{self, Entry, Fact, Ob};
@@ -13,6 +13,8 @@ use crate::term::*;
 use crate::Diag;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 pub const TRUSTED_PARTS: [&str; 7] = [
     "instruction-model",
@@ -81,6 +83,14 @@ pub struct Report {
     pub tested: bool,
     pub mutants: Option<Score>,
     pub problems: Vec<Problem>,
+    /// Every `give` is proved, whatever is wrong with the contract itself.
+    pub holds: bool,
+    /// Safety was proved with the help of what a callee gives.
+    pub relies: bool,
+    /// Callees that kept this block from its own level.
+    pub held_back_by: Vec<String>,
+    /// Callees that were not checked in this run. The level counts only if they are fine.
+    pub assumes: Vec<String>,
 }
 
 fn hash(t: &str) -> String {
@@ -94,19 +104,20 @@ struct Inputs {
     all: Vec<Input>,
 }
 
-pub fn check_block(b: &Block, o: &Opts, sv: &mut Solver) -> Report {
+/// `all` is the file that `b` belongs to; only headers of blocks it calls matter for proofs.
+pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Report {
     let mut i = Inputs { small: vec![], all: vec![] };
     if resolve(b).is_ok() {
         i.small = interp::small_inputs(b);
         i.all = i.small.clone();
         i.all.extend(interp::generated(b, o.seed, o.tests).into_iter().filter(|x| !i.small.contains(x)));
     }
-    let mut r = verdict(b, &i, sv);
+    let mut r = verdict(b, all, &i, sv);
     if r.level != Level::None && !matches!(r.contract, Some("vacuous" | "undefined")) {
-        run_tests(b, &i, o, &mut r);
+        run_tests(b, all, &i, o, &mut r);
     }
     if !r.problems.is_empty() {
-        let fixes = repairs(b, &r, &i, sv);
+        let fixes = repairs(b, all, &r, &i, sv);
         if let Some(p) = r.problems.iter_mut().find(|p| p.d.code.starts_with("E-")) {
             p.repairs = fixes;
         }
@@ -116,16 +127,19 @@ pub fn check_block(b: &Block, o: &Opts, sv: &mut Solver) -> Report {
 
 fn internal(b: &Block, r: &mut Report, m: String) {
     r.level = Level::None;
+    r.holds = false;
     r.problems.insert(0, Diag::new("E-INTERNAL", b.line, format!("{m}; this is a Tenon bug")).into());
 }
 
 /// L1, then the mutation check. Both only run the block on the instruction model.
-fn run_tests(b: &Block, i: &Inputs, o: &Opts, r: &mut Report) {
-    let Ok(flow) = flow::analyze(b) else { return };
+fn run_tests(b: &Block, all: &[Block], i: &Inputs, o: &Opts, r: &mut Report) {
+    let Ok(flow) = flow_of(b, all) else { return };
     let mut t = Tests { seed: o.seed, passed: 0, unfinished: 0, failed: None };
     for x in &i.all {
         match interp::run_with(b, &flow, x, false) {
             Some(Ok(_)) => t.passed += 1,
+            // A callee that breaks its own header says nothing about this block.
+            Some(Err(f)) if f.callee.is_some() => t.unfinished += 1,
             Some(Err(f)) => t.failed = Some((f.line, x.clone())),
             // Not a pass, but it does not contradict a proof either.
             None => t.unfinished += 1,
@@ -147,7 +161,7 @@ fn run_tests(b: &Block, i: &Inputs, o: &Opts, r: &mut Report) {
         }
         return;
     }
-    r.mutants = mutate::score(b, &i.small, &i.all[i.small.len()..]);
+    r.mutants = mutate::score(b, &flow, &i.small, &i.all[i.small.len()..]);
     let missed = r.mutants.as_ref().map_or(0, |m| m.missed);
     if missed == 0 {
         return;
@@ -166,7 +180,7 @@ fn run_tests(b: &Block, i: &Inputs, o: &Opts, r: &mut Report) {
     }
 }
 
-fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
+fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report {
     let mut r = Report {
         id: b.name.clone(),
         rev: hash(&print_block(b)),
@@ -177,6 +191,10 @@ fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
         tested: false,
         mutants: None,
         problems: vec![],
+        holds: false,
+        relies: false,
+        held_back_by: vec![],
+        assumes: vec![],
     };
     if let Err(d) = resolve(b) {
         r.problems.push(d.into());
@@ -186,7 +204,7 @@ fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
     let (contract, found) = contract_checks(b, &e, &inputs.small, sv);
     r.contract = Some(contract);
     r.problems = found;
-    let flow = match flow::analyze(b) {
+    let flow = match flow_of(b, all) {
         Ok(f) => f,
         Err(ds) => {
             r.problems.splice(0..0, ds.into_iter().map(Problem::from));
@@ -206,7 +224,7 @@ fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
             if body.iter().any(|p: &Problem| p.d.line == o.d.line && p.d.code == o.d.code) {
                 continue;
             }
-            if let Some(p) = discharge(b, &flow, &e, &inputs.all, o, sv) {
+            if let Some(p) = discharge(b, &flow, &e, &inputs.all, o, sv, &mut r.relies) {
                 body.push(p);
             }
         }
@@ -220,6 +238,7 @@ fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
         }
         r.level = if l0 { Level::Safe } else { Level::Proven };
     }
+    r.holds = r.level == Level::Proven && ["strong", "weak"].contains(&contract);
     if r.level == Level::Proven && contract != "strong" {
         r.level = Level::Safe;
     }
@@ -232,7 +251,8 @@ fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
             }
             let bad = match interp::run(b, &flow, i) {
                 Some(Ok(_)) => continue,
-                Some(Err(f)) if r.level == Level::Safe && !["E-BOUNDS", "E-CLOBBER"].contains(&f.code) => continue,
+                Some(Err(f)) if f.callee.is_some() => continue,
+                Some(Err(f)) if r.level == Level::Safe && !f.l0 => continue,
                 Some(Err(f)) => format!("{} at line {}", f.code, f.line),
                 None if r.level == Level::Safe || n >= inputs.small.len() => {
                     unfinished += 1;
@@ -276,15 +296,26 @@ fn mem_json(rs: &[Region], mem: &[Vec<u8>]) -> J {
     J::Obj(rs.iter().zip(mem).map(|(r, m)| (r.name.clone(), hex(m))).collect())
 }
 
-fn discharge(b: &Block, flow: &Flow, e: &Entry, small: &[Input], o: &Ob, sv: &mut Solver) -> Option<Problem> {
+fn discharge(b: &Block, flow: &Flow, e: &Entry, small: &[Input], o: &Ob, sv: &mut Solver, relies: &mut bool) -> Option<Problem> {
     let ints = int_names(b);
     let mut show: Vec<T> = ints.iter().map(|n| e.names[*n]).collect();
     show.extend(o.show.iter().map(|x| x.1));
     if let Some(a) = &o.access {
         show.extend([a.off, e.bytes[a.region]]);
     }
+    // Safety should not hang on a promise that may turn out false, so first try without.
+    let promised = o.l0 && o.facts.iter().any(|f| f.promised && !f.mem);
+    if promised {
+        let own: Vec<Fact> = o.facts.iter().filter(|f| !f.promised).cloned().collect();
+        if sv.prove(&own, true, &o.goal, &o.cands, &[]) == Verdict::Proved {
+            return None;
+        }
+    }
     let vals = match sv.prove(&o.facts, o.l0, &o.goal, &o.cands, &show) {
-        Verdict::Proved => return None,
+        Verdict::Proved => {
+            *relies |= promised;
+            return None;
+        }
         Verdict::Refuted(v) => Some(v),
         Verdict::Unknown(why) => {
             // Running it may still show that the claim is false.
@@ -316,7 +347,7 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, small: &[Input], o: &Ob, sv: &mu
             })
             .collect();
         let mut ex = vec![("kind", s("run")), ("in", nums(i.ints.clone()))];
-        if i.mem.iter().all(|m| m.len() <= 64) && ["E-INV", "E-GIVE", "E-DEC"].contains(&o.d.code) {
+        if i.mem.iter().all(|m| m.len() <= 64) && ["E-INV", "E-GIVE", "E-DEC", "E-CALL"].contains(&o.d.code) {
             ex.push(("mem", mem_json(&e.regions, &i.mem)));
         }
         ex.push(("at", nums(at)));
@@ -410,7 +441,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
     let mut later = vec![];
     for (names, now, first) in [(&na, &ma, true), (&nb, &mb, false)] {
         for c in &b.give {
-            let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem };
+            let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem, view: &[] };
             let (f, def) = cx.formula(&c.e);
             // Each line may rely on the ones above it.
             if first {
@@ -422,7 +453,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
     // A `loose` range must be defined and stay inside its region.
     for l in &b.loose {
         let Some((lo, hi)) = &l.range else { continue };
-        let cx = Cx { b, regions: &e.regions, names: &na, reg: &|_| unreachable!(), now: &ma, entry: &e.mem };
+        let cx = Cx { b, regions: &e.regions, names: &na, reg: &|_| unreachable!(), now: &ma, entry: &e.mem, view: &[] };
         let ((_, d1), (hi, d2)) = (cx.int(lo), cx.int(hi));
         let len = &e.regions.iter().find(|r| r.name == l.name).unwrap().len;
         let inside = Formula::plain(ule(hi, len_term(len, &e.names)));
@@ -454,7 +485,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
         for l in b.loose.iter().filter(|l| l.name == r.name) {
             let (lo, hi) = l.range.as_ref().unwrap();
             let within = |names: &HashMap<String, T>, now: &Vec<T>| {
-                let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem };
+                let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem, view: &[] };
                 conj(ule(cx.int(lo).0, i), ult(i, cx.int(hi).0))
             };
             fixed = conj(fixed, not(conj(within(&na, &ma), within(&nb, &mb))));
@@ -560,9 +591,9 @@ fn edits(b: &Block) -> Vec<(Edit, Block)> {
     for (i, it) in b.body.iter().enumerate() {
         match &it.kind {
             Kind::Jcc(c, l) => {
-                for d in [Cond::B, Cond::Be, Cond::E].into_iter().filter(|d| d != c) {
+                for d in c.near() {
                     let mut n = b.clone();
-                    n.body[i].kind = Kind::Jcc(d, l.clone());
+                    n.body[i].kind = Kind::Jcc(*d, l.clone());
                     out.push(((it.line, print_kind(&it.kind), print_kind(&n.body[i].kind)), n));
                 }
             }
@@ -589,20 +620,20 @@ fn edits(b: &Block) -> Vec<(Edit, Block)> {
 }
 
 /// One or two edits after which the whole block passes. Headers are never touched.
-fn repairs(b: &Block, r: &Report, inputs: &Inputs, sv: &mut Solver) -> Vec<Vec<Edit>> {
+fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solver) -> Vec<Vec<Edit>> {
     const TRIES: usize = 6;
-    let body_codes = ["E-BOUNDS", "E-INV", "E-DEC", "E-GIVE"];
+    let body_codes = ["E-BOUNDS", "E-INV", "E-DEC", "E-GIVE", "E-CALL"];
     if r.contract != Some("strong") || !r.problems.iter().all(|p| body_codes.contains(&p.d.code)) {
         return vec![];
     }
     let mut tries = 0;
     let mut good = |b: &Block| {
-        let Ok(f) = flow::analyze(b) else { return false };
+        let Ok(f) = flow_of(b, all) else { return false };
         if tries >= TRIES || !inputs.small.iter().all(|i| matches!(interp::run(b, &f, i), Some(Ok(_)))) {
             return false;
         }
         tries += 1;
-        verdict(b, inputs, sv).problems.is_empty()
+        verdict(b, all, inputs, sv).problems.is_empty()
     };
     let ones = edits(b);
     let mut fixes: Vec<Vec<Edit>> = ones.iter().filter(|(_, n)| good(n)).map(|(e, _)| vec![e.clone()]).collect();
@@ -629,6 +660,76 @@ pub struct Checked {
 
 pub fn check_source(src: &str, sv: &mut Solver) -> Checked {
     check_logged(src, None, &Opts::default(), sv)
+}
+pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut Solver) -> Checked {
+    check_part(src, &Scope::default(), logged, opts, sv)
+}
+
+/// What to check, and where the called blocks are.
+#[derive(Default)]
+pub struct Scope<'a> {
+    /// Check only these blocks. The report says which ones were left out.
+    pub only: Option<&'a [&'a str]>,
+    /// The rest of the file, when the text is only part of it.
+    pub rest: &'a [Block],
+}
+
+/// Run `f` on 0..n, on as many threads as the machine has, and keep the order.
+/// Each call gets a thread of its own, so nothing carries over from one to the next.
+pub fn in_parallel<X: Send>(n: usize, f: impl Fn(usize) -> X + Sync) -> Vec<X> {
+    let next = AtomicUsize::new(0);
+    let done: Vec<Mutex<Option<X>>> = (0..n).map(|_| Mutex::new(None)).collect();
+    let workers = std::thread::available_parallelism().map_or(1, |w| w.get()).min(n);
+    let work = || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        if i >= n {
+            return;
+        }
+        std::thread::scope(|s| {
+            let t = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || f(i));
+            let x = t.expect("cannot start a thread").join();
+            *done[i].lock().unwrap() = Some(x.unwrap_or_else(|p| std::panic::resume_unwind(p)));
+        });
+    };
+    std::thread::scope(|s| (0..workers).for_each(|_| drop(s.spawn(work))));
+    done.into_iter().map(|x| x.into_inner().unwrap().unwrap()).collect()
+}
+
+/// A block is no better than the blocks it calls.
+fn hold_back(blocks: &[Block], reports: &mut [Report]) {
+    type Seen = HashMap<String, (Level, bool)>;
+    fn settle(id: &str, blocks: &[Block], reports: &mut [Report], seen: &mut Seen) -> Option<(Level, bool)> {
+        if let Some(x) = seen.get(id) {
+            return Some(*x);
+        }
+        let k = reports.iter().position(|r| r.id == id)?;
+        // Blocks that call each other in a circle have no level at all.
+        seen.insert(id.into(), (Level::None, false));
+        let (own, relies, tested) = (reports[k].level, reports[k].relies, reports[k].tested);
+        let (mut level, mut holds) = (own, reports[k].holds);
+        for c in called(blocks.iter().find(|b| b.name == id)?) {
+            let Some((l, h)) = settle(c, blocks, reports, seen) else {
+                reports[k].assumes.push(c.into());
+                continue;
+            };
+            holds &= h;
+            let most = if relies && !h { Level::None } else { l };
+            if most < own {
+                reports[k].held_back_by.push(c.into());
+            }
+            level = level.min(most);
+        }
+        if level == Level::Tested && !tested {
+            level = Level::Safe;
+        }
+        reports[k].level = level;
+        seen.insert(id.into(), (level, holds));
+        Some((level, holds))
+    }
+    let mut seen = Seen::new();
+    for b in blocks {
+        settle(&b.name, blocks, reports, &mut seen);
+    }
 }
 
 /// The approval log, and whether `src` is the whole file or one block of it.
@@ -669,7 +770,7 @@ fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, erro
     }
 }
 
-pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut Solver) -> Checked {
+pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts, sv: &mut Solver) -> Checked {
     let text = |line: usize| s(src.lines().nth(line.wrapping_sub(1)).unwrap_or("").trim());
     let diag = |p: &Problem| {
         let mut kv = vec![
@@ -706,13 +807,32 @@ pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut So
             vec![]
         }
     };
-    let mut reports: Vec<Report> = blocks.iter().map(|b| check_block(b, opts, sv)).collect();
-    if !blocks.is_empty() {
-        audit(&blocks, &mut reports, logged, &mut errors);
+    let mut all = blocks.clone();
+    all.extend(scope.rest.iter().filter(|r| !blocks.iter().any(|b| b.name == r.name)).cloned());
+    let (picked, left): (Vec<Block>, Vec<Block>) =
+        blocks.iter().cloned().partition(|b| scope.only.is_none_or(|o| o.contains(&b.name.as_str())));
+    let solvers: Vec<Mutex<Solver>> = picked.iter().map(|_| Mutex::new(sv.fresh())).collect();
+    let done = in_parallel(picked.len(), |i| {
+        let mut own = solvers[i].lock().unwrap();
+        let r = check_block(&picked[i], &all, opts, &mut own);
+        own.stop();
+        (r, own.queries, own.time)
+    });
+    let mut reports = vec![];
+    for (r, queries, time) in done {
+        reports.push(r);
+        sv.queries += queries;
+        sv.time += time;
     }
+    if !blocks.is_empty() {
+        let logged = logged.map(|l| Logged { log: l.log, whole: l.whole && left.is_empty() });
+        audit(&picked, &mut reports, logged.as_ref(), &mut errors);
+    }
+    hold_back(&picked, &mut reports);
     let ok = errors.is_empty() && reports.iter().all(|r| r.problems.is_empty() && r.level == Level::Proven);
+    let names = |v: &[String]| J::Arr(v.iter().map(s).collect());
     let block = |r: &Report| {
-        obj(vec![
+        let mut kv = vec![
             ("id", s(r.id.clone())),
             ("rev", s(r.rev.clone())),
             ("crev", s(r.crev.clone())),
@@ -728,8 +848,14 @@ pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut So
             ("contract", r.contract.map_or(J::Null, s)),
             ("tests", r.tests.as_ref().map_or(J::Null, |t| tests_json(r, t, &blocks))),
             ("mutants", r.mutants.as_ref().map_or(J::Null, |m| m.json())),
-            ("errors", J::Arr(r.problems.iter().map(diag).collect())),
-        ])
+        ];
+        for (k, v) in [("held_back_by", &r.held_back_by), ("assumes", &r.assumes)] {
+            if !v.is_empty() {
+                kv.push((k, names(v)));
+            }
+        }
+        kv.push(("errors", J::Arr(r.problems.iter().map(diag).collect())));
+        obj(kv)
     };
     let mut kv = vec![("v", J::Num(1)), ("ok", J::Bool(ok))];
     if !errors.is_empty() {
@@ -739,6 +865,9 @@ pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut So
         kv.push(("canonical", s(c)));
     }
     kv.push(("blocks", J::Arr(reports.iter().map(block).collect())));
+    if !left.is_empty() {
+        kv.push(("unchecked", J::Arr(left.iter().map(|b| s(&b.name)).collect())));
+    }
     kv.push(("trusted", J::Arr(vec![])));
     // Without a log nobody has vouched for the headers. With one, names are claims or certified.
     let issuer = logged.and_then(|l| l.log.issuer.as_ref());

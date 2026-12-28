@@ -3,8 +3,9 @@
 //! TRUSTED. Loops are cut at their heads: each way in is followed separately,
 //! everything the loop writes is forgotten, and only the `inv` lines are kept.
 use crate::contract::*;
+use crate::calls::regs_written;
 use crate::flow::{target, Flow, Know};
-use crate::model::{self, Flags};
+use crate::model::{self, Flags, Op};
 use crate::syntax::*;
 use crate::term::*;
 use crate::Diag;
@@ -20,10 +21,14 @@ pub struct Fact {
     pub f: Formula,
     /// Mentions memory contents, so it may not support an L0 claim.
     pub mem: bool,
+    /// Promised by a callee, so it holds only if the callee is proven.
+    pub promised: bool,
+    /// How a callee's element numbers relate to ours.
+    pub views: Vec<View>,
 }
 impl Fact {
     pub fn new(f: Formula) -> Fact {
-        Fact { mem: reads_memory(f.m), f }
+        Fact { mem: reads_memory(f.m), f, promised: false, views: vec![] }
     }
 }
 pub struct Ob {
@@ -82,7 +87,7 @@ pub fn entry(b: &Block) -> Entry {
         .collect();
     let mut defined = vec![];
     for c in &b.need {
-        let cx = Cx { b, regions: &rs, names: &names, reg: &|_| unreachable!(), now: &mem, entry: &mem };
+        let cx = Cx { b, regions: &rs, names: &names, reg: &|_| unreachable!(), now: &mem, entry: &mem, view: &[] };
         let (f, def) = cx.formula(&c.e);
         defined.extend(def.into_iter().map(|g| undefined(c, g, &facts)));
         facts.push(Fact::new(f));
@@ -104,11 +109,13 @@ pub fn undefined(c: &Clause, goal: Formula, facts: &[Fact]) -> Ob {
 }
 
 #[derive(Clone)]
-struct State {
-    regs: [Val; 16],
-    flags: Option<Flags>,
-    mem: Vec<T>,
-    facts: Vec<Fact>,
+pub struct State {
+    pub regs: [Val; 16],
+    pub flags: Flags,
+    pub mem: Vec<T>,
+    /// Registers saved by `push`, oldest first.
+    pub stack: Vec<Val>,
+    pub facts: Vec<Fact>,
     cands: Vec<T>,
     /// Loops we are inside, with the measure at the head of this pass.
     active: Vec<(usize, T)>,
@@ -122,21 +129,39 @@ pub struct Exec<'a> {
     /// Declared clobbers seen to differ at some `ret`.
     changed: [bool; 16],
     steps: usize,
+    /// Body item to watch, and the state of each path that arrives there.
+    watch: Option<usize>,
+    seen: Vec<State>,
+    /// Where each unknown value came from, for people and agents to read.
+    pub labels: HashMap<T, String>,
 }
 const MAX_STEPS: usize = 20_000;
 
 type Res = Result<(), Diag>;
 
-pub fn run(b: &Block, flow: &Flow, e: &Entry) -> Result<Vec<Ob>, Diag> {
-    let mut x = Exec { b, flow, e, obs: vec![], changed: [false; 16], steps: 0 };
+fn start<'a>(b: &'a Block, flow: &'a Flow, e: &'a Entry, watch: Option<usize>) -> (Exec<'a>, State) {
+    let x = Exec { b, flow, e, obs: vec![], changed: [false; 16], steps: 0, watch, seen: vec![], labels: HashMap::new() };
     let st = State {
         regs: e.regs,
-        flags: None,
+        flags: Flags::default(),
         mem: e.mem.clone(),
+        stack: vec![],
         facts: e.facts.clone(),
         cands: vec![],
         active: vec![],
     };
+    (x, st)
+}
+
+/// Every state in which the walk arrives at body item `at`, and the names of unknown values.
+pub fn arrivals(b: &Block, flow: &Flow, e: &Entry, at: usize) -> Result<(Vec<State>, HashMap<T, String>), Diag> {
+    let (mut x, st) = start(b, flow, e, Some(at));
+    x.walk(0, st)?;
+    Ok((x.seen, x.labels))
+}
+
+pub fn run(b: &Block, flow: &Flow, e: &Entry) -> Result<Vec<Ob>, Diag> {
+    let (mut x, st) = start(b, flow, e, None);
     x.walk(0, st)?;
     for r in &b.clobber {
         if !x.changed[*r as usize] {
@@ -194,7 +219,7 @@ impl Exec<'_> {
         self.cx(st, names, &reg).formula(e)
     }
     fn cx<'a>(&'a self, st: &'a State, names: &'a HashMap<String, T>, reg: &'a dyn Fn(Reg) -> T) -> Cx<'a> {
-        Cx { b: self.b, regions: &self.e.regions, names, reg, now: &st.mem, entry: &self.e.mem }
+        Cx { b: self.b, regions: &self.e.regions, names, reg, now: &st.mem, entry: &self.e.mem, view: &[] }
     }
     fn measure(&self, st: &State, e: &Expr) -> (T, Vec<Formula>) {
         let reg = |r| zx(64, self.int(st, r));
@@ -209,16 +234,25 @@ impl Exec<'_> {
                 return Err(Diag::new("E-UNKNOWN", b.line, "too many paths through this block; split it"));
             }
             let line = b.body[i].line;
+            if self.watch == Some(i) {
+                self.seen.push(st.clone());
+            }
             match &b.body[i].kind {
                 Kind::Label(_) => {}
+                Kind::Jmp(l) => {
+                    i = target(b, l).unwrap();
+                    continue;
+                }
+                Kind::Push(r) => st.stack.push(st.regs[*r as usize]),
+                Kind::Pop(r) => st.regs[*r as usize] = st.stack.pop().expect("flow analysis let an empty stack be popped"),
+                Kind::Call(n) => self.call(&mut st, n, line),
                 Kind::Loop { .. } => {
                     if !self.head(i, &mut st)? {
                         return Ok(());
                     }
                 }
                 Kind::Jcc(c, l) => {
-                    let f = st.flags.expect("flow analysis let unknown flags be read");
-                    let t = model::taken(*c, &f);
+                    let t = model::taken(*c, &st.flags);
                     let mut yes = st.clone();
                     yes.facts.push(Fact::new(Formula::plain(t)));
                     st.facts.push(Fact::new(Formula::plain(not(t))));
@@ -243,24 +277,34 @@ impl Exec<'_> {
         let w = x.width();
         // Pointer results: copy, or offset by a number.
         if let (Opnd::Reg((d, 64)), true) = (x.dst, x.op.writes_dst()) {
-            if let (model::Op::Mov, Opnd::Reg((s, 64))) = (x.op, x.src) {
-                if let v @ Val::Ptr(..) = st.regs[s as usize] {
-                    st.regs[d as usize] = v;
+            match (x.op, x.src, st.regs[d as usize]) {
+                (Op::Mov, Opnd::Reg((s, 64)), _) if matches!(st.regs[s as usize], Val::Ptr(..)) => {
+                    st.regs[d as usize] = st.regs[s as usize];
                     return;
                 }
-            }
-            if let (model::Op::Add, Val::Ptr(r, off)) = (x.op, st.regs[d as usize]) {
-                let v = self.read(st, &x.src, 64, line);
-                st.regs[d as usize] = Val::Ptr(r, add(off, v));
-                st.flags = None;
-                return;
+                (Op::Add | Op::Sub, _, Val::Ptr(r, off)) => {
+                    let v = self.read(st, &x.src, 64, line);
+                    st.regs[d as usize] = Val::Ptr(r, if x.op == Op::Add { add(off, v) } else { sub(off, v) });
+                    st.flags = Flags::default();
+                    return;
+                }
+                (Op::Lea, Opnd::Mem(m), _) => {
+                    let index = m.index.map(|(i, s)| (self.int(st, (i, 64)), s));
+                    let at = |base| model::address(base, index, m.disp);
+                    st.regs[d as usize] = match st.regs[m.base as usize] {
+                        Val::Ptr(r, off) => Val::Ptr(r, at(off)),
+                        Val::Int(v) => Val::Int(at(v)),
+                    };
+                    return;
+                }
+                _ => {}
             }
         }
         // `xor r, r` is 0 whatever r held, so do not look at it.
-        let zeroing = x.op == model::Op::Xor && x.dst == x.src;
+        let zeroing = x.op == Op::Xor && x.dst == x.src;
         let zero = zeroing.then(|| bv(w, 0));
         let mut b = zero.unwrap_or_else(|| self.read(st, &x.src, w, line));
-        if x.op == model::Op::Movzx {
+        if x.op == Op::Movzx {
             b = zx(32, b);
         }
         let mut place = None;
@@ -274,11 +318,12 @@ impl Exec<'_> {
             (Opnd::Reg(r), _) => x.op.reads_dst().then(|| self.int(st, *r)),
             (Opnd::Imm(_), _) => unreachable!(),
         };
-        let (result, flags) = model::exec(x.op, a, b);
-        if flags.is_some() {
-            st.flags = flags;
+        let out = model::exec(x.op, a, b, &st.flags);
+        st.flags = out.flags;
+        if let Some(h) = out.high {
+            st.regs[model::RDX as usize] = Val::Int(h);
         }
-        match (result, place, x.dst) {
+        match (out.val, place, x.dst) {
             (Some(v), Some((r, off)), _) => st.mem[r] = store_n(st.mem[r], off, v),
             (Some(v), None, Opnd::Reg((r, _))) => {
                 let old = match st.regs[r as usize] {
@@ -303,8 +348,96 @@ impl Exec<'_> {
     /// The loaded value gets a name, so L0 can use it without its contents.
     fn load(&mut self, st: &mut State, r: usize, off: T, size: u8) -> T {
         let v = var(8 * size);
-        st.facts.push(Fact { f: Formula::plain(eq(v, load(st.mem[r], off, size))), mem: true });
+        let is = Formula::plain(eq(v, load(st.mem[r], off, size)));
+        st.facts.push(Fact { mem: true, ..Fact::new(is) });
+        let n = self.labels.len();
+        self.labels.insert(v, format!("load{n}"));
         v
+    }
+
+    /// Require what the callee's header asks for, forget what it may change,
+    /// and rely on what it gives. Its body is never looked at.
+    fn call(&mut self, st: &mut State, name: &str, line: usize) {
+        let c = &self.flow.callees[name].b;
+        let rs = regions(c);
+        let bad = |m: String| Diag::new("E-CALL", line, m);
+        let mut names = HashMap::new();
+        let mut at = vec![];
+        for x in &c.ins {
+            match (&x.ty, st.regs[x.reg.0 as usize]) {
+                (Ty::Int(_), _) => {
+                    names.insert(x.name.clone(), zx(64, self.int(st, x.reg)));
+                }
+                (Ty::Region { .. }, Val::Ptr(r, off)) => at.push((r, off)),
+                (Ty::Region { .. }, Val::Int(_)) => panic!("flow analysis let a number be passed as a region"),
+            }
+        }
+        let show: Vec<Reg> = c.ins.iter().filter(|x| matches!(x.ty, Ty::Int(_))).map(|x| x.reg).collect();
+
+        // Each region lies inside one of ours, and no other region overlaps a writable one.
+        let mut parts = vec![];
+        for (r, (p, off)) in rs.iter().zip(&at) {
+            let n = len_term(&r.len, &names);
+            let len = elem_off(n, r.elem);
+            let goal = conj(ule(n, b64(u64::MAX / r.elem as u64)), model::range_fits(*off, len, self.e.bytes[*p]));
+            let m = format!("the bytes that `{name}` takes as `{}` can leave `{}`", r.name, self.e.regions[*p].name);
+            self.ob(st, true, bad(m), Formula::plain(goal), &show);
+            st.facts.push(Fact::new(Formula::plain(goal)));
+            parts.push((*off, len));
+        }
+        for i in 0..rs.len() {
+            for j in 0..i {
+                if at[i].0 != at[j].0 || !(rs[i].mutable || rs[j].mutable) {
+                    continue;
+                }
+                let goal = Formula::plain(model::apart(parts[i], parts[j]));
+                let m = format!("the bytes that `{name}` takes as `{}` and `{}` can overlap", rs[j].name, rs[i].name);
+                self.ob(st, true, bad(m), goal.clone(), &show);
+                st.facts.push(Fact::new(goal));
+            }
+        }
+
+        let views: Vec<View> = rs
+            .iter()
+            .zip(&at)
+            .map(|(r, (p, off))| View { off: *off, outer: self.e.regions[*p].elem, inner: r.elem })
+            .collect();
+        let before: Vec<T> = at.iter().map(|(p, _)| st.mem[*p]).collect();
+        let none = |_| unreachable!("a header line names no register");
+        // L0 does not check a `need` about memory, so it cannot use what follows from one.
+        let mut firm = true;
+        for l in &c.need {
+            let cx = Cx { b: c, regions: &rs, names: &names, reg: &none, now: &before, entry: &before, view: &views };
+            let (f, _) = cx.formula(&l.e);
+            let m = format!("`{name}` needs `{}`, which can be false here", print_expr(&l.e));
+            firm &= !reads_memory(f.m);
+            self.ob(st, !reads_memory(f.m), bad(m), f.clone(), &show);
+            st.facts.push(Fact { views: views.clone(), ..Fact::new(f) });
+        }
+
+        for r in &c.clobber {
+            st.regs[*r as usize] = Val::Int(var(64));
+        }
+        for o in &c.outs {
+            let v = var(64);
+            st.regs[o.reg.0 as usize] = Val::Int(v);
+            names.insert(o.name.clone(), zx(64, low(v, o.reg.1)));
+            self.labels.insert(v, format!("{name}.{}@{line}", o.name));
+        }
+        st.flags = Flags::default();
+        let mut now = before.clone();
+        for (k, r) in rs.iter().enumerate().filter(|(_, r)| r.mutable) {
+            now[k] = arr_var();
+            self.labels.insert(now[k], format!("{name}.{}@{line}", r.name));
+            let p = at[k].0;
+            st.mem[p] = splice(st.mem[p], parts[k].0, parts[k].1, now[k]);
+        }
+        for l in &c.give {
+            let cx = Cx { b: c, regions: &rs, names: &names, reg: &none, now: &now, entry: &before, view: &views };
+            let (f, _) = cx.formula(&l.e);
+            let is = Fact::new(f);
+            st.facts.push(Fact { promised: true, mem: is.mem || !firm, views: views.clone(), ..is });
+        }
     }
 
     /// Arrive at a loop head. Returns false when this path ends here.
@@ -334,16 +467,28 @@ impl Exec<'_> {
             self.ob(st, false, Diag::new("E-DEC", dec.line, m), Formula::plain(ult(now, before)), &regs);
             return Ok(false);
         }
+        let Kind::Loop { name, .. } = &b.body[i].kind else { unreachable!() };
+        let kinds = &self.flow.at[i];
+        let mut forget = |k: Know, what: String| {
+            let v = var(64);
+            self.labels.insert(v, format!("{what}@{name}"));
+            match k {
+                Know::Ptr(p) => Val::Ptr(p, v),
+                Know::Int(_) => Val::Int(v),
+            }
+        };
         for r in &info.regs {
-            st.regs[*r as usize] = match self.flow.at[i].regs[*r as usize] {
-                Know::Ptr(p) => Val::Ptr(p, var(64)),
-                Know::Int(_) => Val::Int(var(64)),
-            };
+            st.regs[*r as usize] = forget(kinds.regs[*r as usize], reg_name((*r, 64)));
+        }
+        let depth = st.stack.len();
+        for s in info.slots.iter().filter(|s| **s < depth) {
+            st.stack[*s] = forget(kinds.stack[*s], format!("saved{s}"));
         }
         for r in &info.regions {
             st.mem[*r] = arr_var();
+            self.labels.insert(st.mem[*r], format!("{}@{name}", self.e.regions[*r].name));
         }
-        st.flags = None;
+        st.flags = Flags::default();
         for c in inv {
             let (f, def) = self.formula(st, &self.e.names, &c.e);
             self.obs.extend(def.into_iter().map(|g| undefined(c, g, &st.facts)));
@@ -370,10 +515,7 @@ impl Exec<'_> {
                 (Val::Ptr(p, x), Val::Ptr(q, y)) if p == q => eq(x, y),
                 _ => bool(false),
             };
-            let first = b.body.iter().find(|i| match &i.kind {
-                Kind::Ins(x) => x.op.writes_dst() && matches!(x.dst, Opnd::Reg((d, _)) if d == r),
-                _ => false,
-            });
+            let first = b.body.iter().find(|i| regs_written(&i.kind, &self.flow.callees).contains(&r));
             let n = reg_name((r, 64));
             let m = format!("{n} may differ from its entry value at the `ret` on line {line}, but `clobber` does not list it");
             let d = Diag::new("E-CLOBBER", first.map_or(line, |i| i.line), m);

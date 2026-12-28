@@ -4,7 +4,7 @@ use tenon::interp::{self, Rng};
 use tenon::native::{self, Outcome};
 use tenon::solve::Solver;
 use tenon::syntax::*;
-use tenon::{contract, flow};
+use tenon::{calls, contract};
 
 fn check(src: &str) -> Checked {
     check_source(src, &mut Solver::new().unwrap())
@@ -20,7 +20,7 @@ fn codes(c: &Checked) -> Vec<(&'static str, usize)> {
 
 /// Native runs beside unmapped pages, compared with the interpreter.
 fn runs_natively(b: &Block, big: &[u64]) -> usize {
-    let f = flow::analyze(b).ok().unwrap();
+    let f = calls::flow_of(b, &[]).ok().unwrap();
     let rs = contract::regions(b);
     let mut inputs = interp::small_inputs(b);
     let mut rng = Rng(5);
@@ -32,7 +32,7 @@ fn runs_natively(b: &Block, big: &[u64]) -> usize {
     for i in &inputs {
         let want = interp::run(b, &f, i).expect("ends").unwrap_or_else(|e| panic!("{e:?} on {i:?}"));
         for end in [true, false] {
-            let Outcome::Ret { before, after, mem } = native::run(b, i, end) else { panic!("crashed on {:?}", i.ints) };
+            let Outcome::Ret { before, after, mem } = native::run(b, &f.callees, i, end) else { panic!("crashed on {:?}", i.ints) };
             assert_eq!(mem, want.mem);
             for r in LISTED {
                 match b.outs.iter().find(|o| o.reg.0 == r) {
@@ -114,7 +114,7 @@ fn one_byte_too_far_is_rejected_and_really_crashes() {
     let fix = [(13, "inv rcx <= n", "inv rcx < n"), (20, "jbe @next", "jb @next")];
     assert_eq!(c.reports[0].problems[0].repairs, [fix.map(|(l, a, b)| (l, a.to_string(), b.to_string()))]);
     let i = interp::small_inputs(&c.blocks[0]).into_iter().find(|i| i.ints[0].1 == 1).unwrap();
-    assert_eq!(native::run(&c.blocks[0], &i, true), Outcome::Signal(11));
+    assert_eq!(native::run(&c.blocks[0], &Default::default(), &i, true), Outcome::Signal(11));
 
     let c = check(&sample("copy_over_inv"));
     assert_eq!(codes(&c), [("E-INV", 13)]);
@@ -227,7 +227,6 @@ fn rejected_cases() {
         ),
         ("wrong result", "in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r == x".into(), "mov eax, edi / ret", "E-GIVE"),
         ("missing instruction", h("clobber none / stack 0 / give 0 == 0"), "div rcx / ret", "E-INSTR"),
-        ("instruction from a later build", h("clobber rax / stack 0 / give 0 == 0"), "lea rax, [rsi] / ret", "E-INSTR"),
         ("mixed widths", h("clobber rax / stack 0 / give 0 == 0"), "mov rax, edx / ret", "E-INSTR"),
         ("constant too large", h("clobber rdx, flags / stack 0 / give 0 == 0"), "add rdx, 0x80000000 / ret", "E-INSTR"),
         ("two memory operands", h("clobber none / stack 0 / give 0 == 0"), "mov byte [rdi], byte [rsi] / ret", "E-INSTR"),
@@ -299,7 +298,7 @@ fn agent_written_copies() {
             assert_eq!(codes(&c)[0].0, code);
             assert_eq!(c.reports[0].level, Level::None);
             let i = interp::small_inputs(&c.blocks[0]).into_iter().find(|i| i.ints[0].1 == 1).unwrap();
-            assert_eq!(native::run(&c.blocks[0], &i, true), Outcome::Signal(11), "really crashes");
+            assert_eq!(native::run(&c.blocks[0], &Default::default(), &i, true), Outcome::Signal(11), "really crashes");
         }
     }
 }
@@ -382,9 +381,9 @@ fn accepted_mutants_never_misbehave() {
                 }
                 accepted += 1;
                 let b = &c.blocks[0];
-                let f = flow::analyze(b).ok().unwrap();
+                let f = calls::flow_of(b, &[]).ok().unwrap();
                 for i in interp::small_inputs(b).iter().take(12) {
-                    let out = native::run(b, i, true);
+                    let out = native::run(b, &f.callees, i, true);
                     // L0 does not promise an end. One such run per program is enough.
                     let endless = match interp::run(b, &f, i) {
                         None => true,
@@ -413,14 +412,15 @@ fn spec_examples() {
     let want = [
         ("copy", None),
         ("find_byte", None),
-        ("read_msg", Some("E-INSTR")), // needs `call`
+        ("read_msg", None),
         ("copy_over", Some("E-BOUNDS")),
-        ("read_msg_trusting", Some("E-INSTR")),
+        ("read_msg_trusting", Some("E-CALL")),
     ];
     assert_eq!(programs.len(), want.len());
     for (p, (name, code)) in programs.iter().zip(want) {
         assert!(p.starts_with(&format!("block {name}\n")));
-        let c = check(p);
+        // The readers call `copy`, which the first example defines.
+        let c = check(&if name.starts_with("read") { format!("{}\n{p}", programs[0]) } else { p.to_string() });
         assert_eq!(c.ok, code.is_none(), "{name}: {}", c.json);
         if let Some(code) = code {
             assert!(c.json.to_string().contains(code), "{name}: {}", c.json);

@@ -1,3 +1,9 @@
+Before milestone 3, one block at a time:
  1 blocks: whole file 0.24 s, one-block edit 0.27 s
 10 blocks: whole file 2.39 s, one-block edit 0.25 s
 40 blocks: whole file 9.19 s, one-block edit 0.29 s
+
+Milestone 3, blocks in parallel on 4 cores:
+ 1 blocks: whole file 0.23 s, one-block edit 0.23 s
+10 blocks: whole file 0.70 s, one-block edit 0.23 s
+40 blocks: whole file 2.43 s, one-block edit 0.23 s

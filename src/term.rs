@@ -19,9 +19,14 @@ pub enum N {
     Sub(T, T),
     Mul(T, T),
     And(T, T),
+    Or(T, T),
     Xor(T, T),
+    /// High 64 bits of the unsigned 128-bit product.
+    MulHigh(T, T),
     /// True when the unsigned product does not overflow.
     MulOk(T, T),
+    /// The same for the signed product.
+    SmulOk(T, T),
     Eq(T, T),
     Ult(T, T),
     Not(T),
@@ -32,7 +37,14 @@ pub enum N {
     /// First operand is the high part.
     Cat(T, T),
     Zx(u8, T),
+    /// Widened with copies of the top bit.
+    Sx(u8, T),
+    /// Condition, then, else. For bit-vectors only.
+    Ite(T, T, T),
     Store(T, T, T),
+    /// Old array, first byte, byte count, new array: the new one inside the
+    /// range and the old one outside. `sel` always resolves it, so the solver never sees it.
+    Splice(T, T, T, T),
     Sel(T, T),
 }
 
@@ -104,8 +116,9 @@ pub fn as_bool(t: T) -> Option<bool> {
 /// Width of a bit-vector term. Panics on booleans and arrays, which is a checker bug.
 pub fn width(t: T) -> u8 {
     match node(t) {
-        N::Bv(w, _) | N::Var(w, _) | N::Zx(w, _) => w,
-        N::Add(a, _) | N::Sub(a, _) | N::Mul(a, _) | N::And(a, _) | N::Xor(a, _) => width(a),
+        N::Bv(w, _) | N::Var(w, _) | N::Zx(w, _) | N::Sx(w, _) => w,
+        N::Add(a, _) | N::Sub(a, _) | N::Mul(a, _) | N::MulHigh(a, _) => width(a),
+        N::And(a, _) | N::Or(a, _) | N::Xor(a, _) | N::Ite(_, a, _) => width(a),
         N::Ext(h, l, _) => h - l + 1,
         N::Cat(a, b) => width(a) + width(b),
         N::Sel(..) => 8,
@@ -124,6 +137,8 @@ pub fn add(a: T, b: T) -> T {
         (Some(x), Some(y)) => bv(w, x.wrapping_add(y)),
         (Some(_), None) => add(b, a),
         (_, Some(0)) => a,
+        _ if matches!(node(a), N::Sub(_, q) if q == b) => kids(node(a))[0],
+        _ if matches!(node(b), N::Sub(_, q) if q == a) => kids(node(b))[0],
         (_, Some(y)) => match node(a) {
             N::Add(p, q) if as_const(q).is_some() => add(p, bv(w, as_const(q).unwrap().wrapping_add(y))),
             _ => mk(N::Add(a, b)),
@@ -152,6 +167,28 @@ pub fn mul_ok(a: T, b: T) -> T {
     match (as_const(a), as_const(b)) {
         (Some(x), Some(y)) => bool(x.checked_mul(y).is_some()),
         _ => mk(N::MulOk(a, b)),
+    }
+}
+pub fn smul_ok(a: T, b: T) -> T {
+    assert_eq!(same(a, b), 64);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bool((x as i64).checked_mul(y as i64).is_some()),
+        _ => mk(N::SmulOk(a, b)),
+    }
+}
+pub fn mul_high(a: T, b: T) -> T {
+    assert_eq!(same(a, b), 64);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => b64((x as u128 * y as u128 >> 64) as u64),
+        _ => mk(N::MulHigh(a, b)),
+    }
+}
+pub fn or(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x | y),
+        _ if a == b => a,
+        _ => mk(N::Or(a, b)),
     }
 }
 pub fn and(a: T, b: T) -> T {
@@ -190,6 +227,7 @@ pub fn ult(a: T, b: T) -> T {
     match (as_const(a), as_const(b)) {
         (Some(x), Some(y)) => bool(x < y),
         (_, Some(0)) => bool(false),
+        (Some(x), _) if x == mask(width(a)) => bool(false),
         _ if a == b => bool(false),
         _ => mk(N::Ult(a, b)),
     }
@@ -262,6 +300,24 @@ pub fn zx(w: u8, a: T) -> T {
         _ => mk(N::Zx(w, a)),
     }
 }
+pub fn sx(w: u8, a: T) -> T {
+    let from = width(a);
+    assert!(w >= from);
+    match node(a) {
+        _ if w == from => a,
+        N::Bv(_, v) => bv(w, ((v << (64 - from)) as i64 >> (64 - from)) as u64),
+        _ => mk(N::Sx(w, a)),
+    }
+}
+pub fn ite(c: T, a: T, b: T) -> T {
+    same(a, b);
+    match as_bool(c) {
+        Some(true) => a,
+        Some(false) => b,
+        None if a == b => a,
+        None => mk(N::Ite(c, a, b)),
+    }
+}
 /// a * 2^k and a / 2^k for 64-bit a.
 pub fn shl(a: T, k: u8) -> T {
     if k == 0 {
@@ -277,16 +333,27 @@ pub fn shr(a: T, k: u8) -> T {
         zx(64, ext(63, k, a))
     }
 }
-pub fn sel(m: T, i: T) -> T {
-    if let N::Store(a, j, v) = node(m) {
-        if i == j {
-            return v;
-        }
-        if as_const(i).is_some() && as_const(j).is_some() {
-            return sel(a, i);
-        }
+/// Is there a `Splice` under these stores?
+fn spliced(m: T) -> bool {
+    match node(m) {
+        N::Splice(..) => true,
+        N::Store(a, ..) => spliced(a),
+        _ => false,
     }
-    mk(N::Sel(m, i))
+}
+pub fn sel(m: T, i: T) -> T {
+    match node(m) {
+        N::Store(_, j, v) if i == j => v,
+        N::Store(a, j, _) if as_const(i).is_some() && as_const(j).is_some() => sel(a, i),
+        N::Store(a, j, v) if spliced(a) => ite(eq(i, j), v, sel(a, i)),
+        N::Splice(old, lo, len, new) => ite(ult(sub(i, lo), len), sel(new, i), sel(old, i)),
+        _ => mk(N::Sel(m, i)),
+    }
+}
+/// `old` with the `len` bytes from `lo` taken from `new`.
+pub fn splice(old: T, lo: T, len: T, new: T) -> T {
+    assert!(width(lo) == 64 && width(len) == 64);
+    mk(N::Splice(old, lo, len, new))
 }
 pub fn store(m: T, i: T, v: T) -> T {
     assert!(width(i) == 64 && width(v) == 8);
@@ -303,8 +370,10 @@ pub fn store_n(m: T, off: T, v: T) -> T {
 pub fn kids(n: N) -> Vec<T> {
     match n {
         N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) => vec![],
-        N::Not(a) | N::Ext(_, _, a) | N::Zx(_, a) => vec![a],
-        N::Store(a, b, c) => vec![a, b, c],
+        N::Not(a) | N::Ext(_, _, a) | N::Zx(_, a) | N::Sx(_, a) => vec![a],
+        N::Store(a, b, c) | N::Ite(a, b, c) => vec![a, b, c],
+        N::Splice(a, b, c, d) => vec![a, b, c, d],
+        N::Or(a, b) | N::MulHigh(a, b) | N::SmulOk(a, b) => vec![a, b],
         N::Add(a, b) | N::Sub(a, b) | N::Mul(a, b) | N::And(a, b) | N::Xor(a, b) => vec![a, b],
         N::MulOk(a, b) | N::Eq(a, b) | N::Ult(a, b) | N::Conj(a, b) => vec![a, b],
         N::Disj(a, b) | N::Cat(a, b) | N::Sel(a, b) => vec![a, b],
@@ -324,8 +393,11 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
         N::Sub(..) => sub(k[0], k[1]),
         N::Mul(..) => mul(k[0], k[1]),
         N::And(..) => and(k[0], k[1]),
+        N::Or(..) => or(k[0], k[1]),
         N::Xor(..) => xor(k[0], k[1]),
+        N::MulHigh(..) => mul_high(k[0], k[1]),
         N::MulOk(..) => mul_ok(k[0], k[1]),
+        N::SmulOk(..) => smul_ok(k[0], k[1]),
         N::Eq(..) => eq(k[0], k[1]),
         N::Ult(..) => ult(k[0], k[1]),
         N::Not(_) => not(k[0]),
@@ -334,7 +406,10 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
         N::Ext(h, l, _) => ext(h, l, k[0]),
         N::Cat(..) => cat(k[0], k[1]),
         N::Zx(w, _) => zx(w, k[0]),
+        N::Sx(w, _) => sx(w, k[0]),
+        N::Ite(..) => ite(k[0], k[1], k[2]),
         N::Store(..) => store(k[0], k[1], k[2]),
+        N::Splice(..) => splice(k[0], k[1], k[2], k[3]),
         N::Sel(..) => sel(k[0], k[1]),
     };
     memo.insert(t, r);
