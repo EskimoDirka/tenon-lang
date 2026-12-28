@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23) and 2 (D24 to D30) are built. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23) and 2 (D24 to D30) are built. D31 and D32 plan what comes next. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -236,6 +236,68 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **Found on the way:** the mutation check crashed on a `cmp` with a constant. Fixed, with a test.
 - **Speed:** eight blocks checked in 2.7 s in total, tests and mutation included, about 0.35 s each. One machine.
 - **Setup limits:** agents were told not to look outside their folder; nothing enforced it.
+
+## D31. Focused checking comes from block boundaries, not from stored results
+
+Ron asked for Blood's focused compilation: redo only what an edit touched.
+
+- **Tenon today (tested, `evidence/focus/`):** `tenon edit` checks only the block it replaces. That took 0.24 to 0.29 s in files of 1, 10 and 40 blocks. `tenon check` on the whole file took 0.24, 2.4 and 9.2 s. These are small, similar blocks on one machine; a hard block will take longer.
+- **Blood (sourced, read at `3ceccbd`):** the idea is right and partly built. It stores results by module and by function. Its own notes say that [hashes of functions that call others change when unrelated code is added](https://github.com/jkindrix/blood/blob/main/docs/KNOWN_LIMITATIONS.md) (GAP-11), because references seem to be hashed by position. Its guide tells agents to clear the stores between compiler versions. We did not run it.
+- **Options:** (a) store verdicts on disk and reuse them, as Blood and [Zero](https://github.com/vercel-labs/zerolang) do; (b) name the blocks to check, and work out which others depend on them; (c) keep a checker running in the background, as [Zig's `--watch`](https://ziglang.org/devlog/2026/) does.
+- **Choice:** (b), with calls in milestone 3. Whole-file checks also run blocks in parallel, with the report in the same order as now.
+  - `tenon check FILE BLOCK...` checks the named blocks only, and its report says which blocks it did not check.
+  - A body edit needs only that block checked, because callers rely on its header alone.
+  - An approved header change needs that block and its direct callers checked. The report lists them.
+- **Why:** nothing stored has to be trusted, so an old result can never pass as a new one. According to the [agent languages catalogue](https://agentlanguages.dev/), BAIFAI's first two releases could certify a wrong program through a forged cache file.
+- **When to reconsider (a):** if milestone 5 misses 1 s for one edit, or whole-file checks still hold agents up after they run in parallel. Then the key must cover the block, every callee header, the approval state, and the checker, model and solver versions. Reused results are marked in the report, and `build` never uses them.
+- **Tests needed:** a header change that breaks a caller must be reported in that caller; a body edit must not trigger other blocks; a partial check must never report the whole file as accepted.
+
+## D32. What Tenon takes from other languages
+
+- **Options:** (a) take every good feature; (b) take a feature only if it helps an agent and does not weaken a higher priority; (c) stay with the present design.
+- **Choice:** (b). Each addition costs reference tokens and usually adds code to trust, so "all of the best" would make Tenon worse at its first and third priorities.
+- **Evidence:** sources are the projects' own documents and code, read on 2026-12-28. That each idea helps agents *in Tenon* is **assumed** until milestone 4 measures it.
+
+**Already in Tenon**
+
+| Idea | From |
+|---|---|
+| Types and register contents known at every line; bounds proved instead of checked at run time | TAL, DTAL |
+| One block proved at a time, using only the headers of others | Vale, Dafny, Verus, Rust |
+| One line per instruction, nothing added or reordered | Jasmin |
+| Shared `&` and exclusive `&mut` regions | Rust |
+| Suggested repairs as exact edits. Rust labels how sure it is; Tenon offers only repairs it has checked | [Rust](https://doc.rust-lang.org/nightly/rustc/json.html) |
+| No hidden control flow or allocation | [Zig](https://ziglang.org/learn/overview/) |
+| The contract must allow only one result; broken code must be noticed | Quod, Thermite, DafnyCert |
+| An edit names the version it was based on | BAIFAI |
+| JSON reports that list what is assumed | Zero |
+
+**To take**
+
+| Idea | From | When | Why it helps an agent |
+|---|---|---|---|
+| Check only what an edit can affect (D31) | Blood, Zig, Rust | 3 | fast feedback in large files |
+| `tenon read` lists each block's callers and callees | Zero | 3 | shows what to read before an edit |
+| Show what is known at a chosen line | Thermite, BAIFAI | 3 | helps to write a missing `inv` |
+| `tenon run --trace`: registers after each instruction | Zero | 3 | finds a wrong step without guessing |
+| Repeat proofs with other solver seeds and flag the unsteady ones | [Dafny](https://dafny.org/latest/VerificationOptimization/VerificationOptimization), [Mariposa](https://www.cs.cmu.edu/~csd-phd-blog/2024/mariposa/) | 3, in our tests | a small edit should not break an unrelated proof |
+| Constant-time check: no secret decides a jump or an address | Jasmin, s2n-bignum, Zero | 5, before any crypto routine | tests and contracts on results cannot see this leak |
+| Allocators passed in openly, never global | Zig | 6 | keeps allocation visible in the header |
+| Proof about the final bytes, and proofs a second program can check | Rattle, s2n-bignum, NoCompiler, cvc5 | 7 | removes the encoder and solver from what is trusted |
+
+**Left out**
+
+| Idea | From | Why |
+|---|---|---|
+| Effect handlers, run-time reference checks | Blood | hidden instructions |
+| A hash as a block's identity | Blood | an agent would have to update every caller after an edit; names with `rev` give the same protection |
+| Generics, traits, inferred lifetimes | Rust | one form, small reference; reconsider if the benchmark shows repeated code |
+| Code run at compile time | Zig | hides which instructions come out |
+| Build modes that drop safety checks | Zig | conflicts with soundness; proved checks cost nothing at run time |
+| Hand-written proofs | Rattle, Vale, s2n-bignum | longer reference and more attempts; `inv` and `dec` are the only hints |
+| Writing machine code in hex | Zero | harder to edit; the format test at milestone 4 can overturn this |
+| A compiler that picks registers | Jasmin | the agent would no longer see the final instructions |
+| Proving that two blocks behave the same | NoCompiler | mostly free already: two L2 blocks with the same strong header give the same results. It would only add something for `loose` |
 
 ## Trusted base
 
