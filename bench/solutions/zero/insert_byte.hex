@@ -1,0 +1,17 @@
+0000: 48 39 f2                ; cmp rdx,rsi
+0003: 73 25                   ; jae 0x2a
+0005: 48 39 d1                ; cmp rcx,rdx
+0008: 77 20                   ; ja 0x2a
+000a: 48 8d 42 01             ; lea rax,[rdx+0x1]
+000e: 48 39 f1                ; cmp rcx,rsi
+0011: 73 16                   ; jae 0x29
+0013: 44 0f b6 0c 0f          ; movzx r9d,BYTE PTR [rdi+rcx*1]
+0018: 44 88 04 0f             ; mov BYTE PTR [rdi+rcx*1],r8b
+001c: 45 89 c8                ; mov r8d,r9d
+001f: 48 39 d1                ; cmp rcx,rdx
+0022: 73 05                   ; jae 0x29
+0024: 48 ff c1                ; inc rcx
+0027: eb e5                   ; jmp 0xe
+0029: c3                      ; ret
+002a: 48 c7 c0 ff ff ff ff    ; mov rax,0xffffffffffffffff
+0031: c3                      ; ret

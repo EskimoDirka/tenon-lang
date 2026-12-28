@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Check the harness without any agent, so without spending tokens.
+
+usage: selftest.py [LANG...]
+
+1. Every reference solution is accepted and passes the hidden cases.
+2. Known wrong versions are refused, or accepted and then caught by the hidden cases.
+3. The hidden cases catch small random changes to right machine code.
+"""
+import random
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from langs import LANGS
+from native import run_cases
+from score import CASES, SEED, hidden
+from tasks import TASKS
+
+SOL = Path(__file__).resolve().parent / "solutions"
+
+# (language, task, right text, wrong text, what stops it: tool, examples or hidden)
+WRONG = [
+    ("tenon", "insert_byte", "  ja @next\n", "  jae @next\n", "tool"),
+    ("tenon", "insert_byte", "  give ok => buf[pos] == v\n", "", "tool"),
+    ("tenon", "insert_byte", "  def ok = len < cap", "  need cap > 0\n  def ok = len < cap", "tool"),
+    ("tenon", "two_fields", "  sub r11, 2\n", "  sub r11, 1\n", "tool"),
+    ("tenon", "add192", "adc rcx, qword [rdx + 8]", "add rcx, qword [rdx + 8]", "tool"),
+    ("zero", "insert_byte", "77 20 ", "73 20 ", "hidden"),
+    ("zero", "insert_byte", "73 25 ", "72 25 ", "tool"),
+    ("c", "insert_byte", "len >= cap", "len > cap", "tool"),
+    ("c", "insert_byte", "pos > len", "pos > cap", "hidden"),
+    ("c", "two_fields", "x + y + 2 != n", "x + y + 2 > n", "hidden"),
+    ("c", "two_fields", "n < 2 || ", "", "hidden"),
+    ("c", "add192", "(s < a[i]) | (t < s)", "s < a[i]", "hidden"),
+    ("rust", "insert_byte", "|| pos > len", "", "hidden"),
+    ("rust", "add192", "c >>= 64", "c = 0", "tool"),
+    ("rust", "two_fields", "pub fn", "pub unsafe fn", "tool"),
+]
+
+
+def judge(lang, task, text):
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t)
+        (d / LANGS[lang].file).write_text(text)
+        r = LANGS[lang].judge(task, d)
+        ok = bool(r["tool_ok"] and r["examples_ok"])
+        return ok, r, hidden(lang, task, d) if r["tool_ok"] else "not run"
+
+
+def right(path):
+    lang = path.parent.name
+    ok, r, bad = judge(lang, TASKS[path.stem], path.read_text())
+    return ok and bad is None, f"right    {lang:6} {path.stem}", (r, bad)
+
+
+def wrong(case):
+    lang, name, old, new, stopped = case
+    path = next((SOL / lang).glob(name + ".*"))
+    text = path.read_text()
+    if old not in text:
+        return False, f"wrong    {lang:6} {name}: `{old}` is not in the solution", None
+    ok, r, bad = judge(lang, TASKS[name], text.replace(old, new, 1))
+    by = "tool" if not r["tool_ok"] else "examples" if not ok else "hidden" if bad else "nothing"
+    return by == stopped, f"wrong    {lang:6} {name}: {old.strip()!r} -> {new.strip()!r}: stopped by {by}", (r, bad)
+
+
+def mutants(path, count=60):
+    """Change one bit of the code and see whether the hidden cases notice."""
+    task = TASKS[path.stem]
+    with tempfile.TemporaryDirectory() as t:
+        (Path(t) / LANGS["tenon"].file).write_text(path.read_text())
+        _, code = LANGS["tenon"].build(task, Path(t))
+    rng = random.Random(task.id)
+    cases = task.cases(SEED, CASES)
+    missed = []
+    for _ in range(count):
+        b = bytearray(code)
+        i = rng.randrange(8 * len(b))
+        b[i // 8] ^= 1 << i % 8
+        if run_cases(task, ("bytes", bytes(b)), cases) is None:
+            missed.append(i)
+    return missed
+
+
+def main():
+    langs = sys.argv[1:] or list(LANGS)
+    bad = 0
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [pool.submit(right, p) for lang in langs for p in sorted((SOL / lang).iterdir())]
+        jobs += [pool.submit(wrong, c) for c in WRONG if c[0] in langs]
+        for j in jobs:
+            ok, name, detail = j.result()
+            print("ok  " if ok else "FAIL", name)
+            if not ok:
+                bad += 1
+                print("    ", str(detail)[:1500])
+        if "tenon" in langs:
+            for path, m in zip(sorted((SOL / "tenon").iterdir()), pool.map(mutants, sorted((SOL / "tenon").iterdir()))):
+                print(f"     one-bit changes to {path.stem}: {60 - len(m)} of 60 noticed; not noticed at bits {m}")
+    print(f"{bad} failures")
+    sys.exit(bad > 0)
+
+
+if __name__ == "__main__":
+    main()
