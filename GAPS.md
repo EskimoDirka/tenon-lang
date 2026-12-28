@@ -8,7 +8,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Who holds the key is Ron's decision, open |
+| Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
+| No issuer key exists yet, so nothing can be approved | 3: the issuer makes its key and `programs/tenon.trust` is added in its own commit |
+| If the issuer's machine is reset, its key is lost (D33) | 4: a way to name a new issuer without starting the logs again |
 | Agents on one machine can read each other's key files (D33) | Accepted, with a rule: one key per machine or session, never per helper agent |
 | `tenon.trust` can be replaced together with a new log. Reports then show a different `issuer`, but no tool compares it (D33) | 4: CI compares the issuer and the logs with `main` |
 | Nobody knows who wrote headers that were in a file before its log began (D27) | 4: with the comparison above, files on `main` must have a log |
