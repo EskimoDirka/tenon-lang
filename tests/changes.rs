@@ -270,6 +270,19 @@ fn another_spelling_is_rewritten_not_refused() {
     assert!(x == 1 && has(&j, "E-CANON") && has(&j, "\"level\":\"L2\""), "{j}");
     let (x, j) = d.tenon("edit copy --as ann --base new", &odd);
     assert!(x == 1 && has(&j, "E-CANON"), "{j}");
+    // `fmt` waits for whoever is changing the file, although there is no log yet.
+    std::fs::write(d.file(), &odd).unwrap();
+    let held = std::fs::OpenOptions::new().append(true).create(true).open(edit::log_path(&d.file())).unwrap();
+    assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&held), libc::LOCK_EX) }, 0);
+    let busy = std::thread::scope(|t| {
+        let run = t.spawn(|| edit::fmt(&d.file()).is_ok());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let waits = d.src() == odd;
+        drop(held);
+        waits && run.join().unwrap()
+    });
+    assert!(busy, "fmt did not wait");
+    std::fs::write(d.file(), &odd).unwrap();
     let (x, j) = d.tenon("fmt", "");
     assert!(x == 0 && has(&j, "\"changed\":true") && has(&j, "\"to\":\"add rcx, 1\""), "{j}");
     assert_eq!(d.src(), sample("copy"));

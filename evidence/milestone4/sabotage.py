@@ -21,6 +21,7 @@ BUGS = [
     ("src/edit.rs", "let (given, text) = (text, &print(&parse(text)?)[..]);", "let given = text;", EDITS, "edit refuses another spelling"),
     ("src/edit.rs", "if print(&b) != src {", "if false {", EDITS, "a file in another spelling can be edited"),
     ("src/edit.rs", "        swap_in(&file, &want)?;\n", "", EDITS, "fmt writes nothing"),
+    ("src/edit.rs", "        lock(&log, libc::LOCK_EX, &at)?;\n        (src", "        (src", EDITS, "fmt does not wait for an edit"),
 ]
 
 

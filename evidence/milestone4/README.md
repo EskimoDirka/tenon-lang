@@ -75,4 +75,4 @@ One new run per model on each of the four harder tasks, in Tenon only, with the 
 - **This is not a comparison with Zero.** Tenon was tuned on exactly these tasks, and Zero's reference has not been cut yet.
 - **Two agents used `help`** to look up more.
 - **One haiku run was replaced.** Its checker crashed on 4 of 6 submissions, and the agent gave up (`checker-crash.jsonl`). The cause was ours: a question to the solver was asked twice, first without wanting values, and the stored answer without values was then reused. The older code could do the same in one place. Nothing was accepted wrongly. It is fixed, with a test (`numbers_are_still_checked_beside_memory`), and the task was run again with a fresh agent.
-- `sabotage.py` breaks the new code in 8 ways. The first round caught 7; the miss was a gap in the tests, now closed.
+- `sabotage.py` breaks the new code in 9 ways. The first round caught 7 of 8; the miss was a gap in the tests, now closed.

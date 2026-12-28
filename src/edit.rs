@@ -202,22 +202,21 @@ pub fn respelled(from: &str, to: &str) -> J {
 /// has nothing to record.
 pub fn fmt(file: &Path) -> Result<Vec<(&'static str, J)>, Refusal> {
     let file = io(keys::real_path(file), file)?;
-    let at = log_path(&file);
-    // With a log, nobody may edit in the meantime.
-    let log = match OpenOptions::new().read(true).append(true).open(&at) {
-        Ok(f) => Some(f),
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return io(Err(e), &at),
+    let read = || -> Result<(String, String), Refusal> {
+        let src = io(std::fs::read_to_string(&file), &file)?;
+        let want = print(&parse(&src)?);
+        Ok((src, want))
     };
-    if let Some(f) = &log {
-        lock(f, libc::LOCK_EX, &at)?;
-    }
-    let src = io(std::fs::read_to_string(&file), &file)?;
-    let want = print(&parse(&src)?);
-    if print(&parse(&want)?) != want {
-        return no("E-INTERNAL", "the canonical text is not stable; nothing was written");
-    }
+    let (mut src, mut want) = read()?;
     if want != src {
+        // The lock that `edit` takes, also when there is no log yet. Then read again: the file may have changed.
+        let at = log_path(&file);
+        let log = io(OpenOptions::new().append(true).create(true).open(&at), &at)?;
+        lock(&log, libc::LOCK_EX, &at)?;
+        (src, want) = read()?;
+        if print(&parse(&want)?) != want {
+            return no("E-INTERNAL", "the canonical text is not stable; nothing was written");
+        }
         swap_in(&file, &want)?;
     }
     Ok(vec![("changed", J::Bool(want != src)), ("respelled", respelled(&src, &want))])
