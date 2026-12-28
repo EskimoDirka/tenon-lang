@@ -3,7 +3,8 @@
 
 usage: cost.py SCORES.jsonl
 
-Reading the reference was measured: agents that only read the pages (READ), minus
+Reading the reference was measured with the references of the first two pilots, so the split is
+wrong for later ones: agents that only read the pages (READ), minus
 agents that only ran `echo` (BASE). The other parts are estimated from the length of
 the text at CHARS characters for a token, the ratio measured on Tenon's reference.
 "Rest" is what remains: thinking, and the session's text around each call.

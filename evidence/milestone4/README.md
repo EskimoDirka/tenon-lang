@@ -61,3 +61,18 @@ Reading was measured with one agent per model and language that only read the pa
 **How this differs from the plan.** 48 runs were planned. Opus ran C and Rust on two tasks only, because every C and Rust run was right at once. After the first haiku runs we added one sentence to the prompt ("Call no tool other than the shell ..."), because some agents called session tools: two tried to send an empty message to another session, which was refused. Two later haiku runs still made one such call each (`insert_sorted` in Rust, `copy_line` in C). All these runs were right, and we kept them.
 
 **Tasks dropped before any run**, because Tenon could not prove our own solution: a move between overlapping ranges, and a trim that returns its result through memory (GAPS.md). `insert_sorted` uses bytes because 64-bit elements ran out of solver budget. This favours Tenon.
+
+# After cutting Tenon's costs, 2026-12-28
+
+One new run per model on each of the four harder tasks, in Tenon only, with the short reference, automatic spelling and the two repaired proof gaps (DECISIONS D44). `short-reference.txt` and `short-reference.jsonl`.
+
+| Model | Runs | Right | Right at first try | Tries (mean) | Tokens added (mean) | Before | Zero, second pilot |
+|---|---|---|---|---|---|---|---|
+| opus | 4 | 4 | 4 | 1.0 | 7,800 | 17,500 | 26,600 |
+| haiku | 4 | 4 | 2 | 1.8 | 33,100 | 39,100 | 59,700 |
+
+- **With opus the cost fell on every task**, by more than half on average. With haiku it fell on two tasks of four: most of its tokens are thinking, which a shorter reference does not change. One run per cell, so take the size as rough.
+- **This is not a comparison with Zero.** Tenon was tuned on exactly these tasks, and Zero's reference has not been cut yet.
+- **Two agents used `help`** to look up more.
+- **One haiku run was replaced.** Its checker crashed on 4 of 6 submissions, and the agent gave up (`checker-crash.jsonl`). The cause was ours: a question to the solver was asked twice, first without wanting values, and the stored answer without values was then reused. The older code could do the same in one place. Nothing was accepted wrongly. It is fixed, with a test (`numbers_are_still_checked_beside_memory`), and the task was run again with a fresh agent.
+- `sabotage.py` breaks the new code in 8 ways. The first round caught 7; the miss was a gap in the tests, now closed.

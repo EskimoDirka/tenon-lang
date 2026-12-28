@@ -99,7 +99,8 @@ class Run:
             raise ValueError("this command is not available")
         if any("/" in a or a.startswith("~") or ".." in a and "." in a.strip("0123456789.") for a in args[1:]):
             raise ValueError("paths are not allowed")
-        return self.lang.helper(self.task, self.last(), args)[1], {"args": args}
+        d = self.dir if args[0] == "help" else self.last()
+        return self.lang.helper(self.task, d, args)[1], {"args": args}
 
 
 def main():

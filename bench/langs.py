@@ -92,15 +92,16 @@ LOW = {"rdi": "dil", "rsi": "sil", "rdx": "dl", "rcx": "cl", "r8": "r8b", "r9": 
 
 class Tenon(Lang):
     file = "solution.tn"
-    helpers = ("known", "list", "run")
+    helpers = ("help", "known", "list", "run")
     note = (
-        "Write the solution in Tenon, whose complete reference is above. Submit the whole program, starting with the given "
+        "Write the solution in Tenon, whose short reference is above. Submit the whole program, starting with the given "
         "lines unchanged; add the other header lines, the body, and more blocks if you want them. Do not add `need` lines to "
         "the given block. It is accepted when `tenon check` reports `ok` true and level L2 for every block, and the examples pass. "
-        "The `headers-unlogged` note is expected."
+        "The `headers-unlogged` note is expected. `tenon fmt` runs on every submission before the check."
     )
     helper_note = (
-        "`helper` runs `known LINE`, `list BLOCK`, or `run BLOCK [--trace] NAME=VALUE...` on your last submission."
+        "`helper` runs `known LINE`, `list BLOCK`, or `run BLOCK [--trace] NAME=VALUE...` on your last submission, and "
+        "`help SECTION` or `help CODE` at any time."
     )
 
     def interface(self, task):
@@ -119,11 +120,23 @@ class Tenon(Lang):
         return "\n".join(a + (["  (your clobber and stack lines)"] + b if b else [])) + "\n"
 
     def reference(self):
-        code, out = sh([sys.executable, ROOT / "tools/agent-reference.py"], ROOT)
+        code, out = sh([TENON, "help"], ROOT)
         assert code == 0, out
         return out
 
+    def help(self, topic):
+        """`tenon help TOPIC`, but from the copy of SPEC.md without programs that copy memory (DECISIONS D16)."""
+        code, spec = sh([sys.executable, ROOT / "tools/agent-reference.py"], ROOT)
+        assert code == 0, spec
+        if section := re.search(rf"^## {re.escape(topic)}\. .*?(?=^## |\Z)", spec, re.S | re.M):
+            return section[0].strip()
+        lines = [x for x in spec.splitlines() if f"`{topic}`" in x]
+        if re.match("[EC]-", topic) and lines:
+            return "\n".join(lines)
+        return "no such topic. Give an error code such as E-INV, or a section number: " + "; ".join(re.findall("^## (.*)", spec, re.M))
+
     def check(self, task, d):
+        sh([TENON, "fmt", self.file], d)
         text = (d / self.file).read_text()
         block = re.search(rf"^block {task.id}\n(.*?)^\{{", text, re.S | re.M)
         if not block:
@@ -162,6 +175,8 @@ class Tenon(Lang):
         return "bytes", image
 
     def helper(self, task, d, args):
+        if args[0] == "help":
+            return 0, self.help(*args[1:2]) if args[1:] else self.reference()
         return sh([TENON, args[0], self.file, *args[1:]], d)
 
 
