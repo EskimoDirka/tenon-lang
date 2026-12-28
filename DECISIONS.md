@@ -430,7 +430,17 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Changes made after 30 of the 128 runs, with their reason.** The first two Zero runs that failed (`ring_read`, `split_rgb`, opus) were checked by hand:
   - `split_rgb` was our fault. Zero accepts it with a pointer that moves 3 bytes per pass, and our guide advised against moving pointers. The guide now shows that method and states the rule on two lengths. The failed run is reported, but replaced in the results. All Zero runs from here on read the corrected guide; the twelve that passed before it keep the old one, which costs Zero nothing we can see, since those tasks have no such records. Tenon's reference is not touched, so this change can only help Zero.
   - `ring_read` is a limit of Zero. It has two independent lengths, and Zero's `docs/artifact-contract.md` says that a pointer measured by the second is usable only where both are proven equal; a one-byte read behind a correct check is refused. The other five Zero runs of this task are not made, because they can only fail. They count as failures in success. The token ratio is given over the seven tasks both can solve, and once more with the one run we have.
-- **Prompt:** the first message to each agent is shorter than in the pilots (`bench/agent-prompt.txt`) and the same in all 128 runs.
+- **Prompt:** the first message to each agent is shorter than in the pilots (`bench/agent-prompt.txt`) and the same in the first 76 runs. The agents have every tool of the session, and ten of the 23 haiku runs that `other_calls` flags or could flag made one more call after their submission was accepted, mostly an attempt to send the word "accepted" as a message. All were found and asked about: six were blocked or did nothing, three only read documents or a list, one posted its result in the project's thread. None changed a submission. For the remaining runs the prompt has one more sentence against this, in every language.
+
+## D46. Zero with a proof of the result (written before its runs)
+
+- **Why:** the full comparison is a tie on tokens, and D45 says what follows: ask Zero's agents for what Tenon demands anyway.
+- **Options:** (a) we write the statement of each task and the agent writes code and loop invariants; (b) the agent writes the statement too, as in Tenon; (c) JSON files as Zero's command line reads them.
+- **Choice:** (b). (a) would leave out the work that Tenon's agents do. (c) would make Zero pay for JSON: we use Zero's own compact syntax and its own parser, let its contract be given, and cut its answers to the verdict, the open conditions and the counterexample.
+- **Setup:** `zero-proof` in `bench/langs.py`, guide `bench/ZERO_PROOF.md`, whose programs are both proved. 60 s per question (Zero's most), Z3 5.5.0 and Bitwuzla 0.11.1 side by side, at most four agents at a time, since the limit is wall-clock time. `ring_read` runs with `--smt-only`, because its two lengths are outside Zero's stable checker.
+- **What we could prove ourselves first:** `take_slot`, `reduce_once` and `find_header_end`, in 3 to 15 s each. `cond_swap` and `split_rgb`, which write two and three regions in a loop, ran out of time in all of the eight forms we tried. We did not try the other three. Agents may do better.
+- **Runs:** all eight tasks with both models, once each, then once more if the first 16 cost under 1.3 million tokens. Compared with the 48 Tenon runs of D45, by the same rules.
+- **Also measured:** Zero does not check whether a statement is strong enough. For every accepted run, its statement is evaluated on right results and on results with one thing changed. A statement that also accepts a changed result is counted as weak.
 
 ## Trusted base
 

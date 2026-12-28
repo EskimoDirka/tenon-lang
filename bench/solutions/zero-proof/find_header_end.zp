@@ -1,0 +1,27 @@
+ensures mem_unchanged_all()
+ensures (if result.r == 0xffffffffffffffff_u64
+  then (forall i in [0_u64, n): i + 4_u64 > n || u8_pre(buf, i + 0_u64) != 13_u8 || u8_pre(buf, i + 1_u64) != 10_u8 || u8_pre(buf, i + 2_u64) != 13_u8 || u8_pre(buf, i + 3_u64) != 10_u8)
+  else 4_u64 <= result.r && result.r <= n && u8_pre(buf, (result.r - 4_u64) + 0_u64) == 13_u8 && u8_pre(buf, (result.r - 4_u64) + 1_u64) == 10_u8 && u8_pre(buf, (result.r - 4_u64) + 2_u64) == 13_u8 && u8_pre(buf, (result.r - 4_u64) + 3_u64) == 10_u8
+  && (forall i in [0_u64, result.r - 4_u64): u8_pre(buf, i + 0_u64) != 13_u8 || u8_pre(buf, i + 1_u64) != 10_u8 || u8_pre(buf, i + 2_u64) != 13_u8 || u8_pre(buf, i + 3_u64) != 10_u8))
+inv 03: reg(rdi:u64) == buf && reg(rsi:u64) == n && reg(r8:u64) <= n && mem_unchanged_all()
+inv 03: (forall i in [0_u64, reg(r8:u64)): u8_pre(buf, i + 0_u64) != 13_u8 || u8_pre(buf, i + 1_u64) != 10_u8 || u8_pre(buf, i + 2_u64) != 13_u8 || u8_pre(buf, i + 3_u64) != 10_u8)
+rank 03: n - reg(r8:u64)
+code:
+0000: 45 31 c0
+0003: 4d 8d 48 04
+0007: 49 39 f1
+000a: 77 28
+000c: 42 80 3c 07 0d
+0011: 75 18
+0013: 42 80 7c 07 01 0a
+0019: 75 10
+001b: 42 80 7c 07 02 0d
+0021: 75 08
+0023: 42 80 7c 07 03 0a
+0029: 74 05
+002b: 49 ff c0
+002e: eb d3
+0030: 4c 89 c8
+0033: c3
+0034: 48 c7 c0 ff ff ff ff
+003b: c3

@@ -22,8 +22,8 @@ NODE = os.environ.get("ZERO_NODE", "/opt/node24/bin/node")
 TOOL_LIMIT_S = 120
 
 
-def sh(args, cwd, limit=TOOL_LIMIT_S, stdin=None):
-    env = {"PATH": "/usr/bin:/bin:" + str(Path.home() / ".cargo/bin"), "HOME": str(Path.home()), "LANG": "C.UTF-8", "ZERO_OUTPUT": "compact"}
+def sh(args, cwd, limit=TOOL_LIMIT_S, stdin=None, path=""):
+    env = {"PATH": path + "/usr/bin:/bin:" + str(Path.home() / ".cargo/bin"), "HOME": str(Path.home()), "LANG": "C.UTF-8", "ZERO_OUTPUT": "compact"}
     try:
         r = subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=limit, env=env, input=stdin)
     except subprocess.TimeoutExpired:
@@ -300,6 +300,159 @@ class Zero(Lang):
         return self.zero(d, *[self.file if a == "FILE" else a for a in args])
 
 
+class ZeroProof(Zero):
+    """Zero with its experimental prover: the agent also states the result and proves it (DECISIONS D46)."""
+
+    file = "solution.zp"
+    helpers = ("help",)
+    helper_note = "`helper help TOPIC` prints Zero's own documents."
+    DOCS = {**Zero.DOCS, "prove": "docs/experimental/prove.md", "prove-short": "skills/zerolang/references/prove.md"}
+    SECONDS = 60  # for each question to the solvers; the most that Zero allows
+    note = (
+        "Write the solution as x86-64 machine code for Zero together with a proof that it is right; the short guide is above. "
+        "Submit one file in the form shown there: `ensures`, `fold`, `inv` and `rank` lines, then `code:` and the hex lines. "
+        "The `ensures` lines must state the whole task: every return value and every change to memory, so that a wrong routine cannot "
+        "satisfy them. The solution is accepted when `zero --experimental=prove prove` says `PROVED`, and the examples pass. "
+        "Arguments, return value and contract are given below."
+    )
+
+    def smt_only(self, task):
+        """Zero's stable checker bounds regions of one length only. With two, memory safety is left to the solvers too."""
+        lengths = {task.alias.get(p.count, (p.count, 1))[0] for p in task.params if p.elem and not isinstance(p.count, int)}
+        return len(lengths) > 1
+
+    def contract(self, task, code):
+        c = super().contract(task, code)
+        for p in c["abi"]["params"]:
+            if f"{p['name']} <= 1" in task.needs:
+                p["max"] = 1
+        return c
+
+    def requires(self, task):
+        size = {p.name: f"{p.count * p.elem}_u64" if isinstance(p.count, int) else p.count if p.elem == 1 else f"({p.elem}_u64 * {p.count})" for p in task.params if p.elem}
+        out = [f"{n} <= 4096_u64" for n in dict.fromkeys(p.count for p in task.params if p.elem and not isinstance(p.count, int))]
+        out += [f"{p} <= {p} + {n}" for p, n in size.items()]
+        ps = [p for p in task.params if p.elem]
+        for i, a in enumerate(ps):
+            for b in ps[i + 1 :]:
+                if a.mut or b.mut:
+                    out.append(f"({a.name} + {size[a.name]} <= {b.name}) || ({b.name} + {size[b.name]} <= {a.name})")
+        return out
+
+    def start(self, task):
+        if not self.smt_only(task):
+            return super().start(task)
+        regs = "\n".join(f"{r if p.bits == 64 else LOW[r]} = {p.name}" + (f", points to {p.count} elements of {p.elem} bytes, {'read and write' if p.mut else 'read only'}" if p.elem else "") for p, r in zip(task.params, REGS))
+        given = "\n".join("requires " + r for r in self.requires(task))
+        return f"{regs}\nrax = return value `{task.ret}`\n\nThis task has two independent lengths, so the solvers check memory bounds (`--smt-only`). Given, do not repeat:\n\n{given}\n"
+
+    def reference(self):
+        return (HERE / "ZERO_PROOF.md").read_text()
+
+    def parts(self, d):
+        """The lines before `code:` as [(keyword, text)], and the hex text."""
+        head, sep, code = re.split(r"^(code:)[ \t]*$", (d / self.file).read_text(), maxsplit=1, flags=re.M) if re.search(r"^code:[ \t]*$", (d / self.file).read_text(), re.M) else ("", "", "")
+        items = []
+        for line in head.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if line[0] in " \t" and items:
+                items[-1][1] += " " + line.strip()
+            else:
+                word, _, rest = line.partition(" ")
+                items.append([word, rest.strip()])
+        return items, code
+
+    def code(self, d):
+        out = b""
+        for line in self.parts(d)[1].splitlines():
+            m = re.fullmatch(r"(?:(?:0x)?[0-9a-fA-F]+:)?((?:\s*[0-9a-fA-F]{2})*)\s*", re.split(r"[;#]", line)[0].strip())
+            if not m:
+                return None
+            out += bytes.fromhex(m[1])
+        return out or None
+
+    def check(self, task, d):
+        items, hexes = self.parts(d)
+        code = self.code(d)
+        if not code:
+            return False, "no `code:` line with hex lines after it, or a hex line that cannot be read"
+        exprs, folds, ensures, inv, rank = [], [], [], {}, {}
+
+        def add(text):
+            exprs.append(text)
+            return len(exprs) - 1
+
+        for word, rest in items:
+            if word == "ensures":
+                ensures.append(add(rest))
+            elif word in ("inv", "rank") and (m := re.fullmatch(r"(?:0x)?([0-9a-fA-F]+):\s*(.+)", rest)):
+                (inv if word == "inv" else rank).setdefault(int(m[1], 16), []).append(add(m[2]))
+            elif word == "fold" and (m := re.fullmatch(r"(\w+)\((\w+), *(\w+)\): *(.+?); *(.+)", rest)):
+                folds.append((m[1], m[2], m[3], add(m[4]), add(m[5])))
+            else:
+                return False, f"cannot read this line: `{word} {rest[:80]}`"
+        if not ensures:
+            return False, "there is no `ensures` line"
+        if sorted(inv) != sorted(rank) or any(len(r) > 1 for r in rank.values()):
+            return False, "every loop needs `inv` lines and one `rank` line with the same offset"
+        smt = self.smt_only(task)
+        given = [add(r) for r in self.requires(task)] if smt else []
+        status, out = sh([NODE, HERE / "zero-exprs.ts", ZERO], d, stdin=json.dumps({"params": [p.name for p in task.params], "folds": [f[0] for f in folds], "exprs": exprs}))
+        if status:
+            raise RuntimeError(out)
+        done = json.loads(out)
+        for text, j in zip(exprs, done):
+            if not j["ok"]:
+                return False, json.dumps({"code": j["code"], "message": j["message"], "in": text[:200]})
+        ast = [j["json"] for j in done]
+        spec = {"schema": "zerolang-spec-v1", "requires": [ast[i] for i in given], "ensures": [ast[i] for i in ensures]}
+        if folds:
+            elem = {p.name: p.elem for p in task.params}
+            spec["folds"] = [{"name": n, "elem": "u8" if elem.get(p) == 1 else "u64le", "ptr": p, "count": c, "init": ast[a], "step": ast[b]} for n, p, c, a, b in folds]
+        hints = {
+            "schema": "zerolang-proof-hints-v1",
+            "target": "linux-x86_64",
+            "invariants": [{"label": f"loop_{o:x}", "offset": hex(o), "expr": ast[e[0]] if len(e) == 1 else {"op": "and", "args": [ast[i] for i in e]}, "ranking": ast[rank[o][0]]} for o, e in sorted(inv.items())],
+        }
+        args = ["--contract", "contract.json"]
+        if smt:
+            args = ["--smt-only"]
+            spec["params"] = [
+                {"name": p.name, "kind": "ptr", "elem": "u8" if p.elem == 1 else "u64", "access": "readwrite" if p.mut else "read", **({"fixed_span": p.count * p.elem} if isinstance(p.count, int) else {"span_param": p.count})} if p.elem else {"name": p.name, "kind": "int", "sort": f"u{p.bits}"}
+                for p in task.params
+            ]
+            spec["returns"] = [{"name": task.ret, "sort": "u64"}] if task.ret else []
+            hints["reg_bindings"] = {p.name: r if p.bits == 64 else LOW[r] for p, r in zip(task.params, REGS)}
+            hints["ret_bindings"] = {task.ret: "rax"} if task.ret else {}
+        else:
+            (d / "contract.json").write_text(json.dumps(self.contract(task, code)))
+        (d / "code.hex").write_text(hexes)
+        (d / "spec.json").write_text(json.dumps(spec))
+        (d / "hints.json").write_text(json.dumps(hints))
+        cmd = [NODE, ZERO / "src/cli.ts", "--experimental=prove", "prove", "--hex", "code.hex", "--spec", "spec.json", "--hints", "hints.json", *args, "--timeout-ms", self.SECONDS * 1000, "--no-cache"]
+        status, out = sh(cmd, d, limit=600, path=f"{ROOT / 'tools'}:{os.environ.get('BITWUZLA_DIR', '')}:")
+        (d / "receipt.json").write_text(out)
+        try:
+            j = json.loads(out)
+        except ValueError:
+            return False, out[:2000]
+        return status == 0 and j.get("verdict") == "PROVED", json.dumps(self.short(j, task))
+
+    def short(self, j, task):
+        """Zero's receipt without digests, versions and what succeeded: an agent should not pay for those."""
+        r = {k: j[k] for k in ("ok", "verdict", "code", "message", "offset", "verify_code") if j.get(k) is not None}
+        bad = [{"name": v["name"], "status": v["status"]} for v in j.get("vcs") or [] if v["status"] != ("sat" if v["kind"] == "non_vacuity" else "unsat")]
+        if bad:
+            r["open"] = bad
+        if c := j.get("counterexample"):
+            r["counterexample"] = {a["name"]: a["value"] for a in c.get("assignments", []) if re.match(r"s[0l]", a["name"]) and len(a["value"]) < 40 and not a["name"].endswith("f") and int(a["value"].replace("#", "0"), 0)}
+        return r
+
+    def helper(self, task, d, args):
+        return 0, self.help(*args[1:2]) if args[1:] else self.reference()
+
+
 def strip_figures(text):
     """Drawings cost tokens and say nothing to a reader of text."""
     return re.sub(r"<Figure.*?</Figure>\n*", "", text, flags=re.S)
@@ -472,7 +625,7 @@ def rust_values(p, b):
     return f"({body})" if isinstance(p.count, int) else f"({body}).to_vec()"
 
 
-LANGS = {"tenon": Tenon(), "zero": Zero(), "c": C(), "rust": Rust()}
+LANGS = {"tenon": Tenon(), "zero": Zero(), "zero-proof": ZeroProof(), "c": C(), "rust": Rust()}
 
 
 def prompt(lang, task):

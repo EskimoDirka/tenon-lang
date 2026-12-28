@@ -1,0 +1,20 @@
+ensures (if result.r == 0xffffffffffffffff_u64
+  then mem_unchanged_all() && (forall i in [0_u64, n): u8_pre(used, i) != 0_u8)
+  else result.r < n && u8_pre(used, result.r) == 0_u8 && u8_post(used, result.r) == 1_u8
+  && (forall i in [0_u64, result.r): u8_pre(used, i) != 0_u8) && frame_outside(used, result.r, 1_u64))
+inv 07: reg(rdi:u64) == used && reg(rsi:u64) == n && reg(rax:u64) < n && mem_unchanged_all()
+inv 07: (forall i in [0_u64, reg(rax:u64)): u8_pre(used, i) != 0_u8)
+rank 07: n - reg(rax:u64)
+code:
+0000: 31 c0
+0002: 48 85 f6
+0005: 74 0e
+0007: 80 3c 07 00
+000b: 74 10
+000d: 48 ff c0
+0010: 48 39 f0
+0013: 72 f2
+0015: 48 c7 c0 ff ff ff ff
+001c: c3
+001d: c6 04 07 01
+0021: c3

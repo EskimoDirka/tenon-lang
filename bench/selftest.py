@@ -40,6 +40,8 @@ WRONG = [
     ("tenon", "copy_line", "  cmp r8, 9\n", "  cmp r8, 10\n", "tool"),
     ("tenon", "three_fields", "  lea rsi, [r9 + 3]\n", "  lea rsi, [r9 + 2]\n", "tool"),
     ("zero", "insert_sorted", "76 09 ", "72 09 ", "examples"),
+    ("zero-proof", "take_slot", "c6 04 07 01", "c6 04 07 02", "tool"),
+    ("zero-proof", "take_slot", "rank 07: n - reg(rax:u64)", "rank 07: n", "tool"),
     ("c", "delete_range", "k > len - pos", "pos + k > len", "hidden"),
     ("c", "insert_sorted", "a[i - 1] > v", "a[i - 1] >= v", "examples"),
     ("c", "copy_line", ": 0;", ": dst[i];", "examples"),
