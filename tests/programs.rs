@@ -1,0 +1,357 @@
+//! Programs that must be accepted, and programs that must be rejected.
+use tenon::check::{check_source, Checked, Level};
+use tenon::interp::{self, Rng};
+use tenon::native::{self, Outcome};
+use tenon::solve::Solver;
+use tenon::syntax::*;
+use tenon::{contract, flow};
+
+fn check(src: &str) -> Checked {
+    check_source(src, &mut Solver::new().unwrap())
+}
+fn sample(n: &str) -> String {
+    std::fs::read_to_string(format!("{}/samples/{n}.tn", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+fn codes(c: &Checked) -> Vec<(&'static str, usize)> {
+    c.reports.iter().flat_map(|r| r.problems.iter().map(|p| (p.d.code, p.d.line))).collect()
+}
+
+// ---- accepted ----
+
+/// Native runs beside unmapped pages, compared with the interpreter.
+fn runs_natively(b: &Block, big: &[u64]) -> usize {
+    let f = flow::analyze(b).ok().unwrap();
+    let rs = contract::regions(b);
+    let mut inputs = interp::small_inputs(b);
+    let mut rng = Rng(5);
+    for n in big {
+        let ints: Vec<_> = inputs[0].ints.iter().map(|(k, _)| (k.clone(), if k == "want" || k == "v" { 200 } else { *n })).collect();
+        let mem = interp::fill(&rs, &ints, &mut rng, 1).unwrap();
+        inputs.push(interp::Input { ints, mem });
+    }
+    for i in &inputs {
+        let want = interp::run(b, &f, i).expect("ends").unwrap_or_else(|e| panic!("{e:?} on {i:?}"));
+        for end in [true, false] {
+            let Outcome::Ret { before, after, mem } = native::run(b, i, end) else { panic!("crashed on {:?}", i.ints) };
+            assert_eq!(mem, want.mem);
+            for r in LISTED {
+                match b.outs.iter().find(|o| o.reg.0 == r) {
+                    Some(o) => assert_eq!(Some(after.r[r as usize] & tenon::term::mask(o.reg.1)), want.outs.iter().find(|x| x.0 == o.name).map(|x| x.1)),
+                    None if b.clobber.contains(&r) => {}
+                    None => assert_eq!(before.r[r as usize], after.r[r as usize], "register {r} not preserved"),
+                }
+            }
+        }
+    }
+    inputs.len() * 2
+}
+
+#[test]
+fn accepted_programs_are_proved_and_run() {
+    for n in ["copy", "find_byte", "copy_into_strong", "swap_words", "fill"] {
+        let c = check(&sample(n));
+        assert!(c.ok, "{n}: {}", c.json);
+        assert_eq!(c.reports[0].level, Level::Proven);
+        let runs = runs_natively(&c.blocks[0], &[17, 64, 255, 4096, 5000]);
+        println!("{n}: {runs} native runs");
+    }
+}
+
+fn block(head: &str, body: &str) -> String {
+    let ind = |t: &str| t.split(" / ").map(|l| if l.starts_with("loop") || l.starts_with('@') { format!("{l}\n") } else { format!("  {l}\n") }).collect::<String>();
+    format!("block t\n{}{{\n{}}}\n", ind(head), ind(body))
+}
+
+#[test]
+fn accepted_small_cases() {
+    for (why, head, body) in [
+        (
+            "bump a pointer by a checked amount",
+            "in rdi = p: &[u8; n] / in rsi = n: u64 / out al = r: u8 / clobber rdi, flags / stack 0 / need n > 4 / give r == p[4]",
+            "add rdi, 4 / movzx eax, byte [rdi] / ret",
+        ),
+        (
+            "offset goes out of range and comes back",
+            "in rdi = p: &[u8; 4] / out al = r: u8 / clobber rdi, flags / stack 0 / give r == p[1]",
+            "add rdi, 100 / add rdi, -99 / mov al, byte [rdi] / ret",
+        ),
+        (
+            "a register saved in another and restored",
+            "in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r == x",
+            "mov rax, rdi / mov edi, 0 / mov rdi, rax / ret",
+        ),
+        (
+            "a length read from memory, then compared in code",
+            "in rdi = p: &[u8; n] / in rsi = n: u64 / out rax = r: u64 / clobber flags / stack 0 / give n > 0 && p[0] < n => r == p[p[0]] / give !(n > 0 && p[0] < n) => r == MAX",
+            "xor eax, eax / cmp rax, rsi / je @bad / movzx eax, byte [rdi] / cmp rsi, rax / jbe @bad / movzx eax, byte [rdi + rax] / ret / @bad: / mov rax, -1 / ret",
+        ),
+        (
+            "wide load from a byte region",
+            "in rdi = p: &[u8; n] / in rsi = n: u64 / out eax = r: u32 / clobber none / stack 0 / need n >= 4 / give r == p[0] + 256 * p[1] + 0x10000 * p[2] + 0x1000000 * p[3]",
+            "mov eax, dword [rdi] / ret",
+        ),
+        (
+            "an inner loop and an outer loop",
+            "in rdi = n: u64 / out rax = r: u64 / clobber rcx, flags / stack 0 / need n > 0 / give r == n",
+            "xor eax, eax / loop @out / inv rax < n / dec n - rax / xor ecx, ecx / loop @in / inv rcx < 3 / dec 3 - rcx / add rcx, 1 / cmp rcx, 3 / jb @in / add rax, 1 / cmp rax, rdi / jb @out / ret",
+        ),
+    ] {
+        let c = check(&block(head, body));
+        assert!(c.ok, "{why}: {}", c.json);
+        runs_natively(&c.blocks[0], &[]);
+    }
+}
+
+// ---- rejected ----
+
+#[test]
+fn one_byte_too_far_is_rejected_and_really_crashes() {
+    let c = check(&sample("copy_over"));
+    assert_eq!(codes(&c), [("E-BOUNDS", 16)]);
+    assert_eq!(c.reports[0].level, Level::None);
+    let j = c.json.to_string();
+    assert!(j.contains(r#""example":{"kind":"run","in":{"n":1},"at":{"rcx":1}}"#), "{j}");
+    let fix = [(13, "inv rcx <= n", "inv rcx < n"), (20, "jbe @next", "jb @next")];
+    assert_eq!(c.reports[0].problems[0].repairs, [fix.map(|(l, a, b)| (l, a.to_string(), b.to_string()))]);
+    let i = interp::small_inputs(&c.blocks[0]).into_iter().find(|i| i.ints[0].1 == 1).unwrap();
+    assert_eq!(native::run(&c.blocks[0], &i, true), Outcome::Signal(11));
+
+    let c = check(&sample("copy_over_inv"));
+    assert_eq!(codes(&c), [("E-INV", 13)]);
+}
+
+#[test]
+fn weak_copy_contract_is_refused() {
+    let c = check(&sample("copy_into_weak"));
+    assert_eq!(codes(&c), [("C-WEAK", 9)]);
+    assert_eq!((c.reports[0].contract, c.reports[0].level), (Some("weak"), Level::Safe));
+    assert!(c.json.to_string().contains("\"results\""));
+}
+
+const RW: &str = "in rdi = d: &mut [u8; n] / in rsi = s: &[u8; n] / in rdx = n: u64";
+
+#[test]
+fn rejected_cases() {
+    let h = |x: &str| format!("{RW} / {x}");
+    // (why, header, body, code)
+    let cases: Vec<(&str, String, &str, &str)> = vec![
+        ("read of an empty region", h("clobber rax / stack 0 / give 0 == 0"), "mov al, byte [rsi] / ret", "E-BOUNDS"),
+        ("read before the start", h("clobber rax, rsi, flags / stack 0 / need n > 0 / give 0 == 0"), "add rsi, -1 / mov al, byte [rsi] / ret", "E-BOUNDS"),
+        ("8-byte read at the last 7", h("clobber rax / stack 0 / need n >= 7 / give 0 == 0"), "mov rax, qword [rsi] / ret", "E-BOUNDS"),
+        ("index wraps past 2^64", h("clobber rax, rcx / stack 0 / need n > 0 / give 0 == 0"), "mov rcx, 0x2000000000000001 / mov al, byte [rsi + rcx*8] / ret", "E-BOUNDS"),
+        ("write to a shared region", h("clobber none / stack 0 / need n > 0 / give 0 == 0"), "mov byte [rsi], 0 / ret", "E-WRITE"),
+        ("junk register", h("clobber rax / stack 0 / give 0 == 0"), "mov rax, rcx / ret", "E-JUNK"),
+        ("junk index", h("clobber rax / stack 0 / need n > 0 / give 0 == 0"), "mov al, byte [rsi + rcx] / ret", "E-JUNK"),
+        ("high bits after a byte load", h("clobber rax, rcx / stack 0 / need n > 0 / give 0 == 0"), "mov al, byte [rsi] / mov rcx, rax / ret", "E-JUNK"),
+        ("junk on one of two ways in", h("clobber rax, rcx, flags / stack 0 / give 0 == 0"), "test rdx, rdx / je @a / mov eax, 1 / @a: / mov rcx, rax / ret", "E-JUNK"),
+        ("flags never set", h("clobber none / stack 0 / give 0 == 0"), "je @a / @a: / ret", "E-FLAG"),
+        ("flags of pointer arithmetic", h("clobber rsi, flags / stack 0 / give 0 == 0"), "add rsi, 1 / je @a / @a: / ret", "E-FLAG"),
+        ("pointer compared", h("clobber flags / stack 0 / give 0 == 0"), "cmp rsi, 0 / ret", "E-PTR"),
+        ("pointer stored", h("clobber none / stack 0 / need n >= 8 / give 0 == 0"), "mov qword [rdi], rsi / ret", "E-PTR"),
+        ("half a pointer read", h("clobber rax / stack 0 / give 0 == 0"), "mov eax, esi / ret", "E-PTR"),
+        ("two pointers added", h("clobber rdi, flags / stack 0 / give 0 == 0"), "add rdi, rsi / ret", "E-PTR"),
+        ("number used as an address", h("clobber rax / stack 0 / give 0 == 0"), "mov al, byte [rdx] / ret", "E-PTR"),
+        ("rsp as an address", h("clobber rax / stack 0 / give 0 == 0"), "mov rax, qword [rsp] / ret", "E-PTR"),
+        ("rsp written", h("clobber flags / stack 0 / give 0 == 0"), "add rsp, 8 / ret", "E-PTR"),
+        ("pointer returned", h("out rax = r: u64 / clobber none / stack 0 / give r == r"), "mov rax, rsi / ret", "E-PTR"),
+        ("output not set", h("out rax = r: u64 / clobber none / stack 0 / give r == 0"), "ret", "E-OUT"),
+        ("undeclared register", h("clobber none / stack 0 / give 0 == 0"), "mov ebx, 1 / ret", "E-CLOBBER"),
+        ("undeclared on one path only", h("clobber flags / stack 0 / give 0 == 0"), "test rdx, rdx / je @a / mov ebx, 1 / @a: / ret", "E-CLOBBER"),
+        ("undeclared flags", h("clobber none / stack 0 / give 0 == 0"), "test rdx, rdx / ret", "E-CLOBBER"),
+        ("listed but untouched", h("clobber rbx / stack 0 / give 0 == 0"), "ret", "E-CLOBBER"),
+        ("moved pointer not declared", h("clobber flags / stack 0 / give 0 == 0"), "add rsi, 1 / ret", "E-CLOBBER"),
+        ("wrong stack", h("clobber none / stack 8 / give 0 == 0"), "ret", "E-STACK"),
+        ("backward jump to a label", h("clobber flags / stack 0 / give 0 == 0"), "@a: / test rdx, rdx / je @a / ret", "E-FLOW"),
+        ("jump into a loop", h("clobber rax, flags / stack 0 / give 0 == 0"), "xor eax, eax / test rdx, rdx / je @mid / loop @l / inv rax <= n / dec n - rax / add rax, 1 / @mid: / cmp rax, rdx / jb @l / ret", "E-FLOW"),
+        ("no ret", h("clobber rax / stack 0 / give 0 == 0"), "mov eax, 1", "E-FLOW"),
+        ("unreachable code", h("clobber none / stack 0 / give 0 == 0"), "ret / mov eax, 1 / ret", "E-FLOW"),
+        ("loop only it can reach", h("clobber flags / stack 0 / give 0 == 0"), "ret / loop @l / inv 0 == 0 / dec 0 / test rdx, rdx / je @l / ret", "E-FLOW"),
+        ("unused label", h("clobber none / stack 0 / give 0 == 0"), "@a: / ret", "E-FLOW"),
+        ("missing label", h("clobber flags / stack 0 / give 0 == 0"), "test rdx, rdx / je @a / ret", "E-FLOW"),
+        // DECISIONS D6: rcx is 0 on one way in and n on the other.
+        (
+            "loop entries that disagree on an unchanged register",
+            h("clobber rax, rcx, r8, flags / stack 0 / give 0 == 0"),
+            "xor ecx, ecx / xor eax, eax / test rdx, rdx / je @l / mov rcx, rdx / loop @l / inv rax <= 1 / dec 1 - rax / movzx r8d, byte [rsi + rcx] / add rax, 1 / cmp rax, 1 / jbe @l / ret",
+            "E-BOUNDS",
+        ),
+        (
+            "loop entries that disagree, invariant true on only one",
+            "in rdx = n: u64 / clobber rax, rcx, flags / stack 0 / give 0 == 0".into(),
+            "xor ecx, ecx / xor eax, eax / test rdx, rdx / je @l / mov rcx, rdx / loop @l / inv rcx == 0 / inv rax <= 1 / dec 2 - rax / add rax, 1 / cmp rax, 1 / jb @l / ret",
+            "E-INV",
+        ),
+        (
+            "register changed by the loop is not remembered",
+            h("clobber rax, rcx, flags / stack 0 / need n > 0 / give 0 == 0"),
+            "xor ecx, ecx / loop @l / inv 0 == 0 / dec n - rcx / mov al, byte [rsi + rcx] / add rcx, 1 / cmp rcx, rdx / jb @l / ret",
+            "E-BOUNDS",
+        ),
+        (
+            "memory changed by the loop is not remembered",
+            "in rdi = d: &mut [u8; 1] / in rdx = n: u64 / clobber rdx, flags / stack 0 / need n > 0 / give d[0] == old d[0]".into(),
+            "loop @l / inv rdx > 0 / dec rdx / add byte [rdi], 1 / add rdx, -1 / cmp rdx, 0 / je @e / test rdx, rdx / jbe @l / cmp rdx, 0 / jb @l / @e: / ret",
+            "E-GIVE",
+        ),
+        (
+            "flags at a loop head are unknown",
+            "in rdx = n: u64 / clobber flags / stack 0 / give 0 == 0".into(),
+            "test rdx, rdx / loop @l / inv 0 == 0 / dec 0 / je @l / ret",
+            "E-FLAG",
+        ),
+        (
+            "loop that never ends",
+            "in rdx = n: u64 / clobber flags / stack 0 / give 0 == 0".into(),
+            "loop @l / inv 0 == 0 / dec n / test rdx, rdx / je @l / ret",
+            "E-DEC",
+        ),
+        (
+            "bounds that rely on memory contents",
+            "in rdi = p: &[u8; n] / in rsi = n: u64 / clobber rax / stack 0 / need n > 0 && p[0] < n / give 0 == 0".into(),
+            "movzx eax, byte [rdi] / mov al, byte [rdi + rax] / ret",
+            "E-BOUNDS",
+        ),
+        ("wrong result", "in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r == x".into(), "mov eax, edi / ret", "E-GIVE"),
+        ("missing instruction", h("clobber none / stack 0 / give 0 == 0"), "div rcx / ret", "E-INSTR"),
+        ("instruction from a later build", h("clobber rax / stack 0 / give 0 == 0"), "lea rax, [rsi] / ret", "E-INSTR"),
+        ("mixed widths", h("clobber rax / stack 0 / give 0 == 0"), "mov rax, edx / ret", "E-INSTR"),
+        ("constant too large", h("clobber rdx, flags / stack 0 / give 0 == 0"), "add rdx, 0x80000000 / ret", "E-INSTR"),
+        ("two memory operands", h("clobber none / stack 0 / give 0 == 0"), "mov byte [rdi], byte [rsi] / ret", "E-INSTR"),
+        ("ah", h("clobber rax / stack 0 / give 0 == 0"), "mov ah, 1 / ret", "E-INSTR"),
+        // contracts
+        ("contradictory needs", h("clobber none / stack 0 / need n < 3 / need n > 5 / give 0 == 0"), "ret", "C-VACUOUS"),
+        ("contradictory memory needs", h("clobber none / stack 0 / need n > 0 / need forall i in 0..n: s[i] == 1 / need s[0] == 2 / give 0 == 0"), "ret", "C-VACUOUS"),
+        ("overflow in give", h("clobber none / stack 0 / give n + 1 > n / give forall i in 0..n: d[i] == old d[i]"), "ret", "C-UNDEF"),
+        ("index out of range in give", h("clobber none / stack 0 / give d[0] == old d[0]"), "ret", "C-UNDEF"),
+        ("range one too long", h("clobber none / stack 0 / need n < 9 / give forall i in 0..n + 1: d[i] == old d[i]"), "ret", "C-UNDEF"),
+        ("overflow in need", h("clobber none / stack 0 / need n * 2 > 4 / give forall i in 0..n: d[i] == old d[i]"), "ret", "C-UNDEF"),
+        ("undefined inv", "in rdx = n: u64 / clobber rdx, flags / stack 0 / give 0 == 0".into(), "loop @l / inv rdx + 1 > 0 / dec rdx / test rdx, rdx / jb @l / mov edx, 0 / ret", "C-UNDEF"),
+        ("output left open", "in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r <= x".into(), "mov rax, rdi / ret", "C-WEAK"),
+        ("region left open", h("clobber none / stack 0 / give 0 == 0"), "ret", "C-WEAK"),
+        ("last byte left open", h("clobber none / stack 0 / need n > 0 / give forall i in 0..n - 1: d[i] == old d[i]"), "ret", "C-WEAK"),
+        // text
+        ("unknown name", h("clobber none / stack 0 / give m == 0"), "ret", "E-PARSE"),
+        ("register in give", h("clobber none / stack 0 / give rax == 0"), "ret", "E-PARSE"),
+        ("old on a shared region", h("clobber none / stack 0 / need n > 0 / give old s[0] == 0"), "ret", "E-PARSE"),
+        ("forall under a negation", h("clobber none / stack 0 / give !(forall i in 0..n: d[i] == 0)"), "ret", "E-PARSE"),
+        ("no size on memory", h("clobber rax / stack 0 / give 0 == 0"), "mov al, [rsi] / ret", "E-PARSE"),
+        ("loose needs approval", h("clobber none / stack 0 / give 0 == 0 / loose d"), "ret", "E-LATER"),
+    ];
+    let mut wrong = vec![];
+    for (why, head, body, code) in &cases {
+        let c = check(&block(head, body));
+        let j = c.json.to_string();
+        let found = j.contains(&format!("\"code\":\"{code}\"")) && !j.contains("E-INTERNAL") && !c.ok;
+        // Unsafe programs must not reach any level.
+        let unsafe_code = ["E-BOUNDS", "E-WRITE", "E-JUNK", "E-PTR", "E-CLOBBER", "E-FLOW", "E-INV"].contains(code);
+        if !found || (unsafe_code && c.reports.iter().any(|r| r.level != Level::None)) {
+            wrong.push(format!("{why}: wanted {code}, got {j}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    println!("{} rejected", cases.len());
+}
+
+#[test]
+fn trusted_blocks_are_refused() {
+    assert!(check("trusted block x\n").json.to_string().contains("E-TRUSTED"));
+}
+
+// ---- form and output ----
+
+#[test]
+fn one_canonical_form() {
+    let good = sample("copy");
+    for (from, to) in [
+        ("add rcx, 1", "add rcx,1"),
+        ("add rcx, 1", "add rcx, 0x1"),
+        ("clobber rax, rcx, flags", "clobber rcx, rax, flags"),
+        ("rcx < n\n", "(rcx < n)\n"),
+        ("  ret\n", "\tret\n"),
+        ("  ret\n", "  ret\n\n"),
+        ("  stack 0\n  give", "  give"),
+    ] {
+        let bad = good.replacen(from, to, 1);
+        assert_ne!(bad, good);
+        let c = check(&bad);
+        assert!(!c.ok, "{to:?}");
+        let j = c.json.to_string();
+        assert!(j.contains("E-CANON") || j.contains("E-PARSE"), "{j}");
+    }
+    let c = check(&good.replace("add rcx, 1", "add  rcx,1"));
+    assert!(c.json.to_string().contains(&tenon::json::s(good.clone()).to_string()), "returns the canonical text");
+    // Printing and parsing again changes nothing.
+    for n in ["copy", "find_byte", "copy_into_strong", "swap_words", "fill"] {
+        assert_eq!(print(&parse(&sample(n)).unwrap()), sample(n));
+    }
+}
+
+#[test]
+fn same_input_same_output() {
+    for n in ["copy_over", "copy_into_weak", "find_byte"] {
+        assert_eq!(check(&sample(n)).json, check(&sample(n)).json);
+    }
+    // A block's report does not depend on its neighbours.
+    let alone = check(&sample("copy_over")).reports.remove(0);
+    let both = check(&format!("{}\n{}", sample("find_byte"), sample("copy_over"))).reports.remove(1);
+    assert_eq!((alone.rev, alone.level, alone.problems[0].d.code), (both.rev, both.level, both.problems[0].d.code));
+}
+
+// ---- fuzzing the checker ----
+
+/// Break good programs at random. Whatever the checker still calls safe must
+/// also run without fault on this CPU, beside unmapped pages.
+#[test]
+fn accepted_mutants_never_misbehave() {
+    let names = ["copy", "find_byte", "fill", "copy_into_strong"];
+    let jobs = names.map(|n| {
+        std::thread::spawn(move || {
+            let (mut accepted, mut rejected) = (0, 0);
+            let good: Vec<String> = sample(n).lines().map(String::from).collect();
+            let start = good.iter().position(|l| l == "{").unwrap() + 1;
+            let mut sv = Solver::new().unwrap();
+            let mut r = Rng(31 + n.len() as u64);
+            for _ in 0..150 {
+                let mut m = good.clone();
+                for _ in 0..1 + r.next() % 2 {
+                    let i = start + (r.next() as usize) % (m.len() - start - 1);
+                    let swaps = [("jb ", "jbe "), ("jbe ", "jb "), ("je ", "jb "), (" < ", " <= "), (", 1", ", 2"), ("rcx", "rdx"), ("rax", "rsi"), ("0..", "1.."), ("byte", "word"), ("test", "cmp"), ("ecx", "eax"), (" + rcx]", "]")];
+                    match r.next() % 4 {
+                        0 => {
+                            m.remove(i);
+                        }
+                        1 => m.swap(i, (i + 1).min(good.len() - 3)),
+                        _ => {
+                            let (a, b) = swaps[(r.next() % swaps.len() as u64) as usize];
+                            m[i] = m[i].replacen(a, b, 1);
+                        }
+                    }
+                }
+                let c = check_source(&(m.join("\n") + "\n"), &mut sv);
+                assert!(!c.json.to_string().contains("E-INTERNAL"), "{}\n{}", m.join("\n"), c.json);
+                if c.reports.is_empty() || c.reports[0].level == Level::None {
+                    rejected += 1;
+                    continue;
+                }
+                accepted += 1;
+                let b = &c.blocks[0];
+                let f = flow::analyze(b).ok().unwrap();
+                for i in interp::small_inputs(b).iter().take(12) {
+                    let out = native::run(b, i, true);
+                    // L0 does not promise an end. One such run per program is enough.
+                    let endless = match interp::run(b, &f, i) {
+                        None => true,
+                        Some(r) => r.is_err_and(|e| e.code == "E-DEC"),
+                    };
+                    if c.reports[0].level == Level::Safe && endless && out == Outcome::Signal(14) {
+                        break;
+                    }
+                    assert!(matches!(out, Outcome::Ret { .. }), "{out:?}\n{}", m.join("\n"));
+                }
+            }
+            println!("{n}: {accepted} accepted, {rejected} rejected");
+            assert!(accepted > 0 && rejected > 0);
+        })
+    });
+    jobs.into_iter().for_each(|j| j.join().unwrap());
+}

@@ -1,0 +1,495 @@
+//! Contract expressions: static checks, translation to solver terms, and an
+//! independent concrete evaluator used to confirm counterexamples.
+//!
+//! TRUSTED: `resolve` and `Cx`.
+use crate::syntax::*;
+use crate::term::*;
+use crate::Diag;
+use std::collections::HashMap;
+
+/// `forall vars: m`, with ranges and guards already inside `m`.
+/// `idx` lists the element indexes the formula reads, for instantiation.
+#[derive(Clone, Debug)]
+pub struct Formula {
+    pub vars: Vec<T>,
+    pub m: T,
+    pub idx: Vec<T>,
+}
+impl Formula {
+    pub fn plain(m: T) -> Formula {
+        Formula { vars: vec![], m, idx: vec![] }
+    }
+    pub fn at(&self, vals: &[T]) -> Formula {
+        assert_eq!(vals.len(), self.vars.len());
+        let mut memo: HashMap<T, T> = self.vars.iter().copied().zip(vals.iter().copied()).collect();
+        let m = subst(self.m, &mut memo);
+        Formula { vars: vec![], m, idx: self.idx.iter().map(|i| subst(*i, &mut memo)).collect() }
+    }
+}
+
+pub struct Region {
+    pub name: String,
+    pub mutable: bool,
+    pub elem: u8,
+    pub len: Len,
+}
+pub fn regions(b: &Block) -> Vec<Region> {
+    b.ins
+        .iter()
+        .filter_map(|x| match &x.ty {
+            Ty::Region { mutable, elem, len } => {
+                Some(Region { name: x.name.clone(), mutable: *mutable, elem: *elem, len: len.clone() })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// ---- static checks ----
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sort {
+    Int,
+    Bool,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Def,
+    Need,
+    Give,
+    Inv,
+}
+struct Rs<'a> {
+    b: &'a Block,
+    defs: Vec<(&'a str, Sort)>,
+    regions: Vec<Region>,
+    place: Place,
+    line: usize,
+    bound: Vec<String>,
+}
+
+impl Rs<'_> {
+    fn bad<X>(&self, m: impl Into<String>) -> Result<X, Diag> {
+        Err(Diag::new("E-PARSE", self.line, m))
+    }
+    fn want(&mut self, e: &Expr, s: Sort) -> Result<(), Diag> {
+        if self.go(e, false)? != s {
+            let w = if s == Sort::Int { "a number" } else { "true or false" };
+            return self.bad(format!("`{}` must be {w}", print_expr(e)));
+        }
+        Ok(())
+    }
+    /// `top` is true where `forall` may appear.
+    fn go(&mut self, e: &Expr, top: bool) -> Result<Sort, Diag> {
+        use Sort::*;
+        Ok(match e {
+            Expr::Num(_) | Expr::Max => Int,
+            Expr::Reg(r) => {
+                if self.place != Place::Inv {
+                    return self.bad(format!("register `{}` may only be named in `inv` and `dec`", reg_name(*r)));
+                }
+                if r.0 == crate::model::RSP {
+                    return self.bad("rsp cannot be named in a contract");
+                }
+                Int
+            }
+            Expr::Name(n) => {
+                if self.bound.contains(n) {
+                    return Ok(Int);
+                }
+                if let Some(d) = self.defs.iter().find(|d| d.0 == n) {
+                    return Ok(d.1);
+                }
+                if self.b.ins.iter().any(|x| x.name == *n && matches!(x.ty, Ty::Int(_))) {
+                    return Ok(Int);
+                }
+                if self.regions.iter().any(|x| x.name == *n) {
+                    return self.bad(format!("`{n}` is a region; read an element with `{n}[i]`"));
+                }
+                if self.b.outs.iter().any(|x| x.name == *n) {
+                    if self.place == Place::Give {
+                        return Ok(Int);
+                    }
+                    return self.bad(format!("`{n}` is an output; it exists only in `give`"));
+                }
+                return self.bad(format!("unknown name `{n}`"));
+            }
+            Expr::Elem { old, region, ix } => {
+                let Some(r) = self.regions.iter().find(|x| x.name == *region) else {
+                    return self.bad(format!("`{region}` is not a region"));
+                };
+                if *old && !r.mutable {
+                    return self.bad(format!("`old {region}[..]`: a read-only region cannot change; drop `old`"));
+                }
+                if *old && !matches!(self.place, Place::Give | Place::Inv) {
+                    return self.bad("`old` is only for `give`, `inv` and `dec`; here memory already means entry");
+                }
+                self.want(ix, Int)?;
+                Int
+            }
+            Expr::Not(a) => {
+                self.want(a, Bool)?;
+                Bool
+            }
+            Expr::Implies(a, c) => {
+                self.want(a, Bool)?;
+                if self.go(c, top)? != Bool {
+                    return self.bad("the right side of `=>` must be true or false");
+                }
+                Bool
+            }
+            Expr::Forall { var, lo, hi, body } => {
+                if !top {
+                    return self.bad("`forall` may only start a line, or follow `=>` or another `forall ..:`");
+                }
+                self.want(lo, Int)?;
+                self.want(hi, Int)?;
+                let taken = |n: &str| {
+                    let b = self.b;
+                    b.ins.iter().chain(&b.outs).any(|x| x.name == n) || b.defs.iter().any(|d| d.0 == n)
+                };
+                if taken(var) || self.bound.contains(var) {
+                    return self.bad(format!("`{var}` is already a name"));
+                }
+                self.bound.push(var.clone());
+                let s = self.go(body, true)?;
+                self.bound.pop();
+                if s != Bool {
+                    return self.bad("the body of `forall` must be true or false");
+                }
+                Bool
+            }
+            Expr::Bin(o, a, c) => {
+                let (arg, res) = match o {
+                    BinOp::Or | BinOp::And => (Bool, Bool),
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => (Int, Int),
+                    _ => (Int, Bool),
+                };
+                self.want(a, arg)?;
+                self.want(c, arg)?;
+                res
+            }
+        })
+    }
+}
+
+/// Names, types and placement in every contract line.
+pub fn resolve(b: &Block) -> Result<(), Diag> {
+    let bad = |line, m: String| Err(Diag::new("E-PARSE", line, m));
+    let mut names: Vec<&str> = vec![];
+    let all = b.ins.iter().chain(&b.outs).map(|x| (&x.name, x.line));
+    for (n, line) in all.chain(b.defs.iter().map(|d| (&d.0, d.1.line))) {
+        if names.contains(&n.as_str()) {
+            return bad(line, format!("`{n}` is defined twice"));
+        }
+        names.push(n);
+    }
+    for (what, list) in [("in", &b.ins), ("out", &b.outs)] {
+        for (i, x) in list.iter().enumerate() {
+            let r = reg_name((x.reg.0, 64));
+            if x.reg.0 == crate::model::RSP {
+                return bad(x.line, "rsp cannot be an input or output".into());
+            }
+            if list[..i].iter().any(|y| y.reg.0 == x.reg.0) {
+                return bad(x.line, format!("{r} appears twice in `{what}` lines"));
+            }
+            match &x.ty {
+                Ty::Region { .. } if what == "out" => {
+                    return Err(Diag::new("E-PTR", x.line, "a pointer cannot be returned"))
+                }
+                Ty::Region { len, .. } => {
+                    if x.reg.1 != 64 {
+                        return bad(x.line, format!("a pointer needs the 64-bit register {r}"));
+                    }
+                    if let Len::Name(n) = len {
+                        if !b.ins.iter().any(|y| y.name == *n && matches!(y.ty, Ty::Int(_))) {
+                            return bad(x.line, format!("length `{n}` is not an integer `in` name"));
+                        }
+                    }
+                }
+                Ty::Int(w) if *w != x.reg.1 => {
+                    return bad(x.line, format!("u{w} needs a {w}-bit register, `{}` has {}", reg_name(x.reg), x.reg.1));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut rs = Rs { b, defs: vec![], regions: regions(b), place: Place::Def, line: 0, bound: vec![] };
+    for (n, c) in &b.defs {
+        rs.line = c.line;
+        let s = rs.go(&c.e, false)?;
+        rs.defs.push((n, s));
+    }
+    let mut lines = |place, cs: Vec<&Clause>, s| {
+        for c in cs {
+            (rs.place, rs.line) = (place, c.line);
+            if rs.go(&c.e, true)? != s {
+                let w = if s == Sort::Int { "a number" } else { "true or false" };
+                return Err(Diag::new("E-PARSE", c.line, format!("this line must be {w}")));
+            }
+        }
+        Ok(())
+    };
+    lines(Place::Need, b.need.iter().collect(), Sort::Bool)?;
+    lines(Place::Give, b.give.iter().collect(), Sort::Bool)?;
+    for i in &b.body {
+        if let Kind::Loop { inv, dec, .. } = &i.kind {
+            lines(Place::Inv, inv.iter().collect(), Sort::Bool)?;
+            lines(Place::Inv, vec![dec], Sort::Int)?;
+        }
+    }
+    Ok(())
+}
+
+/// Registers a contract line names.
+pub fn regs_in(e: &Expr, out: &mut Vec<Reg>) {
+    match e {
+        Expr::Reg(r) => {
+            if !out.contains(r) {
+                out.push(*r)
+            }
+        }
+        Expr::Num(_) | Expr::Max | Expr::Name(_) => {}
+        Expr::Elem { ix: a, .. } | Expr::Not(a) => regs_in(a, out),
+        Expr::Bin(_, a, b) | Expr::Implies(a, b) => {
+            regs_in(a, out);
+            regs_in(b, out)
+        }
+        Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().for_each(|x| regs_in(x, out)),
+    }
+}
+
+// ---- translation to terms ----
+
+/// What names mean at one program point. All values are 64-bit terms.
+pub struct Cx<'a> {
+    pub b: &'a Block,
+    pub regions: &'a [Region],
+    pub names: &'a HashMap<String, T>,
+    pub reg: &'a dyn Fn(Reg) -> T,
+    pub now: &'a [T],
+    pub entry: &'a [T],
+}
+#[derive(Default)]
+struct St {
+    guard: Vec<T>,
+    bound: Vec<(String, T)>,
+    vars: Vec<T>,
+    idx: Vec<T>,
+    defined: Vec<Formula>,
+    in_def: bool,
+}
+
+/// Byte offset of element `i`.
+pub fn elem_off(i: T, elem: u8) -> T {
+    shl(i, elem.trailing_zeros() as u8)
+}
+pub fn len_term(l: &Len, names: &HashMap<String, T>) -> T {
+    match l {
+        Len::Num(n) => b64(*n),
+        Len::Name(n) => names[n],
+    }
+}
+
+impl Cx<'_> {
+    /// The formula, and the conditions under which it is defined.
+    pub fn formula(&self, e: &Expr) -> (Formula, Vec<Formula>) {
+        let mut s = St::default();
+        let m = self.top(e, &mut s);
+        (Formula { vars: s.vars, m, idx: s.idx }, s.defined)
+    }
+    pub fn int(&self, e: &Expr) -> (T, Vec<Formula>) {
+        let mut s = St::default();
+        let t = self.val(e, &mut s);
+        (t, s.defined)
+    }
+
+    fn need(&self, s: &mut St, c: T) {
+        let m = implies(all(&s.guard), c);
+        if as_bool(m) != Some(true) {
+            s.defined.push(Formula { vars: s.vars.clone(), m, idx: s.idx.clone() });
+        }
+    }
+    fn top(&self, e: &Expr, s: &mut St) -> T {
+        match e {
+            Expr::Forall { var: name, lo, hi, body } => {
+                let (lo, hi) = (self.val(lo, s), self.val(hi, s));
+                let x = var(64);
+                s.vars.push(x);
+                s.bound.push((name.clone(), x));
+                let range = conj(ule(lo, x), ult(x, hi));
+                s.guard.push(range);
+                let m = self.top(body, s);
+                s.guard.pop();
+                s.bound.pop();
+                implies(range, m)
+            }
+            Expr::Implies(a, c) => {
+                let a = self.val(a, s);
+                s.guard.push(a);
+                let c = self.top(c, s);
+                s.guard.pop();
+                implies(a, c)
+            }
+            _ => self.val(e, s),
+        }
+    }
+    fn val(&self, e: &Expr, s: &mut St) -> T {
+        match e {
+            Expr::Num(n) => b64(*n),
+            Expr::Max => b64(u64::MAX),
+            Expr::Reg(r) => (self.reg)(*r),
+            Expr::Name(n) => {
+                if let Some(x) = s.bound.iter().find(|x| x.0 == *n) {
+                    return x.1;
+                }
+                match self.b.defs.iter().find(|d| d.0 == *n) {
+                    Some(d) => {
+                        let was = std::mem::replace(&mut s.in_def, true);
+                        let t = self.val(&d.1.e, s);
+                        s.in_def = was;
+                        t
+                    }
+                    None => self.names[n],
+                }
+            }
+            Expr::Elem { old, region, ix } => {
+                let i = self.val(ix, s);
+                let k = self.regions.iter().position(|r| r.name == *region).unwrap();
+                let r = &self.regions[k];
+                s.idx.push(i);
+                self.need(s, ult(i, len_term(&r.len, self.names)));
+                let m = if *old || s.in_def { self.entry[k] } else { self.now[k] };
+                zx(64, load(m, elem_off(i, r.elem), r.elem))
+            }
+            Expr::Not(a) => not(self.val(a, s)),
+            Expr::Implies(..) | Expr::Forall { .. } => self.top(e, s),
+            Expr::Bin(o, a, c) => {
+                let a = self.val(a, s);
+                let guard = match o {
+                    BinOp::And => Some(a),
+                    BinOp::Or => Some(not(a)),
+                    _ => None,
+                };
+                s.guard.extend(guard);
+                let c = self.val(c, s);
+                if guard.is_some() {
+                    s.guard.pop();
+                }
+                match o {
+                    BinOp::And => conj(a, c),
+                    BinOp::Or => disj(a, c),
+                    BinOp::Eq => eq(a, c),
+                    BinOp::Ne => not(eq(a, c)),
+                    BinOp::Lt => ult(a, c),
+                    BinOp::Le => ule(a, c),
+                    BinOp::Gt => ult(c, a),
+                    BinOp::Ge => ule(c, a),
+                    BinOp::Add => {
+                        let r = add(a, c);
+                        self.need(s, ule(a, r));
+                        r
+                    }
+                    BinOp::Sub => {
+                        self.need(s, ule(c, a));
+                        sub(a, c)
+                    }
+                    BinOp::Mul => {
+                        self.need(s, mul_ok(a, c));
+                        mul(a, c)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- concrete evaluation ----
+
+/// Names, registers and bytes of one concrete state.
+pub struct World<'a> {
+    pub b: &'a Block,
+    pub regions: &'a [Region],
+    pub ints: &'a dyn Fn(&str) -> Option<u64>,
+    pub reg: &'a dyn Fn(Reg) -> Option<u64>,
+    pub now: &'a [Vec<u8>],
+    pub entry: &'a [Vec<u8>],
+}
+/// `None` means the expression is undefined here.
+impl World<'_> {
+    pub fn truth(&self, e: &Expr) -> Option<bool> {
+        self.ev(e, &mut vec![], false).map(|v| v != 0)
+    }
+    pub fn int(&self, e: &Expr) -> Option<u64> {
+        self.ev(e, &mut vec![], false)
+    }
+    fn ev(&self, e: &Expr, env: &mut Vec<(String, u64)>, in_def: bool) -> Option<u64> {
+        Some(match e {
+            Expr::Num(n) => *n,
+            Expr::Max => u64::MAX,
+            Expr::Reg(r) => (self.reg)(*r)?,
+            Expr::Name(n) => {
+                if let Some(x) = env.iter().find(|x| x.0 == *n) {
+                    x.1
+                } else if let Some(d) = self.b.defs.iter().find(|d| d.0 == *n) {
+                    self.ev(&d.1.e, env, true)?
+                } else {
+                    (self.ints)(n)?
+                }
+            }
+            Expr::Elem { old, region, ix } => {
+                let i = self.ev(ix, env, in_def)?;
+                let k = self.regions.iter().position(|r| r.name == *region)?;
+                let m = if *old || in_def { &self.entry[k] } else { &self.now[k] };
+                let n = self.regions[k].elem as usize;
+                let at = usize::try_from(i).ok()?.checked_mul(n)?;
+                let bytes = m.get(at..at.checked_add(n)?)?;
+                bytes.iter().rev().fold(0, |v, b| v << 8 | *b as u64)
+            }
+            Expr::Not(a) => (self.ev(a, env, in_def)? == 0) as u64,
+            Expr::Implies(a, c) => {
+                if self.ev(a, env, in_def)? == 0 {
+                    1
+                } else {
+                    self.ev(c, env, in_def)?
+                }
+            }
+            Expr::Forall { var, lo, hi, body } => {
+                let (lo, hi) = (self.ev(lo, env, in_def)?, self.ev(hi, env, in_def)?);
+                if hi.saturating_sub(lo) > 1 << 20 {
+                    return None;
+                }
+                for i in lo..hi {
+                    env.push((var.clone(), i));
+                    let r = self.ev(body, env, in_def);
+                    env.pop();
+                    if r? == 0 {
+                        return Some(0);
+                    }
+                }
+                1
+            }
+            Expr::Bin(o, a, c) => {
+                let a = self.ev(a, env, in_def)?;
+                match (o, a != 0) {
+                    (BinOp::And, false) => return Some(0),
+                    (BinOp::Or, true) => return Some(1),
+                    _ => {}
+                }
+                let c = self.ev(c, env, in_def)?;
+                match o {
+                    BinOp::And | BinOp::Or => c,
+                    BinOp::Eq => (a == c) as u64,
+                    BinOp::Ne => (a != c) as u64,
+                    BinOp::Lt => (a < c) as u64,
+                    BinOp::Le => (a <= c) as u64,
+                    BinOp::Gt => (a > c) as u64,
+                    BinOp::Ge => (a >= c) as u64,
+                    BinOp::Add => a.checked_add(c)?,
+                    BinOp::Sub => a.checked_sub(c)?,
+                    BinOp::Mul => a.checked_mul(c)?,
+                }
+            }
+        })
+    }
+}

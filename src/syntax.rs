@@ -1,0 +1,903 @@
+//! Text to tree and back. `print` gives the one canonical form (SPEC section 9).
+//!
+//! TRUSTED: what is checked is the tree, so a wrong parse would check the wrong program.
+use crate::model::{Cond, Op, REGS};
+use crate::term::mask;
+use crate::Diag;
+
+pub type Reg = (u8, u8); // register number, width in bits
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BinOp {
+    Or,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+}
+#[derive(Clone, PartialEq, Debug)]
+pub enum Expr {
+    Num(u64),
+    Max,
+    Name(String),
+    Reg(Reg),
+    Elem { old: bool, region: String, ix: Box<Expr> },
+    Bin(BinOp, Box<Expr>, Box<Expr>),
+    Not(Box<Expr>),
+    Implies(Box<Expr>, Box<Expr>),
+    Forall { var: String, lo: Box<Expr>, hi: Box<Expr>, body: Box<Expr> },
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Len {
+    Num(u64),
+    Name(String),
+}
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ty {
+    Int(u8),
+    Region { mutable: bool, elem: u8, len: Len },
+}
+#[derive(Clone, PartialEq, Debug)]
+pub struct Bind {
+    pub reg: Reg,
+    pub name: String,
+    pub ty: Ty,
+    pub line: usize,
+}
+#[derive(Clone, PartialEq, Debug)]
+pub struct Clause {
+    pub e: Expr,
+    pub line: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Mem {
+    pub size: u8, // bytes
+    pub base: u8,
+    pub index: Option<(u8, u8)>, // register, scale
+    pub disp: u32,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Opnd {
+    Reg(Reg),
+    Mem(Mem),
+    Imm(u64), // masked to the operand width
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Ins {
+    pub op: Op,
+    pub dst: Opnd,
+    pub src: Opnd,
+}
+impl Opnd {
+    /// Width in bits; none for constants.
+    pub fn width(&self) -> Option<u8> {
+        match self {
+            Opnd::Reg(r) => Some(r.1),
+            Opnd::Mem(m) => Some(m.size * 8),
+            Opnd::Imm(_) => None,
+        }
+    }
+}
+impl Ins {
+    /// Width of the operation, which is the destination's width.
+    pub fn width(&self) -> u8 {
+        self.dst.width().unwrap()
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Kind {
+    Ins(Ins),
+    Jcc(Cond, String),
+    Ret,
+    Label(String),
+    Loop { name: String, inv: Vec<Clause>, dec: Clause },
+}
+#[derive(Clone, PartialEq, Debug)]
+pub struct Item {
+    pub line: usize,
+    pub kind: Kind,
+}
+#[derive(Clone, PartialEq, Debug)]
+pub struct Block {
+    pub name: String,
+    pub line: usize,
+    pub ins: Vec<Bind>,
+    pub outs: Vec<Bind>,
+    pub clobber: Vec<u8>,
+    pub clobber_flags: bool,
+    pub clobber_line: usize,
+    pub stack: u64,
+    pub stack_line: usize,
+    pub defs: Vec<(String, Clause)>,
+    pub need: Vec<Clause>,
+    pub give: Vec<Clause>,
+    pub body: Vec<Item>,
+}
+
+const KEYWORDS: [&str; 16] = [
+    "MAX", "block", "byte", "clobber", "dec", "def", "dword", "flags", "forall", "give", "in", "inv", "loop", "old",
+    "qword", "word",
+];
+/// Instructions in SPEC section 4 that this build does not have yet.
+const LATER: [&str; 31] = [
+    "lea", "bswap", "push", "pop", "sub", "adc", "sbb", "neg", "and", "or", "not", "imul", "mul", "shl", "shr", "sar",
+    "rol", "ror", "cmove", "cmovne", "cmovb", "cmovae", "jmp", "jne", "jae", "ja", "jl", "jge", "jle", "jg", "call",
+];
+
+pub fn reg(name: &str) -> Option<Reg> {
+    const OLD: [&str; 8] = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di"];
+    if let Some(i) = REGS.iter().position(|r| *r == name) {
+        return Some((i as u8, 64));
+    }
+    for (i, r) in OLD.iter().enumerate() {
+        let low = if i < 4 { r.replace('x', "l") } else { format!("{r}l") };
+        let hit = [(name == format!("e{r}"), 32), (name == *r, 16), (name == low, 8)];
+        if let Some((_, w)) = hit.iter().find(|h| h.0) {
+            return Some((i as u8, *w));
+        }
+    }
+    let w = match name.chars().last()? {
+        'd' => 32,
+        'w' => 16,
+        'b' => 8,
+        _ => return None,
+    };
+    let i = REGS.iter().position(|r| *r == &name[..name.len() - 1])?;
+    (i >= 8).then_some((i as u8, w))
+}
+pub fn reg_name((r, w): Reg) -> String {
+    let n = REGS[r as usize];
+    match (r >= 8, w) {
+        (_, 64) => n.into(),
+        (true, 32) => format!("{n}d"),
+        (true, 16) => format!("{n}w"),
+        (true, _) => format!("{n}b"),
+        (_, 32) => format!("e{}", &n[1..]),
+        (_, 16) => n[1..].into(),
+        _ if r < 4 => format!("{}l", &n[1..2]),
+        _ => format!("{}l", &n[1..]),
+    }
+}
+
+// ---- tokens ----
+
+#[derive(Clone, PartialEq, Debug)]
+enum Tok {
+    Word(String),
+    Num(u64),
+    Sym(&'static str),
+}
+const SYMS: [&str; 26] = [
+    "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "=", "<", ">", "+", "-", "*", "!", "(", ")", "[", "]", "{", "}",
+    ":", ";", ",", "@", "&",
+];
+
+struct Line {
+    no: usize,
+    toks: Vec<Tok>,
+    at: usize,
+}
+type R<X> = Result<X, Diag>;
+
+fn err<X>(line: usize, msg: impl Into<String>) -> R<X> {
+    Err(Diag::new("E-PARSE", line, msg))
+}
+
+fn lex(no: usize, s: &str) -> R<Line> {
+    let mut toks = vec![];
+    let mut rest = s.trim_start_matches(' ');
+    while let Some(c) = rest.chars().next() {
+        let n = if c.is_ascii_alphanumeric() || c == '_' {
+            let n = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
+            let w = &rest[..n];
+            if c.is_ascii_digit() {
+                let v = match w.strip_prefix("0x") {
+                    Some(h) if !h.starts_with('+') => u64::from_str_radix(h, 16),
+                    _ => w.parse(),
+                };
+                match v {
+                    Ok(v) => toks.push(Tok::Num(v)),
+                    Err(_) => return err(no, format!("`{w}` is not a number below 2^64")),
+                }
+            } else {
+                toks.push(Tok::Word(w.into()));
+            }
+            n
+        } else if let Some(y) = SYMS.iter().find(|y| rest.starts_with(**y)) {
+            toks.push(Tok::Sym(y));
+            y.len()
+        } else {
+            return err(no, format!("unexpected character {c:?}; there are no comments"));
+        };
+        rest = rest[n..].trim_start_matches(' ');
+    }
+    Ok(Line { no, toks, at: 0 })
+}
+
+impl Line {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.at)
+    }
+    fn found(&self) -> String {
+        match self.peek() {
+            None => "end of line".into(),
+            Some(Tok::Word(w)) => format!("`{w}`"),
+            Some(Tok::Num(n)) => format!("`{n}`"),
+            Some(Tok::Sym(s)) => format!("`{s}`"),
+        }
+    }
+    fn fail<X>(&self, want: &str) -> R<X> {
+        err(self.no, format!("expected {want}, found {}", self.found()))
+    }
+    fn is(&self, s: &str) -> bool {
+        match self.peek() {
+            Some(Tok::Sym(x)) => *x == s,
+            Some(Tok::Word(x)) => x == s,
+            _ => false,
+        }
+    }
+    fn eat(&mut self, s: &str) -> bool {
+        let y = self.is(s);
+        self.at += y as usize;
+        y
+    }
+    fn want(&mut self, s: &str) -> R<()> {
+        if self.eat(s) {
+            Ok(())
+        } else {
+            self.fail(&format!("`{s}`"))
+        }
+    }
+    fn word(&mut self, what: &str) -> R<String> {
+        if let Some(Tok::Word(w)) = self.peek() {
+            let w = w.clone();
+            self.at += 1;
+            return Ok(w);
+        }
+        self.fail(what)
+    }
+    fn name(&mut self) -> R<String> {
+        let w = self.word("a name")?;
+        if KEYWORDS.contains(&w.as_str()) || reg(&w).is_some() || w == "rip" {
+            return err(self.no, format!("`{w}` is reserved and cannot be a name"));
+        }
+        Ok(w)
+    }
+    fn num(&mut self, what: &str) -> R<u64> {
+        if let Some(Tok::Num(n)) = self.peek() {
+            let n = *n;
+            self.at += 1;
+            return Ok(n);
+        }
+        self.fail(what)
+    }
+    fn reg(&mut self) -> R<Reg> {
+        let w = self.word("a register")?;
+        match reg(&w) {
+            Some(r) => Ok(r),
+            None => err(self.no, format!("`{w}` is not a register")),
+        }
+    }
+    fn end(&self) -> R<()> {
+        if self.at == self.toks.len() {
+            Ok(())
+        } else {
+            self.fail("end of line")
+        }
+    }
+
+    // ---- contract expressions, SPEC section 6 ----
+
+    fn expr(&mut self) -> R<Expr> {
+        if self.toks.len() > 400 {
+            return err(self.no, "line too long");
+        }
+        if self.eat("forall") {
+            let var = self.name()?;
+            self.want("in")?;
+            let lo = Box::new(self.sum()?);
+            self.want("..")?;
+            let hi = Box::new(self.sum()?);
+            self.want(":")?;
+            return Ok(Expr::Forall { var, lo, hi, body: Box::new(self.expr()?) });
+        }
+        let a = self.or()?;
+        if self.eat("=>") {
+            return Ok(Expr::Implies(Box::new(a), Box::new(self.expr()?)));
+        }
+        Ok(a)
+    }
+    fn or(&mut self) -> R<Expr> {
+        let mut a = self.and()?;
+        while self.eat("||") {
+            a = Expr::Bin(BinOp::Or, Box::new(a), Box::new(self.and()?));
+        }
+        Ok(a)
+    }
+    fn and(&mut self) -> R<Expr> {
+        let mut a = self.cmp()?;
+        while self.eat("&&") {
+            a = Expr::Bin(BinOp::And, Box::new(a), Box::new(self.cmp()?));
+        }
+        Ok(a)
+    }
+    fn cmp(&mut self) -> R<Expr> {
+        if self.eat("!") {
+            return Ok(Expr::Not(Box::new(self.cmp()?)));
+        }
+        let a = self.sum()?;
+        for (o, s) in RELS {
+            if self.eat(s) {
+                return Ok(Expr::Bin(o, Box::new(a), Box::new(self.sum()?)));
+            }
+        }
+        Ok(a)
+    }
+    fn sum(&mut self) -> R<Expr> {
+        let mut a = self.mul()?;
+        loop {
+            let o = if self.eat("+") {
+                BinOp::Add
+            } else if self.eat("-") {
+                BinOp::Sub
+            } else {
+                return Ok(a);
+            };
+            a = Expr::Bin(o, Box::new(a), Box::new(self.mul()?));
+        }
+    }
+    fn mul(&mut self) -> R<Expr> {
+        let mut a = self.atom()?;
+        while self.eat("*") {
+            a = Expr::Bin(BinOp::Mul, Box::new(a), Box::new(self.atom()?));
+        }
+        Ok(a)
+    }
+    fn atom(&mut self) -> R<Expr> {
+        if self.eat("(") {
+            let e = self.expr()?;
+            self.want(")")?;
+            return Ok(e);
+        }
+        if let Some(Tok::Num(_)) = self.peek() {
+            return Ok(Expr::Num(self.num("")?));
+        }
+        if self.eat("MAX") {
+            return Ok(Expr::Max);
+        }
+        let old = self.eat("old");
+        if !old {
+            if let Some(Tok::Word(w)) = self.peek() {
+                if let Some(r) = reg(w) {
+                    self.at += 1;
+                    return Ok(Expr::Reg(r));
+                }
+            }
+        }
+        let n = self.name()?;
+        if old || self.is("[") {
+            self.want("[")?;
+            let ix = Box::new(self.sum()?);
+            self.want("]")?;
+            return Ok(Expr::Elem { old, region: n, ix });
+        }
+        Ok(Expr::Name(n))
+    }
+
+    // ---- header pieces ----
+
+    fn ty(&mut self) -> R<Ty> {
+        if self.eat("&") {
+            let mutable = self.eat("mut");
+            self.want("[")?;
+            let elem = self.int_ty()?;
+            self.want(";")?;
+            let len = match self.peek() {
+                Some(Tok::Num(_)) => Len::Num(self.num("")?),
+                _ => Len::Name(self.name()?),
+            };
+            self.want("]")?;
+            return Ok(Ty::Region { mutable, elem: elem / 8, len });
+        }
+        Ok(Ty::Int(self.int_ty()?))
+    }
+    fn int_ty(&mut self) -> R<u8> {
+        let w = self.word("a type")?;
+        match w.as_str() {
+            "u8" => Ok(8),
+            "u16" => Ok(16),
+            "u32" => Ok(32),
+            "u64" => Ok(64),
+            _ => err(self.no, format!("`{w}` is not a type; use u8 u16 u32 u64, &[T; len] or &mut [T; len]")),
+        }
+    }
+    fn bind(&mut self) -> R<Bind> {
+        let reg = self.reg()?;
+        self.want("=")?;
+        let name = self.name()?;
+        self.want(":")?;
+        let ty = self.ty()?;
+        Ok(Bind { reg, name, ty, line: self.no })
+    }
+
+    // ---- instructions ----
+
+    fn operand(&mut self) -> R<Opnd> {
+        let size = match self.peek() {
+            Some(Tok::Word(w)) => match w.as_str() {
+                "byte" => 1,
+                "word" => 2,
+                "dword" => 4,
+                "qword" => 8,
+                _ => 0,
+            },
+            Some(Tok::Num(_)) => return Ok(Opnd::Imm(self.num("")?)),
+            Some(Tok::Sym("-")) => {
+                self.at += 1;
+                let n = self.num("a number")?;
+                if n > 1 << 63 {
+                    return err(self.no, "constant below -2^63");
+                }
+                return Ok(Opnd::Imm(n.wrapping_neg()));
+            }
+            Some(Tok::Sym("[")) => return err(self.no, "write the size: byte, word, dword or qword before `[`"),
+            _ => 0,
+        };
+        if size == 0 {
+            return Ok(Opnd::Reg(self.reg()?));
+        }
+        self.at += 1;
+        self.want("[")?;
+        let base = self.reg64()?;
+        let mut m = Mem { size, base, index: None, disp: 0 };
+        if self.eat("+") && !matches!(self.peek(), Some(Tok::Num(_))) {
+            let i = self.reg64()?;
+            let mut s = 1;
+            if self.eat("*") {
+                s = self.num("2, 4 or 8")?;
+                if ![2, 4, 8].contains(&s) {
+                    return err(self.no, "scale must be 2, 4 or 8");
+                }
+            }
+            if i == crate::model::RSP {
+                return err(self.no, "rsp cannot be an index");
+            }
+            m.index = Some((i, s as u8));
+            if self.is("]") {
+                self.at += 1;
+                return Ok(Opnd::Mem(m));
+            }
+            self.want("+")?;
+        }
+        if let Some(Tok::Num(_)) = self.peek() {
+            let d = self.num("")?;
+            if d > i32::MAX as u64 {
+                return err(self.no, "displacement must be below 2^31");
+            }
+            m.disp = d as u32;
+        }
+        self.want("]")?;
+        Ok(Opnd::Mem(m))
+    }
+    fn reg64(&mut self) -> R<u8> {
+        let r = self.reg()?;
+        if r.1 != 64 {
+            return err(self.no, "addresses use 64-bit registers");
+        }
+        Ok(r.0)
+    }
+    fn label(&mut self) -> R<String> {
+        self.want("@")?;
+        self.word("a label name")
+    }
+
+    fn ins(&mut self) -> R<Kind> {
+        let bad = |m: String| Err(Diag::new("E-INSTR", self.no, m));
+        let m = match self.toks.first() {
+            Some(Tok::Word(m)) => m.clone(),
+            _ => return self.fail("an instruction or label"),
+        };
+        let op = match m.as_str() {
+            "ret" => {
+                self.at = 1;
+                return Ok(Kind::Ret);
+            }
+            "je" | "jb" | "jbe" => {
+                self.at = 1;
+                let c = match m.as_str() {
+                    "je" => Cond::E,
+                    "jb" => Cond::B,
+                    _ => Cond::Be,
+                };
+                return Ok(Kind::Jcc(c, self.label()?));
+            }
+            "mov" => Op::Mov,
+            "movzx" => Op::Movzx,
+            "add" => Op::Add,
+            "cmp" => Op::Cmp,
+            "xor" => Op::Xor,
+            "test" => Op::Test,
+            _ if LATER.contains(&m.as_str()) => {
+                return bad(format!("`{m}` is in the language but not in this build; use mov movzx xor test add cmp je jb jbe ret"))
+            }
+            _ => return bad(format!("`{m}` is not a Tenon instruction")),
+        };
+        self.at = 1;
+        for t in &self.toks {
+            if matches!(t, Tok::Word(w) if ["ah", "bh", "ch", "dh"].contains(&w.as_str())) {
+                return bad("ah, bh, ch and dh do not exist in Tenon".into());
+            }
+        }
+        let dst = self.operand()?;
+        self.want(",")?;
+        let mut src = self.operand()?;
+        let no = self.no;
+        let bad = |m: &str| Err(Diag::new("E-INSTR", no, m));
+        let Some(w) = dst.width() else { return bad("the destination cannot be a constant") };
+        if let (Opnd::Mem(_), Opnd::Mem(_)) = (dst, src) {
+            return bad("at most one memory operand");
+        }
+        if op == Op::Movzx {
+            return match (dst, src.width()) {
+                (Opnd::Reg((_, 32)), Some(8 | 16)) => Ok(Kind::Ins(Ins { op, dst, src })),
+                _ => bad("movzx takes a 32-bit register, then an 8- or 16-bit register or memory operand"),
+            };
+        }
+        if op == Op::Test && matches!(src, Opnd::Mem(_)) {
+            return bad("test has no `r, m` form; swap the operands");
+        }
+        match &mut src {
+            Opnd::Imm(v) => {
+                let signed = *v as i64;
+                let fits = match w {
+                    64 if op == Op::Mov && matches!(dst, Opnd::Reg(_)) => true,
+                    64 => i32::try_from(signed).is_ok(),
+                    _ => *v <= mask(w) || (signed < 0 && signed >= -(1i64 << (w - 1))),
+                };
+                if !fits {
+                    return bad("constant does not fit; 64-bit forms sign-extend 32 bits, only `mov r64, i` takes 64");
+                }
+                *v &= mask(w);
+            }
+            s => {
+                if s.width() != Some(w) {
+                    return bad("operands must have the same width");
+                }
+            }
+        }
+        Ok(Kind::Ins(Ins { op, dst, src }))
+    }
+}
+
+const RELS: [(BinOp, &str); 6] = [
+    (BinOp::Eq, "=="),
+    (BinOp::Ne, "!="),
+    (BinOp::Le, "<="),
+    (BinOp::Ge, ">="),
+    (BinOp::Lt, "<"),
+    (BinOp::Gt, ">"),
+];
+
+/// Parse a whole file. Stops at the first error.
+pub fn parse(src: &str) -> R<Vec<Block>> {
+    let mut lines = vec![];
+    for (i, l) in src.lines().enumerate() {
+        let l = lex(i + 1, l)?;
+        if !l.toks.is_empty() {
+            lines.push(l);
+        }
+    }
+    let mut it = lines.into_iter().peekable();
+    let mut out: Vec<Block> = vec![];
+    while it.peek().is_some() {
+        let b = block(&mut it)?;
+        if out.iter().any(|o| o.name == b.name) {
+            return err(b.line, format!("block `{}` is defined twice", b.name));
+        }
+        out.push(b);
+    }
+    if out.is_empty() {
+        return err(1, "no blocks");
+    }
+    Ok(out)
+}
+
+fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
+    let mut l = it.next().unwrap();
+    if l.is("trusted") {
+        return Err(Diag::new("E-TRUSTED", l.no, "trusted blocks are not in v0.1"));
+    }
+    l.want("block")?;
+    let mut b = Block {
+        name: l.name()?,
+        line: l.no,
+        ins: vec![],
+        outs: vec![],
+        clobber: vec![],
+        clobber_flags: false,
+        clobber_line: 0,
+        stack: 0,
+        stack_line: 0,
+        defs: vec![],
+        need: vec![],
+        give: vec![],
+        body: vec![],
+    };
+    l.end()?;
+    let mut last = l.no;
+    let eof = |last| Diag::new("E-PARSE", last, format!("block `{}` is not finished", b.name.clone()));
+    let eof_err = eof(last);
+    loop {
+        let mut l = it.next().ok_or(eof_err.clone())?;
+        last = l.no;
+        if l.eat("{") {
+            l.end()?;
+            break;
+        }
+        let k = l.word("a header line or `{`")?;
+        match k.as_str() {
+            "in" => b.ins.push(l.bind()?),
+            "out" => b.outs.push(l.bind()?),
+            "clobber" => {
+                if b.clobber_line != 0 {
+                    return err(l.no, "second `clobber` line");
+                }
+                b.clobber_line = l.no;
+                if !l.eat("none") {
+                    loop {
+                        if l.eat("flags") {
+                            b.clobber_flags = true;
+                        } else {
+                            let r = l.reg()?;
+                            if r.1 != 64 {
+                                return err(l.no, format!("clobber uses 64-bit names: `{}`", reg_name((r.0, 64))));
+                            }
+                            if r.0 == crate::model::RSP || b.clobber.contains(&r.0) {
+                                return err(l.no, format!("`{}` cannot be listed here", reg_name(r)));
+                            }
+                            b.clobber.push(r.0);
+                        }
+                        if !l.eat(",") {
+                            break;
+                        }
+                    }
+                }
+            }
+            "stack" => {
+                if b.stack_line != 0 {
+                    return err(l.no, "second `stack` line");
+                }
+                b.stack_line = l.no;
+                b.stack = l.num("a number of bytes")?;
+            }
+            "def" => {
+                let n = l.name()?;
+                l.want("=")?;
+                b.defs.push((n, Clause { e: l.expr()?, line: l.no }));
+            }
+            "need" => b.need.push(Clause { e: l.expr()?, line: l.no }),
+            "give" => b.give.push(Clause { e: l.expr()?, line: l.no }),
+            "loose" => {
+                return Err(Diag::new("E-LATER", l.no, "`loose` needs the approval log, which this build does not have"));
+            }
+            _ => return err(l.no, format!("`{k}` does not start a header line")),
+        }
+        l.end()?;
+    }
+    if b.clobber_line == 0 || b.stack_line == 0 || b.give.is_empty() {
+        return err(last, "the header needs `clobber`, `stack` and at least one `give`");
+    }
+    loop {
+        let mut l = it.next().ok_or(eof_err.clone())?;
+        let line = l.no;
+        if l.eat("}") {
+            l.end()?;
+            return Ok(b);
+        }
+        let kind = if l.is("@") {
+            let n = l.label()?;
+            l.want(":")?;
+            Kind::Label(n)
+        } else if l.eat("loop") {
+            let name = l.label()?;
+            l.end()?;
+            let mut inv = vec![];
+            loop {
+                l = it.next().ok_or(eof_err.clone())?;
+                if l.eat("inv") {
+                    inv.push(Clause { e: l.expr()?, line: l.no });
+                    l.end()?;
+                } else if l.eat("dec") {
+                    break;
+                } else {
+                    return l.fail("`inv` or `dec` after `loop`");
+                }
+            }
+            if inv.is_empty() {
+                return err(l.no, "a loop needs at least one `inv`");
+            }
+            Kind::Loop { name, inv, dec: Clause { e: l.expr()?, line: l.no } }
+        } else {
+            l.ins()?
+        };
+        l.end()?;
+        b.body.push(Item { line, kind });
+    }
+}
+
+// ---- canonical text ----
+
+fn num(v: u64) -> String {
+    if v < 65536 {
+        v.to_string()
+    } else {
+        format!("{v:#x}")
+    }
+}
+
+fn level(e: &Expr) -> u8 {
+    match e {
+        Expr::Forall { .. } | Expr::Implies(..) => 0,
+        Expr::Not(_) => 3,
+        Expr::Bin(o, ..) => match o {
+            BinOp::Or => 1,
+            BinOp::And => 2,
+            BinOp::Add | BinOp::Sub => 4,
+            BinOp::Mul => 5,
+            _ => 3,
+        },
+        _ => 6,
+    }
+}
+fn at_level(e: &Expr, min: u8) -> String {
+    if level(e) < min {
+        format!("({})", print_expr(e))
+    } else {
+        print_expr(e)
+    }
+}
+pub fn print_expr(e: &Expr) -> String {
+    match e {
+        Expr::Num(n) => num(*n),
+        Expr::Max => "MAX".into(),
+        Expr::Name(n) => n.clone(),
+        Expr::Reg(r) => reg_name(*r),
+        Expr::Elem { old, region, ix } => {
+            format!("{}{region}[{}]", if *old { "old " } else { "" }, at_level(ix, 4))
+        }
+        Expr::Not(a) => format!("!{}", at_level(a, 3)),
+        Expr::Implies(a, b) => format!("{} => {}", at_level(a, 1), print_expr(b)),
+        Expr::Forall { var, lo, hi, body } => {
+            format!("forall {var} in {}..{}: {}", at_level(lo, 4), at_level(hi, 4), print_expr(body))
+        }
+        Expr::Bin(o, a, b) => {
+            let (s, l, r) = match o {
+                BinOp::Or => ("||", 1, 2),
+                BinOp::And => ("&&", 2, 3),
+                BinOp::Add => ("+", 4, 5),
+                BinOp::Sub => ("-", 4, 5),
+                BinOp::Mul => ("*", 5, 6),
+                o => (RELS.iter().find(|r| r.0 == *o).unwrap().1, 4, 4),
+            };
+            format!("{} {s} {}", at_level(a, l), at_level(b, r))
+        }
+    }
+}
+fn print_opnd(o: &Opnd, w: u8) -> String {
+    match o {
+        Opnd::Reg(r) => reg_name(*r),
+        Opnd::Imm(v) => {
+            let neg = (mask(w) - v).wrapping_add(1);
+            if w >= 32 && neg != 0 && neg <= 32768 {
+                format!("-{neg}")
+            } else {
+                num(*v)
+            }
+        }
+        Opnd::Mem(m) => {
+            let size = ["byte", "word", "dword", "qword"][m.size.trailing_zeros() as usize];
+            let mut s = format!("{size} [{}", REGS[m.base as usize]);
+            if let Some((i, k)) = m.index {
+                s += &format!(" + {}", REGS[i as usize]);
+                if k > 1 {
+                    s += &format!("*{k}");
+                }
+            }
+            if m.disp > 0 {
+                s += &format!(" + {}", num(m.disp as u64));
+            }
+            s + "]"
+        }
+    }
+}
+pub fn print_ins(i: &Ins) -> String {
+    let m = match i.op {
+        Op::Mov => "mov",
+        Op::Movzx => "movzx",
+        Op::Add => "add",
+        Op::Cmp => "cmp",
+        Op::Xor => "xor",
+        Op::Test => "test",
+    };
+    let w = i.width();
+    format!("{m} {}, {}", print_opnd(&i.dst, w), print_opnd(&i.src, w))
+}
+pub fn print_kind(k: &Kind) -> String {
+    match k {
+        Kind::Ins(i) => print_ins(i),
+        Kind::Jcc(c, l) => {
+            let m = match c {
+                Cond::E => "je",
+                Cond::B => "jb",
+                Cond::Be => "jbe",
+            };
+            format!("{m} @{l}")
+        }
+        Kind::Ret => "ret".into(),
+        Kind::Label(n) => format!("@{n}:"),
+        Kind::Loop { name, .. } => format!("loop @{name}"),
+    }
+}
+fn print_bind(k: &str, b: &Bind) -> String {
+    let int = |w: u8| format!("u{w}");
+    let ty = match &b.ty {
+        Ty::Int(w) => int(*w),
+        Ty::Region { mutable, elem, len } => {
+            let len = match len {
+                Len::Num(n) => num(*n),
+                Len::Name(n) => n.clone(),
+            };
+            format!("&{}[{}; {len}]", if *mutable { "mut " } else { "" }, int(elem * 8))
+        }
+    };
+    format!("  {k} {} = {}: {ty}\n", reg_name(b.reg), b.name)
+}
+/// Registers in the order the spec lists them.
+pub const LISTED: [u8; 15] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+pub fn print_header(b: &Block) -> String {
+    let mut s = format!("block {}\n", b.name);
+    b.ins.iter().for_each(|x| s += &print_bind("in", x));
+    b.outs.iter().for_each(|x| s += &print_bind("out", x));
+    let mut c: Vec<&str> = LISTED.iter().filter(|r| b.clobber.contains(r)).map(|r| REGS[*r as usize]).collect();
+    if b.clobber_flags {
+        c.push("flags");
+    }
+    if c.is_empty() {
+        c.push("none");
+    }
+    s += &format!("  clobber {}\n  stack {}\n", c.join(", "), num(b.stack));
+    b.defs.iter().for_each(|(n, c)| s += &format!("  def {n} = {}\n", print_expr(&c.e)));
+    b.need.iter().for_each(|c| s += &format!("  need {}\n", print_expr(&c.e)));
+    b.give.iter().for_each(|c| s += &format!("  give {}\n", print_expr(&c.e)));
+    s
+}
+pub fn print_block(b: &Block) -> String {
+    let mut s = print_header(b) + "{\n";
+    for i in &b.body {
+        s += match i.kind {
+            Kind::Label(_) | Kind::Loop { .. } => "",
+            _ => "  ",
+        };
+        s += &print_kind(&i.kind);
+        s += "\n";
+        if let Kind::Loop { inv, dec, .. } = &i.kind {
+            inv.iter().for_each(|c| s += &format!("  inv {}\n", print_expr(&c.e)));
+            s += &format!("  dec {}\n", print_expr(&dec.e));
+        }
+    }
+    s + "}\n"
+}
+/// Blocks separated by one empty line.
+pub fn print(bs: &[Block]) -> String {
+    bs.iter().map(print_block).collect::<Vec<_>>().join("\n")
+}

@@ -1,0 +1,23 @@
+block copy_over
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  clobber rax, rcx, flags
+  stack 0
+  give forall i in 0..n: dst[i] == src[i]
+{
+  xor ecx, ecx
+  test rdx, rdx
+  je @done
+loop @next
+  inv rcx <= n
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec n - rcx
+  movzx eax, byte [rsi + rcx]
+  mov byte [rdi + rcx], al
+  add rcx, 1
+  cmp rcx, rdx
+  jbe @next
+@done:
+  ret
+}

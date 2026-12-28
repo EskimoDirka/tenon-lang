@@ -1,0 +1,178 @@
+//! Runs assembled code on this CPU, in a child process, with each region
+//! placed against an unmapped page.
+//!
+//! TRUSTED when its results are used as evidence.
+use crate::contract::regions;
+use crate::encode::assemble;
+use crate::interp::Input;
+use crate::syntax::*;
+use std::ptr::null_mut;
+
+/// Register file handed to and from the machine. Index 4 (rsp) is unused.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Regs {
+    pub r: [u64; 16],
+    pub flags: u64,
+}
+
+std::arch::global_asm!(
+    // tenon_enter(regs: rdi, code: rsi)
+    ".globl tenon_enter",
+    "tenon_enter:",
+    "push rbx; push rbp; push r12; push r13; push r14; push r15",
+    "push rdi",
+    "push rsi",
+    "push qword ptr [rdi + 128]",
+    "popfq",
+    "mov rax, [rdi]; mov rcx, [rdi + 8]; mov rdx, [rdi + 16]; mov rbx, [rdi + 24]",
+    "mov rbp, [rdi + 40]; mov rsi, [rdi + 48]; mov r8, [rdi + 64]; mov r9, [rdi + 72]",
+    "mov r10, [rdi + 80]; mov r11, [rdi + 88]; mov r12, [rdi + 96]; mov r13, [rdi + 104]",
+    "mov r14, [rdi + 112]; mov r15, [rdi + 120]; mov rdi, [rdi + 56]",
+    "call [rsp]",
+    "pushfq",
+    "push rdi",
+    "mov rdi, [rsp + 24]",
+    "mov [rdi], rax; mov [rdi + 8], rcx; mov [rdi + 16], rdx; mov [rdi + 24], rbx",
+    "mov [rdi + 40], rbp; mov [rdi + 48], rsi; mov [rdi + 64], r8; mov [rdi + 72], r9",
+    "mov [rdi + 80], r10; mov [rdi + 88], r11; mov [rdi + 96], r12; mov [rdi + 104], r13",
+    "mov [rdi + 112], r14; mov [rdi + 120], r15",
+    "pop rax; mov [rdi + 56], rax",
+    "pop rax; mov [rdi + 128], rax",
+    "add rsp, 16",
+    "pop r15; pop r14; pop r13; pop r12; pop rbp; pop rbx",
+    "cld",
+    "ret",
+);
+extern "C" {
+    fn tenon_enter(regs: *mut Regs, code: *const u8);
+}
+
+const PAGE: usize = 4096;
+const LIMIT_S: u32 = 2;
+
+/// A private mapping, unmapped on drop.
+pub struct Map {
+    p: *mut u8,
+    len: usize,
+}
+impl Map {
+    fn new(len: usize, prot: i32, kind: i32) -> Map {
+        let p = unsafe { libc::mmap(null_mut(), len, prot, kind | libc::MAP_ANONYMOUS, -1, 0) };
+        assert!(p != libc::MAP_FAILED, "mmap failed");
+        Map { p: p as *mut u8, len }
+    }
+    pub fn ptr(&self) -> *mut u8 {
+        self.p
+    }
+    /// Writable first, then executable, never both.
+    pub fn code(bytes: &[u8]) -> Map {
+        let m = Map::new(bytes.len().next_multiple_of(PAGE), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE);
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.p, bytes.len());
+            assert_eq!(libc::mprotect(m.p as _, m.len, libc::PROT_READ | libc::PROT_EXEC), 0);
+        }
+        m
+    }
+}
+impl Drop for Map {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.p as _, self.len) };
+    }
+}
+
+/// Region bytes between two unmapped pages, touching the one after (`end`) or before.
+struct Guarded {
+    map: Map,
+    at: usize,
+    len: usize,
+}
+impl Guarded {
+    fn new(bytes: &[u8], end: bool) -> Guarded {
+        let body = bytes.len().next_multiple_of(PAGE);
+        let map = Map::new(body + 2 * PAGE, libc::PROT_NONE, libc::MAP_SHARED);
+        let at = if end { PAGE + body - bytes.len() } else { PAGE };
+        unsafe {
+            if body > 0 {
+                let ok = libc::mprotect(map.p.add(PAGE) as _, body, libc::PROT_READ | libc::PROT_WRITE);
+                assert_eq!(ok, 0);
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), map.p.add(at), bytes.len());
+        }
+        Guarded { map, at, len: bytes.len() }
+    }
+    fn protect(&self) {
+        if self.len > 0 {
+            let n = self.len.next_multiple_of(PAGE);
+            unsafe { assert_eq!(libc::mprotect(self.map.p.add(PAGE) as _, n, libc::PROT_READ), 0) };
+        }
+    }
+    fn addr(&self) -> u64 {
+        self.map.p as u64 + self.at as u64
+    }
+    fn bytes(&self) -> Vec<u8> {
+        unsafe { std::slice::from_raw_parts(self.map.p.add(self.at), self.len).to_vec() }
+    }
+}
+
+/// Call code in this process. Safe only for code that touches valid memory.
+///
+/// # Safety
+/// `code` must be executable, end in `ret`, and touch only valid memory.
+pub unsafe fn call(regs: &mut Regs, code: *const u8) {
+    tenon_enter(regs, code)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    Ret { before: Regs, after: Regs, mem: Vec<Vec<u8>> },
+    /// Killed by this signal: 11 is a bad memory access, 14 is running too long.
+    Signal(i32),
+}
+
+pub fn run(b: &Block, input: &Input, end: bool) -> Outcome {
+    let code = Map::code(&assemble(b).concat());
+    let rs = regions(b);
+    let mem: Vec<Guarded> = input.mem.iter().map(|m| Guarded::new(m, end)).collect();
+    let mut rng = crate::interp::Rng(7);
+    let mut regs = Regs { r: [0; 16].map(|_: u64| rng.next()), flags: 0x202 };
+    let (mut p, mut n) = (0, 0);
+    for x in &b.ins {
+        let r = &mut regs.r[x.reg.0 as usize];
+        match x.ty {
+            Ty::Int(w) => {
+                *r = *r & !crate::term::mask(w) | input.ints[n].1;
+                n += 1;
+            }
+            Ty::Region { .. } => {
+                *r = mem[p].addr();
+                if !rs[p].mutable {
+                    mem[p].protect();
+                }
+                p += 1;
+            }
+        }
+    }
+    regs.r[4] = 0;
+    let shared = Map::new(PAGE, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED);
+    let slot = shared.p as *mut Regs;
+    unsafe {
+        slot.write(regs);
+        let pid = libc::fork();
+        assert!(pid >= 0, "fork failed");
+        if pid == 0 {
+            for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGALRM, libc::SIGILL] {
+                libc::signal(s, libc::SIG_DFL);
+            }
+            libc::alarm(LIMIT_S);
+            tenon_enter(slot, code.p);
+            libc::_exit(0);
+        }
+        let mut st = 0;
+        assert_eq!(libc::waitpid(pid, &mut st, 0), pid);
+        if libc::WIFSIGNALED(st) {
+            return Outcome::Signal(libc::WTERMSIG(st));
+        }
+        Outcome::Ret { before: regs, after: slot.read(), mem: mem.iter().map(|m| m.bytes()).collect() }
+    }
+}

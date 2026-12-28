@@ -1,0 +1,99 @@
+//! The term constructors rewrite as they build. Check them against Z3 and
+//! against evaluation on constants.
+use std::collections::HashMap;
+use tenon::interp::Rng;
+use tenon::solve::{Solver, Verdict};
+use tenon::term::*;
+
+/// Build a random 64-bit term over the leaves; `raw` says how to combine.
+fn build(r: &mut Rng, leaves: &[T], depth: u32) -> T {
+    if depth == 0 || r.next() % 8 == 0 {
+        return match r.next() % 4 {
+            0 => b64([0, 1, 2, 7, 255, 1 << 63, u64::MAX][(r.next() % 7) as usize]),
+            _ => leaves[(r.next() % leaves.len() as u64) as usize],
+        };
+    }
+    let a = build(r, leaves, depth - 1);
+    let b = build(r, leaves, depth - 1);
+    let hi = (r.next() % 64) as u8;
+    let lo = (r.next() % (hi as u64 + 1)) as u8;
+    let one = |t: T| zx(64, cat(bv(7, 0), ext(0, 0, t)));
+    match r.next() % 12 {
+        0 => add(a, b),
+        1 => sub(a, b),
+        2 => mul(a, b),
+        3 => and(a, b),
+        4 => xor(a, b),
+        5 => zx(64, ext(hi, lo, a)),
+        6 if hi < 63 => cat(ext(63 - hi - 1, 0, a), ext(hi, 0, b)),
+        7 => shl(a, hi % 4),
+        8 => shr(a, hi % 4),
+        9 => {
+            // A truth value turned into a number, so conditions are covered too.
+            let c = disj(conj(ult(a, b), not(eq(a, one(b)))), eq(sub(a, b), b64(0)));
+            let m = store_n(ARR.with(|x| *x), b64(0), a);
+            let _ = implies(c, mul_ok(a, b));
+            load(m, b64(0), 8)
+        }
+        _ => {
+            let m = store_n(ARR.with(|x| *x), a, ext(31, 0, b));
+            zx(64, load(m, add(a, b64(r.next() % 4)), 1))
+        }
+    }
+}
+thread_local!(static ARR: T = arr_var());
+
+/// Rebuilding with constants for the leaves gives the same value as Z3 does.
+#[test]
+fn rewriting_keeps_the_meaning() {
+    let mut sv = Solver::new().unwrap();
+    let mut r = Rng(21);
+    let leaves: Vec<T> = (0..3).map(|_| var(64)).collect();
+    let mut decided = 0;
+    for _ in 0..400 {
+        let t = build(&mut r, &leaves, 4);
+        let vals: Vec<T> = leaves.iter().map(|_| b64(if r.next() % 2 == 0 { r.next() % 5 } else { r.next() })).collect();
+        let mut memo: HashMap<T, T> = leaves.iter().copied().zip(vals.iter().copied()).collect();
+        let folded = subst(t, &mut memo);
+        // Z3 evaluates the symbolic form; our constructors evaluated the constant one.
+        let mut asserts: Vec<T> = leaves.iter().zip(&vals).map(|(l, v)| eq(*l, *v)).collect();
+        asserts.push(not(eq(t, folded)));
+        assert_eq!(sv.sat(&asserts, &[]), Verdict::Proved, "{:?}", node(t));
+        decided += as_const(folded).is_some() as u32;
+    }
+    assert!(decided > 200, "too few terms folded to constants: {decided}");
+}
+
+/// Comparisons and conditions on random constants.
+#[test]
+fn conditions_match_z3() {
+    let mut sv = Solver::new().unwrap();
+    let mut r = Rng(22);
+    for _ in 0..200 {
+        let (x, y) = (var(64), var(64));
+        let p = |r: &mut Rng| if r.next() % 2 == 0 { r.next() % 3 } else { u64::MAX - r.next() % 3 };
+        let (a, b) = (p(&mut r), p(&mut r));
+        for (sym, con, native) in [
+            (ult(x, y), ult(b64(a), b64(b)), a < b),
+            (ule(x, y), ule(b64(a), b64(b)), a <= b),
+            (eq(sub(x, y), b64(0)), eq(sub(b64(a), b64(b)), b64(0)), a == b),
+            (mul_ok(x, y), mul_ok(b64(a), b64(b)), a.checked_mul(b).is_some()),
+            (implies(ult(x, y), eq(x, y)), implies(ult(b64(a), b64(b)), eq(b64(a), b64(b))), a >= b),
+        ] {
+            assert_eq!(as_bool(con), Some(native));
+            let bad = if native { not(sym) } else { sym };
+            assert_eq!(sv.sat(&[eq(x, b64(a)), eq(y, b64(b)), bad], &[]), Verdict::Proved);
+        }
+    }
+}
+
+#[test]
+fn only_unsat_is_a_proof() {
+    let mut sv = Solver::new().unwrap();
+    let (x, y) = (var(64), var(64));
+    assert!(matches!(sv.sat(&[ult(x, y)], &[x, y]), Verdict::Refuted(v) if v[0] < v[1]));
+    // A factoring question needs far more steps than the budget allows.
+    let n = b64(0xc0d3_b5a1_9f00_1b47);
+    let hard = [eq(mul(x, y), n), ult(x, b64(1 << 32)), ult(y, b64(1 << 32)), ult(b64(3), x), ult(b64(3), y)];
+    assert!(matches!(sv.sat(&hard, &[]), Verdict::Unknown(_) | Verdict::Refuted(_)));
+}

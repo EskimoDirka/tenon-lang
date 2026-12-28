@@ -1,0 +1,22 @@
+block fill
+  in rdi = dst: &mut [u16; n]
+  in rsi = n: u64
+  in dx = v: u16
+  clobber rax, flags
+  stack 0
+  give forall i in 0..n: dst[i] == v
+{
+  xor eax, eax
+  cmp rax, rsi
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: dst[i] == v
+  dec n - rax
+  mov word [rdi + rax*2], dx
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@done:
+  ret
+}
