@@ -37,6 +37,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof. With bytes it takes 6 s | 5 |
 | A region may be 2^64 - 1 bytes long in a proof, though no memory is that large. A routine that returns an end index, or `MAX` for "not found", is then refused: 12 refusals in the full comparison (D45) | 5: assume that no region is longer than 2^47 bytes, which every x86-64 caller meets, and list it as an assumption. A change to trusted code, with its own review |
 | Copying out of a ring buffer took 19 refusals with `E-UNKNOWN`; the smaller model failed 2 of 3 (D45) | 5: with the ring buffer gap above |
+| A right contract with `forall i in 0..r` is refused with `E-INTERNAL` when `r` can be `MAX`: the test runner cannot walk through that many values and calls the line undefined (D47). Nothing unsafe gets through | 5: count such a line as not tested, in place of undefined. A change to trusted code, with its own review |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
 | `tenon run` and `tenon list` work on one file; code cannot be called from C yet | 5 |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 5, if real routines hit the limit |
@@ -63,6 +64,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Zero's prover was tried by agents once per task and model, with a guide by us; we could not prove two of the tasks either (D46) | Accepted for the decision on Zero. Repeat when Zero's prover leaves its experimental state |
 | Tenon's and Zero's references in the full comparison were both written by us, after the pilots showed how much their length matters (D43, D45) | Accepted: both got the same care, and both are in the repository |
 | The four pilot tasks used to shorten Tenon's reference are Tenon's own choice, so it may fit some kinds of task better (D44) | Partly met by eight new tasks (D45) |
+| The formats were compared on programs of one block. A stored graph may save more on large programs (D47) | 5: measure again on the first real routines |
 | Agents sometimes call a session tool after they finish: about ten haiku runs, mostly a refused message (D45) | 5: `bench/run.py`, which offers only the benchmark's tools |
 
 ## Closed

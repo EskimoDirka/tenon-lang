@@ -102,7 +102,7 @@ Plan and changes: DECISIONS D45. Eight new tasks that neither side was tuned on.
 | haiku | C, Rust | 8 each | 8, 8 | 8, 8 | 2,700, 3,400 |
 
 - **Success:** Tenon 45 of 48. Zero 42 of 48, where `ring_read` counts as six failures: one was run and failed, five were not made, because Zero's stable checker cannot accept two independent lengths. On the seven tasks both can do, Tenon 41 of 42 and Zero 42 of 42.
-- **Tokens, Tenon divided by Zero, seven tasks:** opus 1.16 (95% interval 0.98 to 1.37), haiku 1.38 (0.81 to 2.37). By the rule of D45, no difference is shown.
+- **Tokens, Tenon divided by Zero, seven tasks:** opus 1.16 (95% interval 0.98 to 1.37), haiku 1.38 (0.82 to 2.32). By the rule of D45, no difference is shown.
 - **C and Rust cost about a third with opus and an eighth with haiku**, and every run was right. They prove nothing about the result, but on tasks of this size agents did not need it.
 - **Where Tenon lost:** `ring_read` ran out of solver steps 19 times (haiku failed 2 of 3). `find_header_end` was refused 12 times for one case that cannot happen: a buffer of 2^64 - 1 bytes, where the end index equals the "not found" value. Both are in GAPS.md.
 - **The two did not promise the same.** Tenon proved the whole result, Zero memory bounds and loops. Hence the next part.
@@ -122,3 +122,26 @@ Plan: DECISIONS D46. Zero's experimental prover, 16 runs. `zero-proof.txt`, `zer
 - **Our part in it:** we also failed to prove `cond_swap` and `split_rgb` in Zero, in eight forms. A Zero expert may do better. The prover is experimental and says so.
 - **A busy machine was not the cause.** The time limit is wall-clock time, so 11 submissions that had failed only by running out of time ran once more with the machine to themselves: all of `cond_swap`'s with one open question, three of `ring_read`, four of `split_rgb`. All 11 ran out of time again.
 - **Zero does not say when a statement is too weak, and one of the nine was** (`bench/spec_strength.py`, `strength.txt`). haiku's statement for `take_slot` forgets the other slots: with `used = 00 8a`, a routine that also turns `8a` into `0a` satisfies it. Of 226 wrong results with one change, it lets 105 through; the other eight statements let none through. The code itself was right. Tenon refuses such a contract with `C-WEAK`.
+
+# Text, JSON or a stored graph, 2026-12-28
+
+Plan: DECISIONS D47. 80 runs, `forms.txt`, `forms.jsonl`; compared with the 48 text runs above by `bench/ratio.py`. No run was accepted and wrong.
+
+| Model | Form | Right | First try | Tokens added (mean) | Divided by text, eight tasks |
+|---|---|---|---|---|---|
+| opus | text | 24 of 24 | 18 | 6,900 | |
+| opus | JSON | 16 of 16 | 12 | 7,500 | 1.09 (1.07 to 1.10) |
+| opus | graph | 16 of 16 | 12 | 7,400 | 1.09 (1.05 to 1.13) |
+| haiku | text | 21 of 24 | 12 | 28,900 | |
+| haiku | JSON | 21 of 24 | 12 | 28,500 | 1.00 (0.88 to 1.12) |
+| haiku | graph | 23 of 24 | 8 | 25,200 | 0.91 (0.76 to 1.08) |
+
+- **No form meets the rule of D2,** so text stays. With opus both others cost 9% more. With haiku the graph saved 9% on average, which may be chance.
+- **The third round** was run with haiku only: after two rounds the graph stood at 0.83 (0.70 to 0.99), which could still reach 25% fewer tokens. With opus neither form could.
+- **What a graph gives:** small repairs. haiku sent fewer characters in all with it, although its first submission is longer. The one failed graph run shows a cost: the agent had stored a `need` line that is not allowed, and refusals did not say how to take a stored field away.
+- **Form mistakes were rare:** none with opus, a few with haiku in every form.
+- **One Tenon bug found:** `E-INTERNAL` on a right contract (`ring_read`, graph, haiku). The test runner cannot walk through a `forall` over 2^64 - 1 values and calls it undefined. It refuses, so nothing unsafe gets through. In GAPS.md.
+- **Other calls:** five of the 48 haiku runs made one or two calls outside the benchmark. Two agents said which: a document guide, a documentation page and a refused message. We did not ask the other three. Four of the five runs were right. The fifth (`find_header_end`, JSON) also ended without a last word and with two attempts left; it counts as failed.
+- **Not measured:** programs of many blocks.
+
+**Tokens used in all**, by the session's count: about 12.8 million of the 16 million allowed for the full comparison and this experiment.

@@ -1,6 +1,6 @@
 # Tenon language reference, v0.1 draft
 
-Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree, that is a bug in one of them. The syntax is provisional until the format experiment (DECISIONS D2).
+Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree, that is a bug in one of them. The syntax is text: JSON and a stored graph were tried and gained nothing that counts (DECISIONS D47).
 
 **This build** (milestone 4) has everything below except what is marked *later*: `build` with a second solver, and trusted blocks.
 

@@ -20,7 +20,7 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **Choice:** (a) for content, with structured addressing: replace block X, based on version Y.
 - **Why:** Sourced: models scored lower when returning code inside JSON ([aider, 2024](https://aider.chat/2024/08/14/code-in-json.html)); editing by named program unit instead of by matching text helped most models ([CodeStruct, 2026](https://arxiv.org/pdf/2604.05407)). Both studies use mostly Python, and the first uses 2024 models.
 - **Against:** text needs a parser and a canonical-form check. A graph cannot be malformed.
-- **Status:** assumed for Tenon. The format experiment at milestone 4 decides. Switch only if another form gains 10 points of success, or matches success with 25% fewer tokens, and the 95% interval excludes zero.
+- **Status:** tested at milestone 4 (D47): text stays. The rule was to switch only if another form gains 10 points of success, or matches success with 25% fewer tokens, and the 95% interval excludes zero. Neither did.
 
 ## D3. Registers: physical names in code, names for entry values in contracts
 
@@ -431,6 +431,7 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
   - `split_rgb` was our fault. Zero accepts it with a pointer that moves 3 bytes per pass, and our guide advised against moving pointers. The guide now shows that method and states the rule on two lengths. The failed run is reported, but replaced in the results. All Zero runs from here on read the corrected guide; the twelve that passed before it keep the old one, which costs Zero nothing we can see, since those tasks have no such records. Tenon's reference is not touched, so this change can only help Zero.
   - `ring_read` is a limit of Zero's stable checker (its experimental prover, with `--smt-only`, does accept such code; see D46). It has two independent lengths, and Zero's `docs/artifact-contract.md` says that a pointer measured by the second is usable only where both are proven equal; a one-byte read behind a correct check is refused. The other five Zero runs of this task are not made, because they can only fail. They count as failures in success. The token ratio is given over the seven tasks both can solve, and once more with the one run we have.
 - **Prompt:** the first message to each agent is shorter than in the pilots (`bench/agent-prompt.txt`) and the same in the first 76 runs. The agents have every tool of the session, and ten of the 23 haiku runs that `other_calls` flags or could flag made one more call after their submission was accepted, mostly an attempt to send the word "accepted" as a message. All were found and asked about: six were blocked or did nothing, three only read documents or a list, one posted its result in the project's thread. None changed a submission. For the remaining runs the prompt has one more sentence against this, in every language.
+- **Result:** no difference shown. Right: Tenon 45 of 48, Zero 42 of 48, where six are `ring_read`, which its stable checker cannot accept. On the seven tasks both can do, 41 and 42 of 42. Tokens, Tenon divided by Zero: 1.16 (0.98 to 1.37) with opus, 1.38 (0.82 to 2.32) with haiku. No accepted run was wrong.
 
 ## D46. Zero with a proof of the result (written before its runs)
 
@@ -442,6 +443,8 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Prompt** (noted after the runs): as in D45 plus one sentence, a time limit of ten minutes for each command, because a check can take over two.
 - **Runs:** all eight tasks with both models, once each, then once more if the first 16 cost under 1.3 million tokens. Compared with the 48 Tenon runs of D45, by the same rules.
 - **Also measured:** Zero does not check whether a statement is strong enough. For every accepted run, its statement is evaluated on right results and on results with one thing changed. A statement that also accepts a changed result is counted as weak.
+- **Result:** Zero 9 of 16 right, Tenon 45 of 48. Tokens, Tenon divided by Zero: 0.26 (0.11 to 0.60) with opus, 0.44 (0.20 to 0.98) with haiku, failed runs included. The first round cost 1.42 million tokens, so there was no second. All 11 submissions that we ran again with an idle machine ran out of time again. One of the nine accepted statements was weak: it let 105 of 226 wrong results through.
+- **What it means for D1:** agents do better in Tenon than in Zero when both must prove the result, on success and on tokens, and no better when Zero proves only memory safety. Zero's prover is experimental, there is one run per task and model, and we wrote its guide.
 
 ## D47. Text, JSON or a stored graph (plan, written before the runs)
 
@@ -453,6 +456,8 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Runs:** both forms, eight tasks, both models, twice (64 runs, about 3.5 million tokens). A third round only if a form could still win: its 95% interval against text reaches 25% fewer tokens or 10 points more success.
 - **Rule** (D2): switch only for 10 points more success, or equal success with 25% fewer tokens, with a 95% interval that excludes zero. Tokens are those added by the task, compared for each task and model, as in D45.
 - **Not measured:** large programs, where a stored graph saves more on each repair. Tenon already edits by block (section 9), which gives text the same saving between blocks.
+- **Result:** text stays. With opus, JSON and the graph cost 1.09 of text (1.07 to 1.10 and 1.05 to 1.13), all runs right. With haiku, 1.00 (0.88 to 1.12) and 0.91 (0.76 to 1.08), with 21 and 23 of 24 right against 21 of 24. The third round was run with haiku only, because with opus no form could still win.
+
 
 ## Trusted base
 
