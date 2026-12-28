@@ -124,7 +124,9 @@ fn one_byte_too_far_is_rejected_and_really_crashes() {
 fn weak_copy_contract_is_refused() {
     let c = check(&sample("copy_into_weak"));
     assert_eq!(codes(&c), [("C-WEAK", 9)]);
-    assert_eq!((c.reports[0].contract, c.reports[0].level), (Some("weak"), Level::Safe));
+    assert_eq!((c.reports[0].contract, c.reports[0].level), (Some("weak"), Level::Tested));
+    // Changing single bytes of the result finds it too. Changing single instructions does not.
+    assert!(c.reports[0].mutants.as_ref().unwrap().missed > 0);
     assert!(c.json.to_string().contains("\"results\""));
 }
 
@@ -247,7 +249,17 @@ fn rejected_cases() {
         ("old on a shared region", h("clobber none / stack 0 / need n > 0 / give old s[0] == 0"), "ret", "E-PARSE"),
         ("forall under a negation", h("clobber none / stack 0 / give !(forall i in 0..n: d[i] == 0)"), "ret", "E-PARSE"),
         ("no size on memory", h("clobber rax / stack 0 / give 0 == 0"), "mov al, [rsi] / ret", "E-PARSE"),
-        ("loose needs approval", h("clobber none / stack 0 / give 0 == 0 / loose d"), "ret", "E-LATER"),
+        // loose
+        ("loose needs approval", h("clobber none / stack 0 / give 0 == 0 / loose d"), "ret", "E-APPROVAL"),
+        ("loose on a shared region", h("clobber none / stack 0 / give 0 == 0 / loose s"), "ret", "E-PARSE"),
+        ("loose on an input", h("clobber none / stack 0 / give 0 == 0 / loose n"), "ret", "E-PARSE"),
+        ("range on an output", "in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r == x / loose r[0..1]".into(), "mov rax, rdi / ret", "E-PARSE"),
+        ("loose twice", h("clobber none / stack 0 / give 0 == 0 / loose d / loose d[0..n]"), "ret", "E-PARSE"),
+        ("loose range reads memory", h("clobber none / stack 0 / need n > 0 / give 0 == 0 / loose d[0..s[0]]"), "ret", "E-PARSE"),
+        ("loose range past the end", h("clobber none / stack 0 / need n < 9 / give 0 == 0 / loose d[0..n + 1]"), "ret", "C-UNDEF"),
+        ("loose range overflows", h("clobber none / stack 0 / give 0 == 0 / loose d[n - 1..n]"), "ret", "C-UNDEF"),
+        ("more freedom than declared", h("clobber none / stack 0 / need n > 1 / give 0 == 0 / loose d[1..n]"), "ret", "C-WEAK"),
+        ("one output loose, the other forgotten", "in rdi = x: u64 / out rax = r: u64 / out rcx = q: u64 / clobber none / stack 0 / give r <= x / loose r".into(), "mov rax, rdi / mov rcx, rdi / ret", "C-WEAK"),
     ];
     let mut wrong = vec![];
     for (why, head, body, code) in &cases {

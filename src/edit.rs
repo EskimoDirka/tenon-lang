@@ -1,0 +1,294 @@
+//! Changes to a program file, one block at a time (SPEC section 9).
+//!
+//! TRUSTED for approvals. Every change happens under one lock per file: read
+//! the file and its log, apply the rules, write the log, then swap in the new
+//! file. A crash in between leaves a log that the file does not match, which
+//! `check` refuses.
+use crate::json::{obj, s, J};
+use crate::log::{Act, Entry, State, BEFORE};
+use crate::syntax::*;
+use crate::Diag;
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+
+pub struct Refusal {
+    pub d: Diag,
+    pub more: Vec<(&'static str, J)>,
+}
+impl From<Diag> for Refusal {
+    fn from(d: Diag) -> Refusal {
+        Refusal { d, more: vec![] }
+    }
+}
+fn no<X>(code: &'static str, m: impl Into<String>) -> Result<X, Refusal> {
+    Err(Diag::new(code, 1, m).into())
+}
+fn io<X>(r: std::io::Result<X>, what: &Path) -> Result<X, Refusal> {
+    r.map_err(|e| Diag::new("E-FILE", 1, format!("{}: {e}", what.display())).into())
+}
+
+pub fn rev(b: &Block) -> String {
+    crate::log::sha(&print_block(b))[..16].into()
+}
+pub fn log_path(file: &Path) -> PathBuf {
+    let mut p = file.as_os_str().to_owned();
+    p.push(".log");
+    p.into()
+}
+
+/// The program and its log as they were at one moment.
+pub fn snapshot(file: &Path) -> Result<(String, Option<State>), Refusal> {
+    let file = &std::fs::canonicalize(file).unwrap_or(file.into());
+    let log = log_path(file);
+    match File::open(&log) {
+        Ok(mut f) => {
+            lock(&f, libc::LOCK_SH, &log)?;
+            let mut t = String::new();
+            io(f.read_to_string(&mut t), &log)?;
+            let src = io(std::fs::read_to_string(file), file)?;
+            // A refused first change can leave an empty log behind.
+            Ok((src, if t.is_empty() { None } else { Some(State::read(&t)?) }))
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok((io(std::fs::read_to_string(file), file)?, None)),
+        Err(e) => io(Err(e), &log),
+    }
+}
+fn lock(f: &File, how: i32, name: &Path) -> Result<(), Refusal> {
+    loop {
+        if unsafe { libc::flock(f.as_raw_fd(), how) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != ErrorKind::Interrupted {
+            return io(Err(e), name);
+        }
+    }
+}
+
+/// A file opened for change. The lock lasts until this is dropped.
+struct Open {
+    file: PathBuf,
+    log_file: File,
+    blocks: Vec<Block>,
+    log: State,
+    pending: String,
+}
+impl Open {
+    fn new(file: &Path) -> Result<Open, Refusal> {
+        // Follow links, so that swapping the file in does not replace the link.
+        let file = std::fs::canonicalize(file).unwrap_or(file.into());
+        let at = log_path(&file);
+        let mut log_file = io(OpenOptions::new().read(true).append(true).create(true).open(&at), &at)?;
+        lock(&log_file, libc::LOCK_EX, &at)?;
+        let mut t = String::new();
+        io(log_file.read_to_string(&mut t), &at)?;
+        let log = State::read(&t)?;
+        let blocks = match std::fs::read_to_string(&file) {
+            Ok(src) => {
+                let b = parse(&src).map_err(|d| Diag { msg: format!("in the file: {}", d.msg), ..d })?;
+                if print(&b) != src {
+                    return no("E-CANON", "the file was edited by hand and is not canonical; `tenon check` shows the text to use");
+                }
+                b
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => vec![],
+            Err(e) => return io(Err(e), &file),
+        };
+        let mut o = Open { file, log_file, blocks, log, pending: String::new() };
+        // The first change to a file records the headers it already had.
+        if o.log.lines == 0 {
+            for b in o.blocks.clone().iter().filter(|b| b.loose.is_empty()) {
+                o.note(BEFORE, "", Act::Add { id: b.name.clone(), header: print_header(b) })?;
+            }
+        }
+        Ok(o)
+    }
+    fn note(&mut self, by: &str, why: &str, act: Act) -> Result<(), Refusal> {
+        match self.log.append(&Entry { by: by.into(), why: why.into(), act }) {
+            Ok(l) => {
+                self.pending += &l;
+                Ok(())
+            }
+            Err(m) => no("E-APPROVAL", m),
+        }
+    }
+    fn find(&self, id: &str, base: &str) -> Result<usize, Refusal> {
+        let Some(i) = self.blocks.iter().position(|b| b.name == id) else {
+            return no("E-STALE", format!("there is no block `{id}`; use `--base new` to add it"));
+        };
+        let now = rev(&self.blocks[i]);
+        if now != base {
+            let d = Diag::new("E-STALE", 1, format!("`{id}` changed since you read it; redo your change on this text"));
+            return Err(Refusal { d, more: vec![("rev", s(now)), ("current", s(print_block(&self.blocks[i])))] });
+        }
+        Ok(i)
+    }
+    fn save_log(&mut self) -> Result<(), Refusal> {
+        let at = log_path(&self.file);
+        io(self.log_file.write_all(self.pending.as_bytes()).and_then(|_| self.log_file.sync_all()), &at)?;
+        self.pending.clear();
+        Ok(())
+    }
+    fn save(&mut self) -> Result<(), Refusal> {
+        self.save_log()?;
+        let name = self.file.file_name().unwrap_or_default().to_string_lossy();
+        let tmp = self.file.with_file_name(format!(".{name}.tmp"));
+        let write = || {
+            let mut f = File::create(&tmp)?;
+            f.write_all(print(&self.blocks).as_bytes())?;
+            if let Ok(m) = std::fs::metadata(&self.file) {
+                f.set_permissions(m.permissions())?;
+            }
+            f.sync_all()?;
+            std::fs::rename(&tmp, &self.file)
+        };
+        io(write(), &self.file)
+    }
+}
+
+/// What a change did. `text` is the block to check, if there is one.
+pub struct Done {
+    pub kv: Vec<(&'static str, J)>,
+    pub text: Option<String>,
+    pub log: State,
+}
+
+fn waiting(n: u64) -> Vec<(&'static str, J)> {
+    vec![("applied", J::Bool(false)), ("proposal", J::Num(n)), ("needs", s("approval by another agent; nothing has changed yet"))]
+}
+
+fn one_block(id: &str, text: &str) -> Result<Block, Refusal> {
+    let mut v = parse(text)?;
+    if v.len() != 1 || v[0].name != id {
+        return no("E-PARSE", format!("the text must be the one block `{id}`; to rename, add the new block and remove the old one"));
+    }
+    let want = print(&v);
+    if want != text {
+        let d = Diag::new("E-CANON", 1, "not the canonical text; use the text in `canonical`");
+        return Err(Refusal { d, more: vec![("canonical", s(want))] });
+    }
+    Ok(v.remove(0))
+}
+
+/// Replace a block, or add one when `base` is `new`.
+pub fn edit(file: &Path, id: &str, base: &str, by: &str, why: &str, text: &str) -> Result<Done, Refusal> {
+    let new = one_block(id, text)?;
+    let mut o = Open::new(file)?;
+    let at = match base {
+        "new" if o.blocks.iter().any(|b| b.name == id) => {
+            return no("E-STALE", format!("block `{id}` already exists; read it and use its `rev`"));
+        }
+        "new" => None,
+        _ => Some(o.find(id, base)?),
+    };
+    let header = print_header(&new);
+    if o.log.needs_approval(id, &header) {
+        if why.trim().is_empty() {
+            return no("E-APPROVAL", "this changes the header; keep it as it was, or give a reason with --why to propose the change");
+        }
+        let act = Act::Propose { id: id.into(), base: base.into(), header, text: text.into() };
+        o.note(by, why, act)?;
+        o.save_log()?;
+        let kv = waiting(o.log.lines);
+        return Ok(Done { kv, text: Some(text.into()), log: o.log.clone() });
+    }
+    match o.log.header(id) {
+        None => o.note(by, why, Act::Add { id: id.into(), header })?,
+        Some(_) => o.note(by, why, Act::Edit { id: id.into(), rev: rev(&new) })?,
+    }
+    match at {
+        Some(i) => o.blocks[i] = new,
+        None => o.blocks.push(new),
+    }
+    o.save()?;
+    Ok(Done { kv: vec![("applied", J::Bool(true))], text: Some(text.into()), log: o.log.clone() })
+}
+
+/// Propose to take a block out.
+pub fn remove(file: &Path, id: &str, base: &str, by: &str, why: &str) -> Result<Done, Refusal> {
+    let mut o = Open::new(file)?;
+    // A block that is only in the log can go too.
+    if o.blocks.iter().any(|b| b.name == id) || o.log.header(id).is_none() {
+        o.find(id, base)?;
+    }
+    let act = Act::Propose { id: id.into(), base: base.into(), header: String::new(), text: String::new() };
+    o.note(by, why, act)?;
+    o.save_log()?;
+    Ok(Done { kv: waiting(o.log.lines), text: None, log: o.log.clone() })
+}
+
+/// Approve or reject a proposal.
+pub fn decide(file: &Path, n: u64, yes: bool, by: &str, why: &str) -> Result<Done, Refusal> {
+    let mut o = Open::new(file)?;
+    let Some(p) = o.log.proposals.get(&n).cloned() else { return no("E-APPROVAL", format!("no open proposal {n}")) };
+    if !yes {
+        o.note(by, why, Act::Reject { of: n })?;
+        o.save_log()?;
+        return Ok(Done { kv: vec![("applied", J::Bool(false)), ("rejected", J::Num(n))], text: None, log: o.log.clone() });
+    }
+    let at = match o.blocks.iter().position(|b| b.name == p.id) {
+        None if p.base == "new" || p.text.is_empty() => None,
+        _ => Some(o.find(&p.id, &p.base)?),
+    };
+    o.note(by, why, Act::Approve { of: n })?;
+    let text = (!p.text.is_empty()).then(|| p.text.clone());
+    match (at, &text) {
+        (Some(i), Some(t)) => o.blocks[i] = one_block(&p.id, t)?,
+        (None, Some(t)) => o.blocks.push(one_block(&p.id, t)?),
+        (Some(i), None) => {
+            if o.blocks.len() == 1 {
+                return no("E-APPROVAL", "this is the last block; delete the file instead");
+            }
+            o.blocks.remove(i);
+        }
+        (None, None) => {}
+    }
+    o.save()?;
+    Ok(Done { kv: vec![("applied", J::Bool(true))], text, log: o.log.clone() })
+}
+
+/// Record a confirmed attack on the header that `b` had when it was confirmed.
+pub fn challenge(file: &Path, b: &Block, claim: J, by: &str, why: &str) -> Result<u64, Refusal> {
+    let mut o = Open::new(file)?;
+    o.note(by, why, Act::Challenge { id: b.name.clone(), header: print_header(b), claim })?;
+    o.save_log()?;
+    Ok(o.log.lines)
+}
+pub fn dismiss(file: &Path, n: u64, by: &str, why: &str) -> Result<(), Refusal> {
+    let mut o = Open::new(file)?;
+    o.note(by, why, Act::Dismiss { of: n })?;
+    o.save_log()
+}
+
+/// Everything that waits for a decision.
+pub fn open_items(blocks: &[Block], log: &State) -> J {
+    let props = log.proposals.iter().map(|(n, p)| {
+        let b = blocks.iter().find(|b| b.name == p.id);
+        let stale = match b {
+            Some(b) => rev(b) != p.base,
+            None => p.base != "new" && !p.text.is_empty(),
+        };
+        obj(vec![
+            ("n", J::Num(*n)),
+            ("id", s(&p.id)),
+            ("by", s(&p.by)),
+            ("why", s(&p.why)),
+            ("stale", J::Bool(stale)),
+            ("old_header", b.map_or(J::Null, |b| s(print_header(b)))),
+            ("new_text", if p.text.is_empty() { J::Null } else { s(&p.text) }),
+        ])
+    });
+    let ch = log.challenges.iter().map(|(n, c)| {
+        obj(vec![
+            ("n", J::Num(*n)),
+            ("id", s(&c.id)),
+            ("by", s(&c.by)),
+            ("why", s(&c.why)),
+            ("current", J::Bool(log.header(&c.id) == Some(&c.header))),
+            ("claim", c.claim.clone()),
+        ])
+    });
+    obj(vec![("proposals", J::Arr(props.collect())), ("challenges", J::Arr(ch.collect()))])
+}

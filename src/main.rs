@@ -1,17 +1,28 @@
+use std::io::Read;
+use std::path::Path;
 use std::process::exit;
-use tenon::check::{check_source, Level};
+use tenon::challenge::{read_input, Attack};
+use tenon::check::{check_logged, Checked, Level, Logged, Opts};
 use tenon::contract::regions;
-use tenon::interp::{self, Input};
+use tenon::edit::{self, Refusal};
+use tenon::interp;
 use tenon::json::{obj, s, J};
+use tenon::log::State;
 use tenon::native::{self, Outcome};
 use tenon::solve::Solver;
 use tenon::syntax::*;
 use tenon::{encode, flow};
 
 const USAGE: &str = "usage:
-  tenon check FILE [--stats]        check every block, print one JSON report
-  tenon run FILE BLOCK [NAME=VALUE] run a checked block on this CPU
-  tenon list FILE BLOCK             show the exact bytes of each instruction
+  tenon check FILE [--seed N] [--stats]      check every block, print one JSON report
+  tenon run FILE BLOCK [NAME=VALUE...]       run a checked block on this CPU
+  tenon list FILE BLOCK                      show the exact bytes of each instruction
+  tenon read FILE [BLOCK [--header]]         text and fingerprints, without checking
+  tenon edit FILE BLOCK --as NAME --base REV|new [--why TEXT]   new text on standard input
+  tenon remove FILE BLOCK --as NAME --base REV --why TEXT
+  tenon review FILE                          open proposals and challenges
+  tenon approve|reject|dismiss FILE N --as NAME --why TEXT
+  tenon challenge FILE BLOCK --as NAME --why TEXT NAME=VALUE... [--result NAME=VALUE... | --code FILE]
 values: n=3 for integers, src=0x616263 or src=text:abc for region bytes;
 a &mut region that is not given starts as zeros
 exit status: 0 accepted, 1 rejected or failed, 2 bad usage";
@@ -25,14 +36,160 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
     match a[..] {
-        ["check", file] => check(file, false),
-        ["check", file, "--stats"] => check(file, true),
+        ["check", file, ..] => check(file, &a[2..]),
         ["run", file, block, ..] => run(file, block, &a[3..]),
         ["list", file, block] => list(file, block),
+        ["read", file] => show(file, None, false),
+        ["read", file, block] => show(file, Some(block), false),
+        ["read", file, block, "--header"] => show(file, Some(block), true),
+        ["review", file] => review(file),
+        ["edit", file, block, ..] => {
+            let o = options(&a[3..], &["--as", "--base", "--why"]);
+            let mut text = String::new();
+            if std::io::stdin().read_to_string(&mut text).is_err() {
+                die("the block text on standard input is not UTF-8");
+            }
+            finish(edit::edit(Path::new(file), block, o.need("--base"), o.need("--as"), o.get("--why"), &text))
+        }
+        ["remove", file, block, ..] => {
+            let o = options(&a[3..], &["--as", "--base", "--why"]);
+            finish(edit::remove(Path::new(file), block, o.need("--base"), o.need("--as"), o.need("--why")))
+        }
+        [what @ ("approve" | "reject" | "dismiss"), file, n, ..] => {
+            let o = options(&a[3..], &["--as", "--why"]);
+            let n = n.parse().unwrap_or_else(|_| die(&format!("`{n}` is not an item number from `tenon review`")));
+            let (file, by, why) = (Path::new(file), o.need("--as"), o.need("--why"));
+            if what == "dismiss" {
+                match edit::dismiss(file, n, by, why) {
+                    Ok(()) => answer(true, vec![("dismissed", J::Num(n))]),
+                    Err(r) => refuse(r),
+                }
+            }
+            finish(edit::decide(file, n, what == "approve", by, why))
+        }
+        ["challenge", file, block, ..] => challenge(file, block, &a[3..]),
         _ => {
             eprintln!("{USAGE}");
             exit(2)
         }
+    }
+}
+
+/// `--name value` pairs, and the other arguments in order.
+struct Options<'a> {
+    pairs: Vec<(&'a str, &'a str)>,
+    rest: Vec<&'a str>,
+}
+fn options<'a>(args: &[&'a str], known: &[&str]) -> Options<'a> {
+    let mut o = Options { pairs: vec![], rest: vec![] };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with("--") {
+            o.rest.push(a);
+            continue;
+        }
+        let v = it.next().unwrap_or_else(|| die(&format!("`{a}` needs a value")));
+        if !known.contains(a) || o.pairs.iter().any(|p| p.0 == *a) {
+            die(&format!("`{a}` does not belong here, or is given twice"));
+        }
+        o.pairs.push((a, v));
+    }
+    if !known.contains(&"--code") && !o.rest.is_empty() {
+        die(&format!("unexpected `{}`", o.rest[0]));
+    }
+    o
+}
+impl<'a> Options<'a> {
+    fn get(&self, n: &str) -> &'a str {
+        self.pairs.iter().find(|p| p.0 == n).map_or("", |p| p.1)
+    }
+    fn need(&self, n: &str) -> &'a str {
+        match self.get(n) {
+            "" => die(&format!("`{n}` is required")),
+            v => v,
+        }
+    }
+}
+
+fn answer(ok: bool, more: Vec<(&str, J)>) -> ! {
+    println!("{}", obj([("v", J::Num(1)), ("ok", J::Bool(ok))].into_iter().chain(more).collect()));
+    exit(!ok as i32)
+}
+fn refuse(r: Refusal) -> ! {
+    let mut e = vec![("code", s(r.d.code)), ("line", J::Num(r.d.line as u64)), ("message", s(r.d.msg))];
+    e.extend(r.more);
+    answer(false, vec![("errors", J::Arr(vec![obj(e)]))])
+}
+fn load(file: &str) -> (String, Option<State>) {
+    edit::snapshot(Path::new(file)).unwrap_or_else(|r| refuse(r))
+}
+fn parsed(src: &str) -> Vec<Block> {
+    parse(src).unwrap_or_else(|d| refuse(d.into()))
+}
+fn pick<'a>(blocks: &'a [Block], name: &str) -> &'a Block {
+    blocks.iter().find(|b| b.name == name).unwrap_or_else(|| die(&format!("no block `{name}`")))
+}
+
+/// Print what a change did, with a check of the block it left behind.
+fn finish(r: Result<edit::Done, Refusal>) -> ! {
+    let d = r.unwrap_or_else(|r| refuse(r));
+    let mut kv = d.kv;
+    let applied = kv.contains(&("applied", J::Bool(true)));
+    let waits = kv.iter().any(|x| x.0 == "proposal");
+    let Some(text) = d.text else { answer(!waits, kv) };
+    let c = check_logged(&text, Some(&Logged { log: &d.log, whole: false }), &Opts::default(), &mut solver());
+    kv.push(("block", c.json.get("blocks").and_then(|b| b.first()).cloned().unwrap_or(J::Null)));
+    answer(applied && c.ok, kv)
+}
+
+fn show(file: &str, block: Option<&str>, header: bool) {
+    let (src, log) = load(file);
+    let blocks = parsed(&src);
+    if let Some(n) = block {
+        pick(&blocks, n);
+    }
+    let one = |b: &Block| {
+        let mut kv = vec![("id", s(&b.name)), ("rev", s(edit::rev(b)))];
+        if block.is_some() {
+            kv.push(("text", s(if header { print_header(b) } else { print_block(b) })));
+        }
+        obj(kv)
+    };
+    let list = blocks.iter().filter(|b| block.is_none_or(|n| n == b.name)).map(one).collect();
+    answer(true, vec![("blocks", J::Arr(list)), ("logged", J::Bool(log.is_some()))])
+}
+
+fn review(file: &str) {
+    let (src, log) = load(file);
+    let J::Obj(kv) = edit::open_items(&parsed(&src), &log.unwrap_or_default()) else { unreachable!() };
+    answer(true, kv.iter().map(|(k, v)| (k.as_str(), v.clone())).collect())
+}
+
+fn challenge(file: &str, block: &str, args: &[&str]) {
+    // Everything after --result is the final state.
+    let (args, result) = match args.iter().position(|a| *a == "--result") {
+        Some(i) => (&args[..i], Some(args[i + 1..].to_vec())),
+        None => (args, None),
+    };
+    let o = options(args, &["--as", "--why", "--code"]);
+    let (by, why) = (o.need("--as"), o.need("--why"));
+    let code = o.get("--code");
+    let text = if code.is_empty() { String::new() } else { read(code) };
+    let attack = match (result, code) {
+        (Some(_), c) if !c.is_empty() => die("use --result or --code, not both"),
+        (Some(r), _) => Attack::Result(r),
+        (None, "") => Attack::Refused,
+        _ => Attack::Code(&text),
+    };
+    let blocks = parsed(&load(file).0);
+    let b = pick(&blocks, block);
+    match tenon::challenge::confirm(b, &o.rest, &attack, &mut solver()) {
+        Err(m) => die(&m),
+        Ok(Err(m)) => answer(false, vec![("stands", J::Bool(false)), ("message", s(m))]),
+        Ok(Ok(claim)) => match edit::challenge(Path::new(file), b, claim.clone(), by, why) {
+            Ok(n) => answer(true, vec![("stands", J::Bool(true)), ("challenge", J::Num(n)), ("claim", claim)]),
+            Err(r) => refuse(r),
+        },
     }
 }
 
@@ -43,11 +200,27 @@ fn solver() -> Solver {
     Solver::new().unwrap_or_else(|e| die(&e))
 }
 
-fn check(file: &str, stats: bool) {
-    let src = read(file);
+fn check_file(src: &str, log: &Option<State>, opts: &Opts, sv: &mut Solver) -> Checked {
+    let logged = log.as_ref().map(|log| Logged { log, whole: true });
+    check_logged(src, logged.as_ref(), opts, sv)
+}
+
+fn check(file: &str, args: &[&str]) {
+    let mut opts = Opts::default();
+    let mut stats = false;
+    match args {
+        [] => {}
+        ["--stats"] => stats = true,
+        ["--seed", n] | ["--seed", n, "--stats"] => {
+            opts.seed = n.parse().unwrap_or_else(|_| die(&format!("`{n}` is not a seed")));
+            stats = args.len() == 3;
+        }
+        _ => die("check takes [--seed N] [--stats]"),
+    }
+    let (src, log) = load(file);
     let mut sv = solver();
     let t = std::time::Instant::now();
-    let c = check_source(&src, &mut sv);
+    let c = check_file(&src, &log, &opts, &mut sv);
     let mut j = c.json;
     if let (true, J::Obj(kv)) = (stats, &mut j) {
         let st = vec![
@@ -63,8 +236,8 @@ fn check(file: &str, stats: bool) {
 
 /// Only checked code can be listed or run.
 fn accepted(file: &str, block: &str) -> Block {
-    let src = read(file);
-    let c = check_source(&src, &mut solver());
+    let (src, log) = load(file);
+    let c = check_file(&src, &log, &Opts::default(), &mut solver());
     let Some(i) = c.blocks.iter().position(|b| b.name == block) else {
         if c.blocks.is_empty() {
             println!("{}", c.json);
@@ -98,62 +271,10 @@ fn list(file: &str, block: &str) {
     println!("{}", obj(vec![("v", J::Num(1)), ("id", s(b.name)), ("size", J::Num(at)), ("code", J::Arr(out))]));
 }
 
-fn bytes(v: &str) -> Option<Vec<u8>> {
-    if let Some(t) = v.strip_prefix("text:") {
-        return Some(t.as_bytes().to_vec());
-    }
-    let h = v.strip_prefix("0x")?;
-    if h.len() % 2 != 0 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).ok()).collect()
-}
-
 fn run(file: &str, block: &str, args: &[&str]) {
     let b = accepted(file, block);
     let rs = regions(&b);
-    let mut given: Vec<(&str, &str)> = vec![];
-    for a in args {
-        let kv = a.split_once('=').unwrap_or_else(|| die(&format!("`{a}` is not NAME=VALUE")));
-        if !b.ins.iter().any(|x| x.name == kv.0) || given.iter().any(|g| g.0 == kv.0) {
-            die(&format!("`{}` is not an input, or is given twice", kv.0));
-        }
-        given.push(kv);
-    }
-    let get = |n: &str| given.iter().find(|g| g.0 == n).map(|g| g.1);
-    let mut ints = vec![];
-    for x in &b.ins {
-        if let Ty::Int(w) = x.ty {
-            let v = get(&x.name).unwrap_or_else(|| die(&format!("give a value for `{}`", x.name)));
-            let n = match v.strip_prefix("0x") {
-                Some(h) => u64::from_str_radix(h, 16),
-                None => v.parse(),
-            };
-            match n {
-                Ok(n) if n <= tenon::term::mask(w) => ints.push((x.name.clone(), n)),
-                _ => die(&format!("`{v}` is not a u{w}")),
-            }
-        }
-    }
-    let mut mem = vec![];
-    for r in &rs {
-        let n = match &r.len {
-            Len::Num(n) => *n,
-            Len::Name(l) => ints.iter().find(|x| x.0 == *l).unwrap().1,
-        };
-        let n = n.checked_mul(r.elem as u64).filter(|n| *n <= 1 << 26);
-        let n = n.unwrap_or_else(|| die(&format!("`{}` is too large to run here", r.name))) as usize;
-        let m = match get(&r.name) {
-            Some(v) => bytes(v).unwrap_or_else(|| die(&format!("`{v}` is not 0x hex bytes or text:"))),
-            None if r.mutable => vec![0; n],
-            None => die(&format!("give bytes for `{}`", r.name)),
-        };
-        if m.len() != n {
-            die(&format!("`{}` has {} bytes but needs {n}", r.name, m.len()));
-        }
-        mem.push(m);
-    }
-    let input = Input { ints, mem };
+    let input = read_input(&b, args).unwrap_or_else(|m| die(&m));
     if interp::allowed(&b, &rs, &input).is_none() {
         die("these inputs do not satisfy every `need` line");
     }

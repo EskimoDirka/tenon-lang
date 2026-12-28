@@ -1,11 +1,15 @@
-//! Tenon milestone 1. The trusted parts are listed in DECISIONS.md.
+//! Tenon milestone 2. The trusted parts are listed in DECISIONS.md.
+pub mod challenge;
 pub mod check;
 pub mod contract;
 pub mod encode;
+pub mod edit;
 pub mod flow;
 pub mod interp;
 pub mod json;
+pub mod log;
 pub mod model;
+pub mod mutate;
 pub mod native;
 pub mod solve;
 pub mod symex;

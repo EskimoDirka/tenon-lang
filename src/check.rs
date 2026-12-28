@@ -3,7 +3,9 @@ use crate::contract::*;
 use crate::flow::{self, Flow};
 use crate::interp::{self, Fail, Input, V};
 use crate::json::{obj, s, J};
+use crate::log::State;
 use crate::model::Cond;
+use crate::mutate::{self, Score};
 use crate::solve::{Solver, Verdict};
 use crate::symex::{self, Entry, Fact, Ob};
 use crate::syntax::*;
@@ -34,11 +36,37 @@ impl From<Diag> for Problem {
         Problem { d, more: vec![], repairs: vec![] }
     }
 }
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Level {
     None,
     Safe,
+    Tested,
     Proven,
+}
+/// How the generated tests are drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Opts {
+    pub seed: u64,
+    pub tests: usize,
+}
+impl Default for Opts {
+    fn default() -> Opts {
+        Opts { seed: 1, tests: 200 }
+    }
+}
+/// Fewer distinct inputs than this say too little, unless the block has no more.
+const MIN_TESTS: usize = 10;
+/// Stop testing after this many runs that did not end; they are slow.
+const MAX_UNFINISHED: usize = 5;
+
+#[derive(Clone, Debug)]
+pub struct Tests {
+    pub seed: u64,
+    pub passed: usize,
+    /// Runs stopped at the step limit. Never a pass.
+    pub unfinished: usize,
+    /// Line of the broken rule, and the input.
+    pub failed: Option<(usize, Input)>,
 }
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -48,6 +76,8 @@ pub struct Report {
     pub level: Level,
     /// strong, weak, vacuous, undefined, unknown, or null if not reached
     pub contract: Option<&'static str>,
+    pub tests: Option<Tests>,
+    pub mutants: Option<Score>,
     pub problems: Vec<Problem>,
 }
 
@@ -55,10 +85,26 @@ fn hash(t: &str) -> String {
     Sha256::digest(t.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn check_block(b: &Block, sv: &mut Solver) -> Report {
-    let mut r = verdict(b, sv);
+/// Inputs that depend only on the header.
+struct Inputs {
+    small: Vec<Input>,
+    /// `small`, then the ones drawn from the seed.
+    all: Vec<Input>,
+}
+
+pub fn check_block(b: &Block, o: &Opts, sv: &mut Solver) -> Report {
+    let mut i = Inputs { small: vec![], all: vec![] };
+    if resolve(b).is_ok() {
+        i.small = interp::small_inputs(b);
+        i.all = i.small.clone();
+        i.all.extend(interp::generated(b, o.seed, o.tests).into_iter().filter(|x| !i.small.contains(x)));
+    }
+    let mut r = verdict(b, &i, sv);
+    if r.level != Level::None && !matches!(r.contract, Some("vacuous" | "undefined")) {
+        run_tests(b, &i, o, &mut r);
+    }
     if !r.problems.is_empty() {
-        let fixes = repairs(b, &r, sv);
+        let fixes = repairs(b, &r, &i, sv);
         if let Some(p) = r.problems.iter_mut().find(|p| p.d.code.starts_with("E-")) {
             p.repairs = fixes;
         }
@@ -66,13 +112,66 @@ pub fn check_block(b: &Block, sv: &mut Solver) -> Report {
     r
 }
 
-fn verdict(b: &Block, sv: &mut Solver) -> Report {
+fn internal(b: &Block, r: &mut Report, m: String) {
+    r.level = Level::None;
+    r.problems.insert(0, Diag::new("E-INTERNAL", b.line, format!("{m}; this is a Tenon bug")).into());
+}
+
+/// L1, then the mutation check. Both only run the block on the instruction model.
+fn run_tests(b: &Block, i: &Inputs, o: &Opts, r: &mut Report) {
+    let Ok(flow) = flow::analyze(b) else { return };
+    let mut t = Tests { seed: o.seed, passed: 0, unfinished: 0, failed: None };
+    for x in &i.all {
+        match interp::run_with(b, &flow, x, false) {
+            Some(Ok(_)) => t.passed += 1,
+            Some(Err(f)) => t.failed = Some((f.line, x.clone())),
+            // Not a pass, but it does not contradict a proof either.
+            None => t.unfinished += 1,
+        }
+        if t.failed.is_some() || t.unfinished == MAX_UNFINISHED {
+            break;
+        }
+    }
+    let enough = t.passed >= MIN_TESTS || (b.ins.is_empty() && t.passed > 0);
+    if t.failed.is_none() && t.unfinished == 0 && enough {
+        r.level = r.level.max(Level::Tested);
+    }
+    let broken = t.failed.clone();
+    r.tests = Some(t);
+    if let Some((line, x)) = broken {
+        if r.level == Level::Proven {
+            internal(b, r, format!("this block is proven, but running it on {:?} breaks line {line}", x.ints));
+        }
+        return;
+    }
+    r.mutants = mutate::score(b, &i.small, &i.all[i.small.len()..]);
+    let missed = r.mutants.as_ref().map_or(0, |m| m.missed);
+    if missed == 0 {
+        return;
+    }
+    match r.contract {
+        // C-WEAK already shows two results.
+        Some("weak") => {}
+        Some("strong") => {
+            let m = format!("the contract allows one result, yet {missed} different broken versions satisfy it");
+            internal(b, r, m)
+        }
+        _ => {
+            let m = format!("the contract does not notice {missed} broken versions; see `mutants`");
+            r.problems.push(Diag::new("C-MUTANT", b.give[0].line, m).into());
+        }
+    }
+}
+
+fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
     let mut r = Report {
         id: b.name.clone(),
         rev: hash(&print_block(b)),
         crev: hash(&print_header(b)),
         level: Level::None,
         contract: None,
+        tests: None,
+        mutants: None,
         problems: vec![],
     };
     if let Err(d) = resolve(b) {
@@ -80,8 +179,7 @@ fn verdict(b: &Block, sv: &mut Solver) -> Report {
         return r;
     }
     let e = symex::entry(b);
-    let small = interp::small_inputs(b);
-    let (contract, found) = contract_checks(b, &e, &small, sv);
+    let (contract, found) = contract_checks(b, &e, &inputs.small, sv);
     r.contract = Some(contract);
     r.problems = found;
     let flow = match flow::analyze(b) {
@@ -104,7 +202,7 @@ fn verdict(b: &Block, sv: &mut Solver) -> Report {
             if body.iter().any(|p: &Problem| p.d.line == o.d.line && p.d.code == o.d.code) {
                 continue;
             }
-            if let Some(p) = discharge(b, &flow, &e, &small, o, sv) {
+            if let Some(p) = discharge(b, &flow, &e, &inputs.all, o, sv) {
                 body.push(p);
             }
         }
@@ -123,22 +221,42 @@ fn verdict(b: &Block, sv: &mut Solver) -> Report {
     }
     // Cross-check: an accepted block must not misbehave when simply run.
     if r.level != Level::None {
-        for i in &small {
+        let mut unfinished = 0;
+        for (n, i) in inputs.all.iter().enumerate() {
+            if unfinished == MAX_UNFINISHED {
+                break;
+            }
             let bad = match interp::run(b, &flow, i) {
                 Some(Ok(_)) => continue,
                 Some(Err(f)) if r.level == Level::Safe && !["E-BOUNDS", "E-CLOBBER"].contains(&f.code) => continue,
                 Some(Err(f)) => format!("{} at line {}", f.code, f.line),
-                None if r.level == Level::Safe => continue,
+                None if r.level == Level::Safe || n >= inputs.small.len() => {
+                    unfinished += 1;
+                    continue;
+                }
                 None => "no `ret` reached".into(),
             };
-            r.level = Level::None;
-            let m = format!("the solver accepted this block but running it on {:?} gave {bad}; this is a Tenon bug", i.ints);
-            body.push(Diag::new("E-INTERNAL", b.line, m).into());
+            internal(b, &mut r, format!("the solver accepted this block but running it on {:?} gave {bad}", i.ints));
             break;
         }
     }
     r.problems.splice(0..0, body);
     r
+}
+
+fn tests_json(r: &Report, t: &Tests, blocks: &[Block]) -> J {
+    let mut kv = vec![("seed", J::Num(t.seed)), ("passed", J::Num(t.passed as u64))];
+    if t.unfinished > 0 {
+        kv.push(("unfinished", J::Num(t.unfinished as u64)));
+    }
+    if let Some((line, i)) = &t.failed {
+        let rs = blocks.iter().find(|b| b.name == r.id).map(regions).unwrap_or_default();
+        let mut f = vec![];
+        f.push(("line", J::Num(*line as u64)));
+        f.extend(mutate::input_json(&rs, i));
+        kv.push(("failed", obj(f)));
+    }
+    obj(kv)
 }
 
 fn int_names(b: &Block) -> Vec<&str> {
@@ -297,6 +415,20 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
             facts.push(Fact::new(f));
         }
     }
+    // A `loose` range must be defined and stay inside its region.
+    for l in &b.loose {
+        let Some((lo, hi)) = &l.range else { continue };
+        let cx = Cx { b, regions: &e.regions, names: &na, reg: &|_| unreachable!(), now: &ma, entry: &e.mem };
+        let ((_, d1), (hi, d2)) = (cx.int(lo), cx.int(hi));
+        let len = &e.regions.iter().find(|r| r.name == l.name).unwrap().len;
+        let inside = Formula::plain(ule(hi, len_term(len, &e.names)));
+        let m = format!("`{}` can overflow or pass the end of `{}`", print_loose(l), l.name);
+        let given: Vec<Fact> = facts[..e.facts.len() + b.give.len()].to_vec();
+        later.extend(d1.into_iter().chain(d2).chain([inside]).map(|g| Ob {
+            d: Diag::new("C-UNDEF", l.line, m.clone()),
+            ..symex::undefined(&b.give[0], g, &given)
+        }));
+    }
     defined(&later, sv);
     if !undefined.is_empty() {
         return ("undefined", undefined);
@@ -307,13 +439,24 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
 
     // 3. Strong.
     let mut goals = vec![];
-    for o in &b.outs {
+    let all_loose = |n: &str| b.loose.iter().any(|l| l.name == n && l.range.is_none());
+    for o in b.outs.iter().filter(|o| !all_loose(&o.name)) {
         goals.push((o.name.clone(), Formula::plain(eq(na[&o.name], nb[&o.name]))));
     }
-    for (k, r) in e.regions.iter().enumerate().filter(|(_, r)| r.mutable) {
+    for (k, r) in e.regions.iter().enumerate().filter(|(_, r)| r.mutable && !all_loose(&r.name)) {
         let i = var(64);
+        // Loose only where both results say so.
+        let mut fixed = ult(i, len_term(&r.len, &e.names));
+        for l in b.loose.iter().filter(|l| l.name == r.name) {
+            let (lo, hi) = l.range.as_ref().unwrap();
+            let within = |names: &HashMap<String, T>, now: &Vec<T>| {
+                let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem };
+                conj(ule(cx.int(lo).0, i), ult(i, cx.int(hi).0))
+            };
+            fixed = conj(fixed, not(conj(within(&na, &ma), within(&nb, &mb))));
+        }
         let at = |m: T| load(m, elem_off(i, r.elem), r.elem);
-        let m = implies(ult(i, len_term(&r.len, &e.names)), eq(at(ma[k]), at(mb[k])));
+        let m = implies(fixed, eq(at(ma[k]), at(mb[k])));
         goals.push((r.name.clone(), Formula { vars: vec![i], m, idx: vec![i] }));
     }
     let outs: Vec<T> = b.outs.iter().flat_map(|o| [na[&o.name], nb[&o.name]]).collect();
@@ -380,6 +523,7 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
     };
     let (entry, a, c) = (mem(), mem(), mem());
     let mut results = vec![];
+    let mut raw = vec![];
     for now in [a, c] {
         let outs: Vec<(String, u64)> = b.outs.iter().map(|o| (o.name.clone(), v.next().unwrap())).collect();
         let get = |n: &str| input.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
@@ -390,10 +534,12 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
         let kv = e.regions.iter().zip(&now).filter(|x| x.0.mutable).map(|(r, m)| (r.name.clone(), hex(m)));
         let j: Vec<(String, J)> = outs.iter().map(|(n, v)| (n.clone(), J::Num(*v))).chain(kv).collect();
         results.push(J::Obj(j));
+        raw.push((outs, now));
     }
     let i = Input { ints: input, mem: entry };
     interp::allowed(b, &e.regions, &i)?;
-    if results[0] == results[1] {
+    let [x, y] = [0, 1].map(|k| Outcome { outs: &raw[k].0, mem: &raw[k].1 });
+    if compare(b, &e.regions, &i.ints, &i.mem, &x, &y) != Diff::Fixed {
         return None;
     }
     let both = J::Arr(results);
@@ -439,21 +585,20 @@ fn edits(b: &Block) -> Vec<(Edit, Block)> {
 }
 
 /// One or two edits after which the whole block passes. Headers are never touched.
-fn repairs(b: &Block, r: &Report, sv: &mut Solver) -> Vec<Vec<Edit>> {
+fn repairs(b: &Block, r: &Report, inputs: &Inputs, sv: &mut Solver) -> Vec<Vec<Edit>> {
     const TRIES: usize = 6;
     let body_codes = ["E-BOUNDS", "E-INV", "E-DEC", "E-GIVE"];
     if r.contract != Some("strong") || !r.problems.iter().all(|p| body_codes.contains(&p.d.code)) {
         return vec![];
     }
-    let small = interp::small_inputs(b);
     let mut tries = 0;
     let mut good = |b: &Block| {
         let Ok(f) = flow::analyze(b) else { return false };
-        if tries >= TRIES || !small.iter().all(|i| matches!(interp::run(b, &f, i), Some(Ok(_)))) {
+        if tries >= TRIES || !inputs.small.iter().all(|i| matches!(interp::run(b, &f, i), Some(Ok(_)))) {
             return false;
         }
         tries += 1;
-        verdict(b, sv).problems.is_empty()
+        verdict(b, inputs, sv).problems.is_empty()
     };
     let ones = edits(b);
     let mut fixes: Vec<Vec<Edit>> = ones.iter().filter(|(_, n)| good(n)).map(|(e, _)| vec![e.clone()]).collect();
@@ -479,6 +624,48 @@ pub struct Checked {
 }
 
 pub fn check_source(src: &str, sv: &mut Solver) -> Checked {
+    check_logged(src, None, &Opts::default(), sv)
+}
+
+/// The approval log, and whether `src` is the whole file or one block of it.
+pub struct Logged<'a> {
+    pub log: &'a State,
+    pub whole: bool,
+}
+
+/// What the approval log says about these headers (SPEC section 9).
+fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, errors: &mut Vec<Problem>) {
+    let cap = |r: &mut Report, p: Problem| {
+        r.level = if r.level == Level::Proven { Level::Tested } else { r.level };
+        r.problems.push(p);
+    };
+    let Some(Logged { log, whole }) = logged else {
+        for (b, r) in blocks.iter().zip(reports) {
+            if let Some(l) = b.loose.first() {
+                cap(r, Diag::new("E-APPROVAL", l.line, "`loose` needs another agent's approval; submit the block with `tenon edit`").into());
+            }
+        }
+        return;
+    };
+    for (b, r) in blocks.iter().zip(reports) {
+        let head = print_header(b);
+        if log.header(&b.name) != Some(&head) {
+            let m = "this header is not the approved one; submit the change with `tenon edit --why`";
+            cap(r, Diag::new("E-APPROVAL", b.line, m).into());
+        }
+        for (n, c) in log.open_challenges(&b.name).filter(|x| x.1.header == head) {
+            let mut p = Problem::from(Diag::new("C-CHALLENGED", b.line, c.why.clone()));
+            p.more = vec![("challenge".into(), J::Num(n)), ("example".into(), c.claim.clone())];
+            cap(r, p);
+        }
+    }
+    for id in log.ids().filter(|id| *whole && !blocks.iter().any(|b| b.name == **id)) {
+        let m = format!("block `{id}` is in the approval log but not in the file; remove it with `tenon remove`");
+        errors.push(Diag::new("E-APPROVAL", 1, m).into());
+    }
+}
+
+pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut Solver) -> Checked {
     let text = |line: usize| s(src.lines().nth(line.wrapping_sub(1)).unwrap_or("").trim());
     let diag = |p: &Problem| {
         let mut kv = vec![
@@ -515,7 +702,10 @@ pub fn check_source(src: &str, sv: &mut Solver) -> Checked {
             vec![]
         }
     };
-    let reports: Vec<Report> = blocks.iter().map(|b| check_block(b, sv)).collect();
+    let mut reports: Vec<Report> = blocks.iter().map(|b| check_block(b, opts, sv)).collect();
+    if !blocks.is_empty() {
+        audit(&blocks, &mut reports, logged, &mut errors);
+    }
     let ok = errors.is_empty() && reports.iter().all(|r| r.problems.is_empty() && r.level == Level::Proven);
     let block = |r: &Report| {
         obj(vec![
@@ -527,10 +717,13 @@ pub fn check_source(src: &str, sv: &mut Solver) -> Checked {
                 match r.level {
                     Level::None => J::Null,
                     Level::Safe => s("L0"),
+                    Level::Tested => s("L1"),
                     Level::Proven => s("L2"),
                 },
             ),
             ("contract", r.contract.map_or(J::Null, s)),
+            ("tests", r.tests.as_ref().map_or(J::Null, |t| tests_json(r, t, &blocks))),
+            ("mutants", r.mutants.as_ref().map_or(J::Null, |m| m.json())),
             ("errors", J::Arr(r.problems.iter().map(diag).collect())),
         ])
     };
@@ -543,7 +736,9 @@ pub fn check_source(src: &str, sv: &mut Solver) -> Checked {
     }
     kv.push(("blocks", J::Arr(reports.iter().map(block).collect())));
     kv.push(("trusted", J::Arr(vec![])));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.iter().map(|x| s(*x)).collect())));
+    // Without a log nobody has vouched for the headers. With one, agents are who they say they are.
+    let headers = if logged.is_some() { "agent-names" } else { "headers-unlogged" };
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain([headers]).map(s).collect())));
     let json = obj(kv);
     Checked { ok, json, blocks, reports }
 }

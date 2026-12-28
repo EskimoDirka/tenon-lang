@@ -11,13 +11,13 @@ spec = spec.replace(blocks["copy"], blocks["find_byte"], 1)
 start, end = spec.index('```json\n{"v":1,"ok":false,'), spec.index("- `ok` is true only when")
 report = """```json
 {"v":1,"ok":false,
- "blocks":[{"id":"find_byte","rev":"<16 hex>","crev":"<16 hex>","level":null,"contract":"strong",
+ "blocks":[{"id":"find_byte","rev":"<16 hex>","crev":"<16 hex>","level":null,"contract":"strong","tests":null,"mutants":null,
    "errors":[{"code":"E-INV","line":16,"text":"inv rax < n",
      "message":"`rax < n` can be false after a pass through the loop",
      "example":{"kind":"run","in":{"n":1,"want":0},"mem":{"buf":"01"},"at":{"rax":1}},
      "repairs":[{"edits":[{"line":23,"from":"jbe @next","to":"jb @next"}],"checked":true}]}]}],
  "trusted":[],
- "assumed":["instruction-model","encoder","checker","solver","caller-regions-valid","no-concurrent-writes","stack-available"]}
+ "assumed":["instruction-model","encoder","checker","solver","caller-regions-valid","no-concurrent-writes","stack-available","headers-unlogged"]}
 ```
 
 """
