@@ -427,6 +427,10 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Runs:** Tenon and Zero 3 times per task and model, C and Rust once: 128 runs with `claude-opus-5-6` and `claude-haiku-5-5`.
 - **Read as:** (1) right runs, and runs accepted but wrong; (2) for each model, the tokens a task adds in Tenon divided by Zero's, as the mean of logarithms over the eight tasks with its 95 % interval. "Better on tokens" means that the interval is wholly below 1. Failed runs count with the tokens they used.
 - **Known limit of the comparison (D42):** Tenon proves the whole contract, Zero the memory bounds, and its agents check results with examples. If the two tie, a further run asks agents for a proof of the result in Zero too.
+- **Changes made after 30 of the 128 runs, with their reason.** The first two Zero runs that failed (`ring_read`, `split_rgb`, opus) were checked by hand:
+  - `split_rgb` was our fault. Zero accepts it with a pointer that moves 3 bytes per pass, and our guide advised against moving pointers. The guide now shows that method and states the rule on two lengths. The failed run is reported, but replaced in the results. All Zero runs from here on read the corrected guide; the ten finished before it keep the old one, which costs Zero nothing we can see, since those tasks have no records and all ten passed. Tenon's reference is not touched, so this change can only help Zero.
+  - `ring_read` is a limit of Zero. It has two independent lengths, and Zero's `docs/artifact-contract.md` says that a pointer measured by the second is usable only where both are proven equal; a one-byte read behind a correct check is refused. The other five Zero runs of this task are not made, because they can only fail. They count as failures in success. The token ratio is given over the seven tasks both can solve, and once more with the one run we have.
+- **Prompt:** the first message to each agent is shorter than in the pilots (`bench/agent-prompt.txt`) and the same in all 128 runs.
 
 ## Trusted base
 

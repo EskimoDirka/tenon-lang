@@ -35,7 +35,9 @@ Allowed: `mov movzx movsx movsxd lea add sub and or xor inc dec neg not imul mul
 - For a constant length, compare with the constant: `cmp r10, 255`. A byte loaded with `movzx` is known to be at most 255.
 - For index `a + b`, form the sum with `mov r11, r9` and `add r11, r10`, then `cmp r11, r8`. A sum made by `lea r11, [r9+r10]` is not tracked. `lea` with a constant, such as `lea r9, [r8+1]`, is.
 - For 8 bytes at `rcx`: `lea r8, [rcx+8]` / `cmp r8, rdx` / `ja out`.
-- Do not move a pointer by a value read from memory; keep the pointer and use an index. A copy of a length in another register works as well.
+- For records of 3 bytes (length `3 * n`), do not compute an index such as `3 * i`: move the pointer by a constant beside the counter, once per pass. `cmp r10, r8` / `jae out`, read `[rcx]`, `[rcx+1]`, `[rcx+2]`, then `add rcx, 3` / `inc r10` / `jmp top`, with `r8` = n.
+- Do not move a pointer by a value read from memory or a register. A copy of a length in another register works as well.
+- A contract may measure two regions by two different lengths. Zero then bounds only the regions of the first length; the others are usable only on a path where the two lengths were compared equal.
 
 ## Loops
 
