@@ -1,0 +1,14 @@
+# Evidence for the v0.1 design
+
+Throwaway scripts used to test the design before any compiler existed. They are not the Tenon compiler, have not been reviewed, and must not be used to decide whether a program is safe.
+
+Needs Python 3 with `z3-solver` and `bitwuzla`, plus `nasm` and `gcc` on x86-64 Linux.
+
+- `python3 chk.py copy find_byte read_msg copy_over copy_over_inv read_msg_trusting copy_into_weak copy_into_strong copy_into_wipes`: check the samples
+- `python3 mut.py`: mutation testing
+- `python3 bz.py`: compare Z3 with Bitwuzla
+- `python3 native.py`: run the samples beside a protected page (`copy_over` is meant to crash)
+- `python3 extra.py`: further rejection cases (writes `samples/t.tn`)
+- `milestone0/`: the reference given to five fresh agents, and their answers. `python3 milestone0/run.py FILE` checks one; `PYTHONPATH=. python3 milestone0/nat.py` runs all five
+- `zero_memcpy_weak_spec.json`: the weakened specification that Zero 0.20.0 still reported as proved
+- `results.txt`: output of the first four scripts on 2026-12-28

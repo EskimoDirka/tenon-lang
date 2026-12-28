@@ -1,0 +1,29 @@
+block read_msg_trusting
+  in rdi = dst: &mut [u8; cap]
+  in rsi = msg: &[u8; len]
+  in rdx = len: u64
+  in rcx = cap: u64
+  out rax = r: u64
+  clobber rcx, rdx, rsi, flags
+  stack 8
+  def ok = len > 0 && msg[0] < len && msg[0] <= cap
+  give ok => r == msg[0]
+  give ok => forall i in 0..r: dst[i] == msg[i + 1]
+  give ok => forall i in r..cap: dst[i] == old dst[i]
+  give !ok => r == MAX
+  give !ok => forall i in 0..cap: dst[i] == old dst[i]
+{
+  test rdx, rdx
+  je @bad
+  movzx eax, byte [rsi]
+  cmp rax, rcx
+  ja @bad
+  mov rdx, rax
+  add rsi, 1
+  call copy
+  mov rax, rdx
+  ret
+@bad:
+  mov rax, -1
+  ret
+}

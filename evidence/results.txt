@@ -1,0 +1,32 @@
+# chk.py
+copy                 ACCEPT L2 | 26 queries, solver 209 ms, total 277 ms
+                     {'vacuous': False, 'undetermined': None}
+find_byte            ACCEPT L2 | 30 queries, solver 255 ms, total 288 ms
+                     {'vacuous': False, 'undetermined': None}
+read_msg             ACCEPT L2 | 98 queries, solver 157 ms, total 297 ms
+                     {'vacuous': False, 'undetermined': None}
+copy_over            REJECT E-BOUNDS (level reached: None) read past src at line 16: movzx eax, byte [rsi + rcx] cex={'n': 13211731719356416} | 3 queries, solver 5 ms, total 11 ms
+                     {'vacuous': False, 'undetermined': None}
+copy_over_inv        REJECT E-INV (level reached: None) `rcx < n` not preserved cex={'n': 128} | 5 queries, solver 20 ms, total 26 ms
+                     {'vacuous': False, 'undetermined': None}
+read_msg_trusting    REJECT E-CALL (level reached: None) copy needs Concat(0, m_msg[0]) bytes in msg at offset 0 + 1: line 23: call copy cex={'len': 252, 'cap': 512} | 3 queries, solver 18 ms, total 23 ms
+                     {'vacuous': False, 'undetermined': None}
+copy_into_weak       ACCEPT L2 | 26 queries, solver 252 ms, total 285 ms
+                     {'vacuous': False, 'undetermined': ('mem dst', 'sat', {'n': 0, 'cap': 18446744073709551615})}
+copy_into_strong     ACCEPT L2 | 40 queries, solver 294 ms, total 348 ms
+                     {'vacuous': False, 'undetermined': None}
+copy_into_wipes      ACCEPT L2 | 52 queries, solver 703 ms, total 784 ms
+                     {'vacuous': False, 'undetermined': ('mem dst', 'sat', {'n': 0, 'cap': 18446744073709551615})}
+# mut.py
+copy | original: equivalent on tested inputs | {'killed by safety/termination': 12, 'killed by contract': 10, 'equivalent on tested inputs': 2}
+find_byte | original: equivalent on tested inputs | {'killed by safety/termination': 10, 'killed by contract': 11, 'equivalent on tested inputs': 7}
+copy_into_weak | original: equivalent on tested inputs | {'killed by safety/termination': 13, 'killed by contract': 10, 'equivalent on tested inputs': 2}
+copy_into_strong | original: equivalent on tested inputs | {'killed by safety/termination': 13, 'killed by contract': 10, 'equivalent on tested inputs': 2}
+# bz.py
+copy 26 queries | z3 181 ms | bitwuzla 59 ms (max 12) | disagree 0 | unparsed 0 
+find_byte 30 queries | z3 223 ms | bitwuzla 56 ms (max 12) | disagree 0 | unparsed 3 got 1
+read_msg 98 queries | z3 127 ms | bitwuzla 29 ms (max 2) | disagree 0 | unparsed 24 got 1
+copy_into_strong 40 queries | z3 279 ms | bitwuzla 114 ms (max 23) | disagree 0 | unparsed 0 
+# native.py
+native ok calls 444
+copy_over exit signal 11
