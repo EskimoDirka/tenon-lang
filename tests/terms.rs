@@ -97,3 +97,34 @@ fn only_unsat_is_a_proof() {
     let hard = [eq(mul(x, y), n), ult(x, b64(1 << 32)), ult(y, b64(1 << 32)), ult(b64(3), x), ult(b64(3), y)];
     assert!(matches!(sv.sat(&hard, &[]), Verdict::Unknown(_) | Verdict::Refuted(_)));
 }
+
+/// The shortcuts for equal operands and for constants 0 and 1, on edge values.
+#[test]
+fn shortcuts_match_plain_arithmetic() {
+    type Case = (&'static str, fn(T, T) -> T, fn(u64, u64) -> u64);
+    let flag = |t: T| as_bool(t).map(|b| b as u64).or(as_const(t)).expect("constant");
+    let cases: [Case; 10] = [
+        ("add", add, |a, b| a.wrapping_add(b)),
+        ("sub", sub, |a, b| a.wrapping_sub(b)),
+        ("mul", mul, |a, b| a.wrapping_mul(b)),
+        ("and", and, |a, b| a & b),
+        ("xor", xor, |a, b| a ^ b),
+        ("eq", eq, |a, b| (a == b) as u64),
+        ("ult", ult, |a, b| (a < b) as u64),
+        ("ule", ule, |a, b| (a <= b) as u64),
+        ("sub is 0", |a, b| eq(sub(a, b), b64(0)), |a, b| (a == b) as u64),
+        ("add twice", |a, b| add(add(a, b64(5)), b), |a, b| a.wrapping_add(5).wrapping_add(b)),
+    ];
+    let edge = [0, 1, 2, 5, 1 << 63, u64::MAX - 1, u64::MAX];
+    for (name, f, want) in cases {
+        for v in edge {
+            let x = var(64);
+            let at = |t: T| flag(subst(t, &mut HashMap::from([(x, b64(v))])));
+            assert_eq!(at(f(x, x)), want(v, v), "{name}(x, x) at {v}");
+            for c in edge {
+                assert_eq!(at(f(x, b64(c))), want(v, c), "{name}(x, {c}) at {v}");
+                assert_eq!(at(f(b64(c), x)), want(c, v), "{name}({c}, x) at {v}");
+            }
+        }
+    }
+}

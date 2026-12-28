@@ -140,12 +140,12 @@ impl Solver {
         }
         let mut vals = vec![];
         for n in names {
-            // Answer looks like ((n12 #x000000000000000a))
+            // Answer looks like ((n12 #x000000000000000a)); for a constant, both parts are numbers.
             let l = match self.talk(&format!("(get-value ({n}))\n")) {
                 Ok(l) => l.join(" "),
                 Err(e) => return Verdict::Unknown(e),
             };
-            let v = l.split('#').nth(1).and_then(|v| {
+            let v = l.rsplit_once('#').map(|x| x.1).and_then(|v| {
                 let v = v.trim_end_matches(')');
                 u64::from_str_radix(&v[1..], if v.starts_with('x') { 16 } else { 2 }).ok()
             });

@@ -172,13 +172,14 @@ fn run(file: &str, block: &str, args: &[&str]) {
             kv.push(("mem", J::Obj(m.collect())));
             // Compare with the interpreter, which also evaluates the contract.
             let f = flow::analyze(&b).ok().unwrap();
-            let same = match interp::run(&b, &f, &input) {
+            let modelled = if interp::cheap(&input) { interp::run(&b, &f, &input) } else { None };
+            let same = match modelled {
                 Some(Ok(d)) => {
                     let outs = d.outs.iter().zip(&b.outs);
                     d.mem == mem
                         && outs.into_iter().all(|(x, o)| x.1 == after.r[o.reg.0 as usize] & tenon::term::mask(o.reg.1))
                 }
-                // Too many steps to interpret: say nothing rather than guess.
+                // Too large to interpret: say nothing rather than guess.
                 None => {
                     kv.push(("model_agrees", J::Null));
                     kv.insert(1, ("ok", J::Bool(true)));

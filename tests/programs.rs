@@ -194,6 +194,18 @@ fn rejected_cases() {
             "E-GIVE",
         ),
         (
+            "memory after one pass is not memory after three",
+            "in rdi = d: &mut [u64; 1] / clobber rcx, flags / stack 0 / need d[0] < 9 / give d[0] == old d[0] + 1".into(),
+            "xor ecx, ecx / loop @l / inv rcx < 3 / dec 3 - rcx / add qword [rdi], 1 / add rcx, 1 / cmp rcx, 3 / jb @l / ret",
+            "E-GIVE",
+        ),
+        (
+            "bounds that rely on a value stored and loaded again",
+            "in rdi = d: &mut [u64; 1] / in rsi = s: &[u8; 1] / clobber rax / stack 0 / give d[0] == 0".into(),
+            "mov qword [rdi], 0 / mov rax, qword [rdi] / mov al, byte [rsi + rax] / ret",
+            "E-BOUNDS",
+        ),
+        (
             "flags at a loop head are unknown",
             "in rdx = n: u64 / clobber flags / stack 0 / give 0 == 0".into(),
             "test rdx, rdx / loop @l / inv 0 == 0 / dec 0 / je @l / ret",
@@ -255,6 +267,29 @@ fn rejected_cases() {
 #[test]
 fn trusted_blocks_are_refused() {
     assert!(check("trusted block x\n").json.to_string().contains("E-TRUSTED"));
+}
+
+/// Copies written by agents that saw only the reference, and the same copies
+/// with the last jump changed so that they go one byte too far.
+#[test]
+fn agent_written_copies() {
+    for n in 1..=3 {
+        let path = format!("{}/evidence/milestone1/agent{n}.tn", env!("CARGO_MANIFEST_DIR"));
+        let good = std::fs::read_to_string(path).unwrap();
+        let c = check(&good);
+        assert!(c.ok, "{}", c.json);
+        assert!(runs_natively(&c.blocks[0], &[17, 255, 4096, 5000]) > 0);
+        // Once with the agent's own invariant, once with one that lets the bug through to the access.
+        let over = good.replace("jb @", "jbe @");
+        assert_ne!(over, good);
+        for (text, code) in [(over.clone(), "E-INV"), (over.replace(" < n\n", " <= n\n"), "E-BOUNDS")] {
+            let c = check(&text);
+            assert_eq!(codes(&c)[0].0, code);
+            assert_eq!(c.reports[0].level, Level::None);
+            let i = interp::small_inputs(&c.blocks[0]).into_iter().find(|i| i.ints[0].1 == 1).unwrap();
+            assert_eq!(native::run(&c.blocks[0], &i, true), Outcome::Signal(11), "really crashes");
+        }
+    }
 }
 
 // ---- form and output ----
@@ -354,4 +389,34 @@ fn accepted_mutants_never_misbehave() {
         })
     });
     jobs.into_iter().for_each(|j| j.join().unwrap());
+}
+
+// ---- the reference itself ----
+
+/// Every program in SPEC.md gets the verdict that SPEC.md claims.
+#[test]
+fn spec_examples() {
+    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/SPEC.md")).unwrap();
+    let programs: Vec<&str> = spec.split("```tenon\n").skip(1).map(|p| p.split("```").next().unwrap()).collect();
+    let want = [
+        ("copy", None),
+        ("find_byte", None),
+        ("read_msg", Some("E-INSTR")), // needs `call`
+        ("copy_over", Some("E-BOUNDS")),
+        ("read_msg_trusting", Some("E-INSTR")),
+    ];
+    assert_eq!(programs.len(), want.len());
+    for (p, (name, code)) in programs.iter().zip(want) {
+        assert!(p.starts_with(&format!("block {name}\n")));
+        let c = check(p);
+        assert_eq!(c.ok, code.is_none(), "{name}: {}", c.json);
+        if let Some(code) = code {
+            assert!(c.json.to_string().contains(code), "{name}: {}", c.json);
+        }
+    }
+    // The error report shown is the real one, apart from the fingerprints and line breaks.
+    let shown = spec.split("```json\n").nth(1).unwrap().split("```").next().unwrap();
+    let r = &check(programs[3]);
+    let real = r.json.to_string().replace(&r.reports[0].crev, "<16 hex>").replace(&r.reports[0].rev, "<16 hex>");
+    assert_eq!(shown.lines().map(str::trim).collect::<String>(), real);
 }

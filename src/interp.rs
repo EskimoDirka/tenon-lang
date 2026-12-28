@@ -103,6 +103,11 @@ pub fn small_inputs(b: &Block) -> Vec<Input> {
     out
 }
 
+/// Contract lines are re-evaluated on every pass, so cost grows with the square of the size.
+pub fn cheap(i: &Input) -> bool {
+    i.mem.iter().map(|m| m.len()).sum::<usize>() <= 2048
+}
+
 /// Run to `ret` or to the first broken rule. `None`: too many steps.
 pub fn run(b: &Block, flow: &Flow, input: &Input) -> Option<Result<Done, Box<Fail>>> {
     let rs = regions(b);

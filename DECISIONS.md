@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: draft for v0.1, 2026-12-28. No compiler code exists. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestone 1 is built (D17 to D23). Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -120,6 +120,70 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **What it does not show:** `find_byte` has the same loop shape as a copy, all 5 agents were the same model, and their answers were nearly identical. No agent ever had to use an error report. The benchmark needs tasks further from the examples.
 - **Fixed as a result:** all 5 had to guess how `clobber` lists are separated. SPEC.md now says so, along with three smaller points.
 
-## Trusted base (planned)
+## D17. Z3 runs as a separate program and reads text
 
-Instruction model, encoder, checker (parser, obligation generator, contract checks), Z3 and Bitwuzla, the loader that runs the code, the Rust compiler that builds the tool, and the CPU. Callers outside Tenon are trusted to pass valid regions.
+- **Options:** (a) link Z3 through a Rust crate; (b) start the pinned Z3 binary and send SMT-LIB text; (c) write a small solver.
+- **Choice:** (b), version 5.5.0, fetched by `tools/get-z3.sh` with a fixed checksum. Tenon refuses any other version.
+- **Why:** no foreign code inside the checker, a crash cannot corrupt it, and the same text can go to Bitwuzla later. Only the exact answer `unsat` counts as proof; an error line, a timeout or a crash is `E-UNKNOWN`.
+- **Cost:** a user needs a second binary. There is a 60 s backstop for a hung solver. It can only turn an answer into "unknown", but it is the one place where time matters.
+
+## D18. One instruction model, used three ways
+
+- **Options:** (a) separate models for the solver, the interpreter and the tests; (b) one function over terms that folds constants.
+- **Choice:** (b). The checker calls it with symbolic values, the interpreter with constants.
+- **Why:** the hardware test then exercises the same code the proofs rely on.
+- **Gap this leaves:** the hardware test covers the constant case only. `tests/terms.rs` compares the symbolic form with Z3's own evaluation on random terms to cover the rest. Tested, not proven.
+
+## D19. Each way into a loop is followed on its own
+
+- **Options:** (a) merge the states at the loop head; (b) check the loop once per way in.
+- **Choice:** (b).
+- **Why:** it removes the flaw noted in D6 by construction, because there is nothing to merge. `tests/programs.rs` has two rejection tests for it.
+- **Cost:** work grows with the number of paths. A block that needs more than 20,000 steps to walk is `E-UNKNOWN`. Revisit when real blocks hit this.
+
+## D20. What a register holds is decided before the solver runs
+
+- **Options:** (a) let the symbolic walk find junk and pointer misuse; (b) a separate pass that computes, for every line, what is known whichever way it was reached.
+- **Choice:** (b).
+- **Why:** junk, pointer and flag errors come back without a solver call, and do not depend on which path was tried first.
+- **Cost:** a register known on only one path into a label counts as junk even if that path is the only possible one.
+
+## D21. Accepted blocks are also run on small inputs
+
+- **Options:** (a) trust the solver's yes; (b) interpret every accepted block on small inputs with all contract lines checked.
+- **Choice:** (b). A disagreement is `E-INTERNAL` and the block gets no level.
+- **Why:** it is cheap and catches bugs in our own checker. It is not L1: the inputs are few, and the report does not claim it.
+
+## D22. Repairs must fix the whole block
+
+- **Options:** (a) suggest the edit that removes the reported error; (b) suggest only edits after which the block reaches L2.
+- **Choice:** (b), with one or two edits from a short list: another jump condition, or `<` for `<=` in an `inv`.
+- **Why:** building it showed that the example in the first SPEC.md was wrong. For `copy_over`, changing `jbe` to `jb` alone leaves the block unsafe to accept, because `inv rcx <= n` is still too weak. Both edits are needed.
+
+## D23. Contract checks 1 to 3 moved from milestone 2 to milestone 1
+
+- **Why:** SPEC.md defines L2 as including them, so without them milestone 1 could not honestly report L2. Mutation testing and the challenger stay in milestone 2.
+
+## Milestone 1 result (tested, 2026-12-28)
+
+- **Agents:** 3 of 3 fresh Claude agents, given only `evidence/milestone1/REFERENCE.md`, wrote a memory copy that reached L2 at the first submission. Changing the last jump in each so that it runs one byte too far was rejected (`E-INV`, or `E-BOUNDS` when the invariant is loosened too), and that version really crashed beside an unmapped page.
+- **What it does not show:** all three said that `find_byte` has almost the same shape as a copy, and nobody had to read an error report. They were told not to look outside their folder; nothing enforced it. Milestone 4 needs tasks further from the examples.
+- **Would the tests notice a bug in Tenon?** We broke the trusted code in 12 ways, one at a time (`evidence/milestone1/sabotage.py`). The first round caught 9. The 3 misses led to new tests, which catch them, and to one real bug fix in reading the solver's answers (it turned a rejection into "unknown", never into an acceptance).
+- **Speed:** 0.03 to 0.43 s per sample. A loop of 60 instructions took about 0.1 s with a trivial contract, so it says little about harder proofs. One machine, solver start included.
+- **Not checked by a second solver** (D10); that comes with `build`.
+- **CPU coverage:** one Intel Xeon at 2.1 GHz.
+- **Not done:** the D12 rule that trusted code and Tenon programs change in separate commits is not enforced by a tool yet.
+
+## Trusted base
+
+| Part | Where |
+|---|---|
+| Parser, control-flow and register checks | `src/syntax.rs`, `src/flow.rs` |
+| Contract meaning and obligations | `src/contract.rs`, `src/symex.rs` |
+| Verdicts | `src/check.rs` (levels and contract checks) |
+| Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
+| Encoder | `src/encode.rs` |
+| Solver link, and Z3 5.5.0 | `src/solve.rs` |
+| Native runner, when its results are used as evidence | `src/native.rs` |
+
+Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating system and the CPU. Bitwuzla joins with `build`. Callers outside Tenon are trusted to pass valid regions.

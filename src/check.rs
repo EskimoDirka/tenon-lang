@@ -224,6 +224,9 @@ fn real_run(b: &Block, flow: &Flow, small: &[Input], model: Option<&[(String, u6
         let rs = regions(b);
         let mem = interp::fill(&rs, model?, &mut interp::Rng(2), 0)?;
         let i = Input { ints: model?.to_vec(), mem };
+        if !interp::cheap(&i) {
+            return None;
+        }
         interp::allowed(b, &rs, &i).and_then(|_| hit(&i))
     })
 }
