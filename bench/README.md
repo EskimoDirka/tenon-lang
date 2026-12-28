@@ -15,7 +15,8 @@ These are not equal: Tenon proves the whole contract, the others prove less or n
 
 | File | Use |
 |---|---|
-| `tasks.py` | The 16 tasks, each with a Python model that defines the right answer. `HARDER` lists the four of the second pilot |
+| `tasks.py` | The 24 tasks, each with a Python model that defines the right answer. `HARDER` lists the four of the second pilot, `FULL` the eight of the full comparison |
+| `ZERO.md` | Our short guide to Zero, as Tenon has `REFERENCE.md`. Every rule in it was tried on Zero's checker |
 | `langs.py` | How each language is explained, checked and built |
 | `native.py` | Runs code in a child process beside unmapped pages and compares it with the model |
 | `server.py` | The only tools an agent has |

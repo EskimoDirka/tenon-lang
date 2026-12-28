@@ -419,6 +419,15 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Tested:** the six submissions that these gaps refused in the pilots now pass. Contracts that leave one element out are still refused. `evidence/milestone4/sabotage.py`: 9 of 9 planted bugs caught. All earlier tests pass.
 - **Effect** (4 runs per model): tokens added fell from 17,500 to 7,800 with opus and from 39,100 to 33,100 with haiku.
 
+## D45. How the full comparison is run and read (written before the runs)
+
+- **Limit:** 16 million tokens by the session's count for this and the format experiment, Claude models only, set by Ron on 2026-12-28.
+- **Tasks:** the eight in `FULL`, chosen by use (two parsers, two crypto routines, an allocator, a device queue, a hot loop, a change to existing code) and committed before anyone tried to solve them in Tenon or Zero. We wrote C solutions only, to check the hidden cases. No task is dropped or changed because of a result.
+- **Both references get the same care.** Zero's documents (39,800 characters) are replaced by a guide of 4,800 that explains the refusals of the second pilot; the documents stay available through `help`, as SPEC.md does for Tenon. Both tools' `fmt` runs on every submission. On the four harder tasks, one run each, Zero then added 8,700 tokens with opus and 29,000 with haiku, against 7,800 and 33,100 in Tenon. **So most of Tenon's lead in the pilots came from the longer documents that we gave Zero's agents.**
+- **Runs:** Tenon and Zero 3 times per task and model, C and Rust once: 128 runs with `claude-opus-5-6` and `claude-haiku-5-5`.
+- **Read as:** (1) right runs, and runs accepted but wrong; (2) for each model, the tokens a task adds in Tenon divided by Zero's, as the mean of logarithms over the eight tasks with its 95 % interval. "Better on tokens" means that the interval is wholly below 1. Failed runs count with the tokens they used.
+- **Known limit of the comparison (D42):** Tenon proves the whole contract, Zero the memory bounds, and its agents check results with examples. If the two tie, a further run asks agents for a proof of the result in Zero too.
+
 ## Trusted base
 
 | Part | Where |

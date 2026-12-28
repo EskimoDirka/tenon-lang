@@ -76,3 +76,14 @@ One new run per model on each of the four harder tasks, in Tenon only, with the 
 - **Two agents used `help`** to look up more.
 - **One haiku run was replaced.** Its checker crashed on 4 of 6 submissions, and the agent gave up (`checker-crash.jsonl`). The cause was ours: a question to the solver was asked twice, first without wanting values, and the stored answer without values was then reused. The older code could do the same in one place. Nothing was accepted wrongly. It is fixed, with a test (`numbers_are_still_checked_beside_memory`), and the task was run again with a fresh agent.
 - `sabotage.py` breaks the new code in 9 ways. The first round caught 7 of 8; the miss was a gap in the tests, now closed.
+
+# Zero with a short guide, 2026-12-28
+
+The same care for Zero: `bench/ZERO.md` in place of its own documents, `fmt` on every submission, one run per model on the four harder tasks. `short-zero.txt` and `short-zero.jsonl`.
+
+| Model | Runs | Right | Right at first try | Tries (mean) | Tokens added (mean) | Before | Tenon, after its cut |
+|---|---|---|---|---|---|---|---|
+| opus | 4 | 4 | 3 | 1.8 | 8,700 | 26,600 | 7,800 |
+| haiku | 4 | 4 | 3 | 1.5 | 29,000 | 59,700 | 33,100 |
+
+**Tenon's lead in the pilots was mostly the length of the documents that we had chosen for Zero.** With equal care the two are close on these tasks, on which both were tuned. Two haiku agents called one other session tool after they had finished (a documentation page, and a message that was refused).
