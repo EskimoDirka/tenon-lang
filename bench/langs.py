@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import forms
 from native import run_cases
 from tasks import MAX, TASKS
 
@@ -22,8 +23,8 @@ NODE = os.environ.get("ZERO_NODE", "/opt/node24/bin/node")
 TOOL_LIMIT_S = 120
 
 
-def sh(args, cwd, limit=TOOL_LIMIT_S, stdin=None):
-    env = {"PATH": "/usr/bin:/bin:" + str(Path.home() / ".cargo/bin"), "HOME": str(Path.home()), "LANG": "C.UTF-8", "ZERO_OUTPUT": "compact"}
+def sh(args, cwd, limit=TOOL_LIMIT_S, stdin=None, path=""):
+    env = {"PATH": path + "/usr/bin:/bin:" + str(Path.home() / ".cargo/bin"), "HOME": str(Path.home()), "LANG": "C.UTF-8", "ZERO_OUTPUT": "compact"}
     try:
         r = subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=limit, env=env, input=stdin)
     except subprocess.TimeoutExpired:
@@ -44,6 +45,7 @@ def example_text(task, i, skip=()):
 
 
 class Lang:
+    base_title = "The code to change"
     helpers = ()  # subcommands of the language's own tool that inspect but do not judge
 
     def build(self, task, d):
@@ -62,6 +64,10 @@ class Lang:
         if bad is None:
             return True, "all examples of the task pass"
         return False, "an example of the task fails: " + json.dumps(readable(bad))
+
+    def base(self, task):
+        """The code to change, for a task that has some."""
+        return next((HERE / "solutions" / self.name).glob(task.base + ".*")).read_text()
 
     def judge(self, task, d):
         # C and Rust run the examples inside their own check, and say so with a third value:
@@ -180,29 +186,189 @@ class Tenon(Lang):
         return sh([TENON, args[0], self.file, *args[1:]], d)
 
 
+class TenonForm(Tenon):
+    """Tenon in another form: turned into text here, checked by the same tool, answered in the form's own places."""
+
+    title = ""  # how the reference introduces the form
+    swaps = ()  # what the short reference says about syntax, in this form instead
+
+    def reference(self):
+        ref = super().reference()
+        example = re.search(r"```tenon\n(.*?)```", ref, re.S)
+        ref = ref.replace(example[0], self.title + "\n\n```json\n" + self.example(example[1]) + "```")
+        for a, b in self.swaps:
+            assert ref.count(a) == 1, a
+            ref = ref.replace(a, b)
+        return ref
+
+    def convert(self, task, d):
+        raise NotImplementedError
+
+    def check(self, task, d):
+        try:
+            text, where = self.convert(task, d)
+        except forms.Bad as e:
+            return False, str(e)
+        (d / Tenon.file).write_text(text)
+        (d / "where.json").write_text(json.dumps(where))
+        ok, out = LANGS["tenon"].check(task, d)
+        return ok, self.placed(out, where)
+
+    def placed(self, out, where):
+        try:
+            return json.dumps(forms.placed(json.loads(out), where), separators=(",", ":"), ensure_ascii=False)
+        except ValueError:
+            return out
+
+    def build(self, task, d):
+        return LANGS["tenon"].build(task, d) if (d / Tenon.file).exists() else None
+
+    def helper(self, task, d, args):
+        if args[0] == "help":
+            note = "" if not args[1:] else "(This is about the text form. Contracts, instructions and rules are the same in yours.)\n\n"
+            return 0, note + self.help(*args[1:2]) if args[1:] else self.reference()
+        if not (d / Tenon.file).exists():
+            return 1, "the last submission could not be read, so there is nothing to look at"
+        where = json.loads((d / "where.json").read_text())
+        if args[0] == "known":
+            at = " ".join(args[1:])
+            if at not in where:
+                return 1, f"no place `{at}`; places look like `{where[-2]}`"
+            args = ["known", str(where.index(at) + 1)]
+        code, out = LANGS["tenon"].helper(task, d, args)
+        return code, self.placed(out, where)
+
+    HELP = (
+        "`helper` runs `known PLACE`, `list BLOCK`, or `run BLOCK [--trace] NAME=VALUE...` on your last submission, and "
+        "`help SECTION` or `help CODE` at any time. A PLACE is written as in the answers: "
+    )
+    ACCEPT = (
+        "It is accepted when `tenon check` reports `ok` true and level L2 for every block, and the examples pass. "
+        "The `headers-unlogged` note is expected. `tenon fmt` runs on every submission before the check."
+    )
+
+
+class TenonJson(TenonForm):
+    file = "solution.json"
+    title = "A block is a JSON object. A program with several blocks is a list of them."
+    swaps = (
+        ("## Header, in this order\n", "## Header\n\nEach line below is a field of the block: the keyword is the key, and the rest is the value, or a list of values.\n"),
+        ("- One instruction or label per line, no comments. The last one is `ret` or `jmp`. One empty line between blocks.\n", "- `body` is a list of strings, one instruction or label each, no comments. The last one is `ret` or `jmp`.\n"),
+        ("`loop @name` starts a loop, and only code in the loop jumps back to it. Then come `inv` lines (at least one) and one `dec`.", '`{"loop":"name","inv":[...],"dec":"...","body":[...]}` is a loop, and only code in its `body` jumps back to `@name`. It has at least one `inv` and one `dec`.'),
+        ("tenon known FILE LINE                   what is known just before a line", "tenon known FILE PLACE                  what is known just before a place"),
+        ("Write number facts as `need` and `inv` lines of their own", "Write number facts as `need` and `inv` strings of their own"),
+    )
+    note = (
+        "Write the solution in Tenon, in JSON, whose short reference is above. Submit the whole program, starting with the given "
+        "fields unchanged; add the other fields, the body, and more blocks if you want them. Do not add `need` to "
+        "the given block. " + TenonForm.ACCEPT
+    )
+    helper_note = TenonForm.HELP + "`find_byte body[3].body[0]`, `find_byte body[3].inv[0]`."
+
+    def example(self, text):
+        return forms.to_json(text)
+
+    def fields(self, task):
+        a, needs = self.interface(task)
+        h = {k: [x.strip().split(" ", 1)[1] for x in a[1:] if x.strip().startswith(k + " ")] for k in ("in", "out")}
+        return {k: forms.one(v) for k, v in (h | {"need": [x.strip()[5:] for x in needs]}).items() if v}
+
+    def start(self, task):
+        return f'{{"block":"{task.id}",\n' + "\n".join(f' "{k}":{json.dumps(v)},' for k, v in self.fields(task).items()) + "\n"
+
+    def convert(self, task, d):
+        return forms.json_text((d / self.file).read_text())
+
+    def base(self, task):
+        return forms.to_json(LANGS["tenon"].base(task))
+
+
+class TenonGraph(TenonJson):
+    file = "operations.txt"
+    title = (
+        "The program is a stored graph, and you change it with operations, one JSON object per line. `header` sets the fields it "
+        "names. `node` adds a node, or replaces it whole. `{\"drop\":\"name\"}` removes one. Everything else stays, so after a "
+        "refusal send only what changes."
+    )
+    swaps = (
+        ("## Header, in this order\n", "## Header\n\nEach line below is a field of `header`: the keyword is the key, and the rest is the value, or a list of values.\n"),
+        ("- One instruction or label per line, no comments. The last one is `ret` or `jmp`. One empty line between blocks.\n", '- A node has `code`, a list of strings, one instruction each, without jumps. After it comes at most one conditional jump, a field such as `"jb":"target"`, and then `to`, the node that follows, unless `code` ends with `ret`. The block begins at `start`.\n- The tool puts the nodes in order. It writes `jmp` only where `to` cannot come next. For another block of the program, add `"block":"name"` to each of its operations.\n'),
+        ("- `@name:` is a label, reached only by jumps **forward**. `loop @name` starts a loop, and only code in the loop jumps back to it. Then come `inv` lines (at least one) and one `dec`.", "- A node with `inv` (at least one) and `dec` is a loop head. Only the nodes of its loop go back to it, and nothing goes back to any other node."),
+        ("| `jmp` `je` ", "| fields `je` "),
+        ("tenon known FILE LINE                   what is known just before a line", "tenon known FILE PLACE                  what is known just before a place"),
+        ("Write number facts as `need` and `inv` lines of their own", "Write number facts as `need` and `inv` strings of their own"),
+    )
+    note = (
+        "Write the solution in Tenon, as operations on a stored graph; the short reference is above. The given header is stored "
+        "already: do not change its `in`, `out` and `need`. Each submission is a list of operations, applied to what is stored; "
+        "add the other header fields, the nodes, and more blocks if you want them. " + TenonForm.ACCEPT
+    )
+    helper_note = TenonForm.HELP + "`node next, code[0]`, `node next, inv[0]`. `helper stored` prints the stored graph."
+    helpers = (*Tenon.helpers, "stored")
+    base_title = "The code to change; it is what is stored now, already under the new name"
+
+    def example(self, text):
+        return forms.to_graph(text, "find_byte")
+
+    def first(self, task):
+        prog = forms.apply({}, self.base(task), task.id) if task.base else {}
+        block = prog.setdefault(task.id, {"header": {}, "nodes": {}})
+        block["header"] = {**self.fields(task), **{k: v for k, v in block["header"].items() if k not in ("in", "out", "need")}}
+        return prog
+
+    def start(self, task):
+        return json.dumps({"header": self.fields(task)}, separators=(",", ":")) + "\n"
+
+    def convert(self, task, d):
+        prev = d.parent / str(int(d.name) - 1) / "graph.json" if d.name.isdigit() else None
+        prog = json.loads(prev.read_text()) if prev and prev.exists() else self.first(task)
+        old = json.dumps(prog)
+        try:
+            forms.apply(prog, (d / self.file).read_text(), task.id)
+        except forms.Bad as e:
+            (d / "graph.json").write_text(old)
+            raise forms.Bad(f"{e}. None of the operations of this submission were applied.")
+        (d / "graph.json").write_text(json.dumps(prog))
+        try:
+            return forms.graph_text(prog)
+        except forms.Bad as e:
+            raise forms.Bad(f"{e}. The operations are applied; send what is missing.")
+
+    def helper(self, task, d, args):
+        if args[0] != "stored":
+            return super().helper(task, d, args)
+        dump = lambda name, x: json.dumps(({} if name == task.id else {"block": name}) | x, separators=(",", ":"), ensure_ascii=False)
+        prog = json.loads((d / "graph.json").read_text())
+        return 0, "\n".join(dump(n, x) for n, b in prog.items() for x in [{"header": b["header"]}, *({"node": k} | v for k, v in b["nodes"].items())])
+
+    def base(self, task):
+        return forms.to_graph(LANGS["tenon"].base(task).replace(f"block {task.base}\n", f"block {task.id}\n"), task.id)
+
+
 # ---- Zero
 
 
 class Zero(Lang):
     file = "solution.hex"
-    helpers = ("index", "slice", "search", "lint", "lint-offsets", "offset", "fmt")
+    helpers = ("help", "index", "slice", "search", "lint", "lint-offsets", "offset", "fmt")
     CALLER_SAVED = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]
     note = (
-        "Write the solution as x86-64 machine code for Zero, whose agent guide and verifier documentation are above. Submit one "
+        "Write the solution as x86-64 machine code for Zero, whose short guide is above. Submit one "
         "routine as a `.hex` file: a line per instruction, `offset: bytes ; comment`. Arguments and return value are in the "
         "registers listed below. It is accepted when `zero verify-leaf --profile zerolang-func-v2 --contract contract.json` "
         "says `verified`, and the examples pass. The contract is given below; its code digest and size are filled in for you. "
-        "It lets you overwrite any caller-saved register. Zero's catalog, projects and calls are not available in this task."
+        "It lets you overwrite any caller-saved register. Zero's catalog, projects and calls are not available in this task. "
+        "`zero fmt` runs on every submission before the check."
     )
-    helper_note = "`helper` runs these `zero` commands on your last submission, with FILE for its name: " + ", ".join(helpers) + "."
-    DOCS = [
-        "skills/zerolang/SKILL.md",
-        "skills/zerolang/references/targets.md",
-        "skills/zerolang/references/errors.md",
-        "docs/content/docs/verifier/proof-core.mdx",
-        "docs/content/docs/verifier/isa-and-decoders.mdx",
-        "docs/content/docs/catalog/contracts.mdx",
-    ]
+    helper_note = "`helper` runs these `zero` commands on your last submission, with FILE for its name: " + ", ".join(helpers[1:]) + ". `helper help TOPIC` works at any time."
+    DOCS = {
+        "guide": "skills/zerolang/SKILL.md",
+        "targets": "skills/zerolang/references/targets.md",
+        "errors": "skills/zerolang/references/errors.md",
+        "proofs": "docs/content/docs/verifier/proof-core.mdx",
+        "isa": "docs/content/docs/verifier/isa-and-decoders.mdx",
+        "contracts": "docs/content/docs/catalog/contracts.mdx",
+    }
 
     def contract(self, task, code):
         lengths = {}
@@ -259,7 +425,13 @@ class Zero(Lang):
         return f"{regs}\n\ncontract.json:\n{json.dumps(self.contract(task, b''), separators=(',', ':'))}\n"
 
     def reference(self):
-        return "\n\n".join(f"<!-- {f} -->\n" + strip_figures((ZERO / f).read_text()) for f in self.DOCS)
+        """Ours, as short as Tenon's. Zero's own documents, which the pilots gave in full, are behind `help`."""
+        return (HERE / "ZERO.md").read_text()
+
+    def help(self, topic):
+        if topic not in self.DOCS:
+            return "the topics are: " + ", ".join(self.DOCS)
+        return strip_figures((ZERO / self.DOCS[topic]).read_text())
 
     def code(self, d):
         out = b""
@@ -275,6 +447,7 @@ class Zero(Lang):
         return sh([NODE, ZERO / "src/cli.ts", *args], d)
 
     def check(self, task, d):
+        self.zero(d, "fmt", "--file", self.file)
         code = self.code(d) or b""  # if we cannot read it, Zero says why
         (d / "contract.json").write_text(json.dumps(self.contract(task, code)))
         status, out = self.zero(d, "verify-leaf", "--profile", "zerolang-func-v2", "--file", self.file, "--contract", "contract.json")
@@ -287,7 +460,162 @@ class Zero(Lang):
         return ("bytes", code) if code else None
 
     def helper(self, task, d, args):
+        if args[0] == "help":
+            return 0, self.help(*args[1:2]) if args[1:] else self.reference()
         return self.zero(d, *[self.file if a == "FILE" else a for a in args])
+
+
+class ZeroProof(Zero):
+    """Zero with its experimental prover: the agent also states the result and proves it (DECISIONS D46)."""
+
+    file = "solution.zp"
+    helpers = ("help",)
+    helper_note = "`helper help TOPIC` prints Zero's own documents."
+    DOCS = {**Zero.DOCS, "prove": "docs/experimental/prove.md", "prove-short": "skills/zerolang/references/prove.md"}
+    SECONDS = 60  # for each question to the solvers; the most that Zero allows
+    note = (
+        "Write the solution as x86-64 machine code for Zero together with a proof that it is right; the short guide is above. "
+        "Submit one file in the form shown there: `ensures`, `fold`, `inv` and `rank` lines, then `code:` and the hex lines. "
+        "The `ensures` lines must state the whole task: every return value and every change to memory, so that a wrong routine cannot "
+        "satisfy them. The solution is accepted when `zero --experimental=prove prove` says `PROVED`, and the examples pass. "
+        "Arguments, return value and contract are given below."
+    )
+
+    def smt_only(self, task):
+        """Zero's stable checker bounds regions of one length only. With two, memory safety is left to the solvers too."""
+        lengths = {task.alias.get(p.count, (p.count, 1))[0] for p in task.params if p.elem and not isinstance(p.count, int)}
+        return len(lengths) > 1
+
+    def contract(self, task, code):
+        c = super().contract(task, code)
+        for p in c["abi"]["params"]:
+            if f"{p['name']} <= 1" in task.needs:
+                p["max"] = 1
+        return c
+
+    def requires(self, task):
+        size = {p.name: f"{p.count * p.elem}_u64" if isinstance(p.count, int) else p.count if p.elem == 1 else f"({p.elem}_u64 * {p.count})" for p in task.params if p.elem}
+        out = [f"{n} <= 4096_u64" for n in dict.fromkeys(p.count for p in task.params if p.elem and not isinstance(p.count, int))]
+        out += [f"{p} <= {p} + {n}" for p, n in size.items()]
+        ps = [p for p in task.params if p.elem]
+        for i, a in enumerate(ps):
+            for b in ps[i + 1 :]:
+                if a.mut or b.mut:
+                    out.append(f"({a.name} + {size[a.name]} <= {b.name}) || ({b.name} + {size[b.name]} <= {a.name})")
+        return out
+
+    def start(self, task):
+        if not self.smt_only(task):
+            return super().start(task)
+        regs = "\n".join(f"{r if p.bits == 64 else LOW[r]} = {p.name}" + (f", points to {p.count} elements of {p.elem} bytes, {'read and write' if p.mut else 'read only'}" if p.elem else "") for p, r in zip(task.params, REGS))
+        given = "\n".join("requires " + r for r in self.requires(task))
+        return f"{regs}\nrax = return value `{task.ret}`\n\nThis task has two independent lengths, so the solvers check memory bounds (`--smt-only`). Given, do not repeat:\n\n{given}\n"
+
+    def reference(self):
+        return (HERE / "ZERO_PROOF.md").read_text()
+
+    def parts(self, d):
+        """The lines before `code:` as [(keyword, text)], and the hex text."""
+        head, sep, code = re.split(r"^(code:)[ \t]*$", (d / self.file).read_text(), maxsplit=1, flags=re.M) if re.search(r"^code:[ \t]*$", (d / self.file).read_text(), re.M) else ("", "", "")
+        items = []
+        for line in head.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if line[0] in " \t" and items:
+                items[-1][1] += " " + line.strip()
+            else:
+                word, _, rest = line.partition(" ")
+                items.append([word, rest.strip()])
+        return items, code
+
+    def code(self, d):
+        out = b""
+        for line in self.parts(d)[1].splitlines():
+            m = re.fullmatch(r"(?:(?:0x)?[0-9a-fA-F]+:)?((?:\s*[0-9a-fA-F]{2})*)\s*", re.split(r"[;#]", line)[0].strip())
+            if not m:
+                return None
+            out += bytes.fromhex(m[1])
+        return out or None
+
+    def check(self, task, d):
+        items, hexes = self.parts(d)
+        code = self.code(d)
+        if not code:
+            return False, "no `code:` line with hex lines after it, or a hex line that cannot be read"
+        exprs, folds, ensures, inv, rank = [], [], [], {}, {}
+
+        def add(text):
+            exprs.append(text)
+            return len(exprs) - 1
+
+        for word, rest in items:
+            if word == "ensures":
+                ensures.append(add(rest))
+            elif word in ("inv", "rank") and (m := re.fullmatch(r"(?:0x)?([0-9a-fA-F]+):\s*(.+)", rest)):
+                (inv if word == "inv" else rank).setdefault(int(m[1], 16), []).append(add(m[2]))
+            elif word == "fold" and (m := re.fullmatch(r"(\w+)\((\w+), *(\w+)\): *(.+?); *(.+)", rest)):
+                folds.append((m[1], m[2], m[3], add(m[4]), add(m[5])))
+            else:
+                return False, f"cannot read this line: `{word} {rest[:80]}`"
+        if not ensures:
+            return False, "there is no `ensures` line"
+        if sorted(inv) != sorted(rank) or any(len(r) > 1 for r in rank.values()):
+            return False, "every loop needs `inv` lines and one `rank` line with the same offset"
+        smt = self.smt_only(task)
+        given = [add(r) for r in self.requires(task)] if smt else []
+        status, out = sh([NODE, HERE / "zero-exprs.ts", ZERO], d, stdin=json.dumps({"params": [p.name for p in task.params], "folds": [f[0] for f in folds], "exprs": exprs}))
+        if status:
+            raise RuntimeError(out)
+        done = json.loads(out)
+        for text, j in zip(exprs, done):
+            if not j["ok"]:
+                return False, json.dumps({"code": j["code"], "message": j["message"], "in": text[:200]})
+        ast = [j["json"] for j in done]
+        spec = {"schema": "zerolang-spec-v1", "requires": [ast[i] for i in given], "ensures": [ast[i] for i in ensures]}
+        if folds:
+            elem = {p.name: p.elem for p in task.params}
+            spec["folds"] = [{"name": n, "elem": "u8" if elem.get(p) == 1 else "u64le", "ptr": p, "count": c, "init": ast[a], "step": ast[b]} for n, p, c, a, b in folds]
+        hints = {
+            "schema": "zerolang-proof-hints-v1",
+            "target": "linux-x86_64",
+            "invariants": [{"label": f"loop_{o:x}", "offset": hex(o), "expr": ast[e[0]] if len(e) == 1 else {"op": "and", "args": [ast[i] for i in e]}, "ranking": ast[rank[o][0]]} for o, e in sorted(inv.items())],
+        }
+        args = ["--contract", "contract.json"]
+        if smt:
+            args = ["--smt-only"]
+            spec["params"] = [
+                {"name": p.name, "kind": "ptr", "elem": "u8" if p.elem == 1 else "u64", "access": "readwrite" if p.mut else "read", **({"fixed_span": p.count * p.elem} if isinstance(p.count, int) else {"span_param": p.count})} if p.elem else {"name": p.name, "kind": "int", "sort": f"u{p.bits}"}
+                for p in task.params
+            ]
+            spec["returns"] = [{"name": task.ret, "sort": "u64"}] if task.ret else []
+            hints["reg_bindings"] = {p.name: r if p.bits == 64 else LOW[r] for p, r in zip(task.params, REGS)}
+            hints["ret_bindings"] = {task.ret: "rax"} if task.ret else {}
+        else:
+            (d / "contract.json").write_text(json.dumps(self.contract(task, code)))
+        (d / "code.hex").write_text(hexes)
+        (d / "spec.json").write_text(json.dumps(spec))
+        (d / "hints.json").write_text(json.dumps(hints))
+        cmd = [NODE, ZERO / "src/cli.ts", "--experimental=prove", "prove", "--hex", "code.hex", "--spec", "spec.json", "--hints", "hints.json", *args, "--timeout-ms", self.SECONDS * 1000, "--no-cache"]
+        status, out = sh(cmd, d, limit=600, path=f"{ROOT / 'tools'}:{os.environ.get('BITWUZLA_DIR', '')}:")
+        (d / "receipt.json").write_text(out)
+        try:
+            j = json.loads(out)
+        except ValueError:
+            return False, out[:2000]
+        return status == 0 and j.get("verdict") == "PROVED", json.dumps(self.short(j, task))
+
+    def short(self, j, task):
+        """Zero's receipt without digests, versions and what succeeded: an agent should not pay for those."""
+        r = {k: j[k] for k in ("ok", "verdict", "code", "message", "offset", "verify_code") if j.get(k) is not None}
+        bad = [{"name": v["name"], "status": v["status"]} for v in j.get("vcs") or [] if v["status"] != ("sat" if v["kind"] == "non_vacuity" else "unsat")]
+        if bad:
+            r["open"] = bad
+        if c := j.get("counterexample"):
+            r["counterexample"] = {a["name"]: a["value"] for a in c.get("assignments", []) if re.match(r"s[0l]", a["name"]) and len(a["value"]) < 40 and not a["name"].endswith("f") and int(a["value"].replace("#", "0"), 0)}
+        return r
+
+    def helper(self, task, d, args):
+        return 0, self.help(*args[1:2]) if args[1:] else self.reference()
 
 
 def strip_figures(text):
@@ -462,7 +790,9 @@ def rust_values(p, b):
     return f"({body})" if isinstance(p.count, int) else f"({body}).to_vec()"
 
 
-LANGS = {"tenon": Tenon(), "zero": Zero(), "c": C(), "rust": Rust()}
+LANGS = {"tenon": Tenon(), "tenon-json": TenonJson(), "tenon-graph": TenonGraph(), "zero": Zero(), "zero-proof": ZeroProof(), "c": C(), "rust": Rust()}
+for name, lang in LANGS.items():
+    lang.name = name
 
 
 def prompt(lang, task):
@@ -484,12 +814,8 @@ def prompt(lang, task):
     examples = "\n".join(example_text(task, i, skip) for i in range(len(task.examples)))
     return system, (
         f"# Task: {task.id}\n\n{task.text}\n\nExamples (bytes lowest address first; words are little-endian):\n{examples}\n\n"
-        f"Given:\n\n```\n{L.start(task)}```\n" + (f"\nThe code to change:\n\n```\n{base_code(lang, task)}```\n" if task.base else "")
+        f"Given:\n\n```\n{L.start(task)}```\n" + (f"\n{L.base_title}:\n\n```\n{L.base(task)}```\n" if task.base else "")
     )
-
-
-def base_code(lang, task):
-    return next((HERE / "solutions" / lang).glob(task.base + ".*")).read_text()
 
 
 def read_inputs(task, given):

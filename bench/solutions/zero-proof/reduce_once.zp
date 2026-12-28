@@ -1,0 +1,24 @@
+ensures frame_outside(r, 0_u64, 16_u64)
+ensures (if ((u64_pre(a, 8_u64) < u64_pre(m, 8_u64)) || ((u64_pre(a, 8_u64) == u64_pre(m, 8_u64)) && (u64_pre(a, 0_u64) < u64_pre(m, 0_u64)))) then ((result.t == 0_u64) && (u64_post(r, 0_u64) == u64_pre(a, 0_u64)) && (u64_post(r, 8_u64) == u64_pre(a, 8_u64))) else ((result.t == 1_u64) && (u64_post(r, 0_u64) == (u64_pre(a, 0_u64) - u64_pre(m, 0_u64))) && (u64_post(r, 8_u64) == ((u64_pre(a, 8_u64) - u64_pre(m, 8_u64)) - (if (u64_pre(a, 0_u64) < u64_pre(m, 0_u64)) then 1_u64 else 0_u64)))))
+code:
+0000: 4c 8b 06
+0003: 4c 8b 4e 08
+0007: 48 8b 0a
+000a: 4c 8b 52 08
+000e: 4d 89 c3
+0011: 49 29 cb
+0014: 0f 92 c0
+0017: 0f b6 c0
+001a: 4c 89 ce
+001d: 4c 29 d6
+0020: 0f 92 c2
+0023: 48 29 c6
+0026: 0f 92 c1
+0029: 08 d1
+002b: 0f b6 c1
+002e: 83 f0 01
+0031: 4d 0f 44 d8
+0035: 49 0f 44 f1
+0039: 4c 89 1f
+003c: 48 89 77 08
+0040: c3

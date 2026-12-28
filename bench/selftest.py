@@ -13,6 +13,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import forms
 from langs import LANGS
 from native import run_cases
 from score import CASES, SEED, hidden
@@ -40,15 +41,51 @@ WRONG = [
     ("tenon", "copy_line", "  cmp r8, 9\n", "  cmp r8, 10\n", "tool"),
     ("tenon", "three_fields", "  lea rsi, [r9 + 3]\n", "  lea rsi, [r9 + 2]\n", "tool"),
     ("zero", "insert_sorted", "76 09 ", "72 09 ", "examples"),
+    ("zero-proof", "take_slot", "c6 04 07 01", "c6 04 07 02", "tool"),
+    ("zero-proof", "take_slot", "rank 07: n - reg(rax:u64)", "rank 07: n", "tool"),
     ("c", "delete_range", "k > len - pos", "pos + k > len", "hidden"),
     ("c", "insert_sorted", "a[i - 1] > v", "a[i - 1] >= v", "examples"),
     ("c", "copy_line", ": 0;", ": dst[i];", "examples"),
     ("c", "three_fields", "if (at != n)", "if (at > n)", "hidden"),
+    ("c", "parse_u16", "v <= 65535", "v <= 65536", "hidden"),
+    ("c", "parse_u16", "> 57", "> 58", "hidden"),
+    ("c", "utf8_decode", "c < least || ", "", "hidden"),
+    ("c", "utf8_decode", " || (c >= 0xD800 && c <= 0xDFFF)", "", "hidden"),
+    ("c", "utf8_decode", "    if (n < size)\n        return UINT64_MAX;\n", "", "hidden"),
+    ("c", "cond_swap", "i < n", "i + 1 < n", "examples"),
+    ("c", "reduce_once", "a[0] >= m[0]", "a[0] > m[0]", "hidden"),
+    ("c", "reduce_once", " - (a[0] < m[0])", "", "examples"),
+    ("c", "take_slot", "used[i] == 0", "(used[i] & 1) == 0", "hidden"),
+    ("c", "ring_read", "at + 1 == cap", "at == cap", "tool"),
+    ("c", "ring_read", "q[1] > cap", "q[1] >= cap", "hidden"),
+    ("c", "ring_read", "q[1] -= t", "q[1] = 0", "hidden"),
+    ("c", "split_rgb", "3 * i + 2", "3 * i + 1", "examples"),
+    ("c", "find_header_end", "i + 1;", "i;", "examples"),
+    ("c", "find_header_end", "buf[i - 1] == 13 && ", "", "hidden"),
     ("rust", "delete_range", "|| k > len - pos", "|| pos + k > len", "hidden"),
     ("rust", "insert_byte", "|| pos > len", "", "hidden"),
     ("rust", "add192", "c >>= 64", "c = 0", "examples"),
     ("rust", "two_fields", "pub fn", "pub unsafe fn", "tool"),
 ]
+
+
+# Tenon's other forms have no solutions of their own: the text ones are converted
+FORMS = {"tenon-json": lambda t, name: forms.to_json(t), "tenon-graph": forms.to_graph}
+WRONG += [
+    ("tenon-json", "two_fields", '"sub r11, 2"', '"sub r11, 1"', "tool"),
+    ("tenon-json", "insert_byte", '"dec":', '"decs":', "tool"),
+    ("tenon-json", "insert_byte", "]}", "]", "tool"),
+    ("tenon-graph", "two_fields", '"sub r11, 2"', '"sub r11, 1"', "tool"),
+    ("tenon-graph", "insert_byte", '{"node":"start"', '{"node":"begin"', "tool"),
+    ("tenon-graph", "insert_byte", '"to":"', '"to":"no', "tool"),
+    ("tenon-graph", "insert_byte", '"dec":', '"decs":', "tool"),
+]
+
+
+def source(lang, name):
+    if lang in FORMS:
+        return FORMS[lang]((SOL / "tenon" / f"{name}.tn").read_text(), name)
+    return next((SOL / lang).glob(name + ".*")).read_text()
 
 
 def judge(lang, task, text):
@@ -60,16 +97,14 @@ def judge(lang, task, text):
         return ok, r, hidden(lang, task, d) if r["tool_ok"] else "not run"
 
 
-def right(path):
-    lang = path.parent.name
-    ok, r, bad = judge(lang, TASKS[path.stem], path.read_text())
-    return ok and bad is None, f"right    {lang:6} {path.stem}", (r, bad)
+def right(lang, name):
+    ok, r, bad = judge(lang, TASKS[name], source(lang, name))
+    return ok and bad is None, f"right    {lang:6} {name}", (r, bad)
 
 
 def wrong(case):
     lang, name, old, new, stopped = case
-    path = next((SOL / lang).glob(name + ".*"))
-    text = path.read_text()
+    text = source(lang, name)
     if old not in text:
         return False, f"wrong    {lang:6} {name}: `{old}` is not in the solution", None
     ok, r, bad = judge(lang, TASKS[name], text.replace(old, new, 1))
@@ -99,7 +134,7 @@ def main():
     langs = sys.argv[1:] or list(LANGS)
     bad = 0
     with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(right, p) for lang in langs for p in sorted((SOL / lang).iterdir())]
+        jobs = [pool.submit(right, lang, p.stem) for lang in langs for p in sorted((SOL / ("tenon" if lang in FORMS else lang)).iterdir())]
         jobs += [pool.submit(wrong, c) for c in WRONG if c[0] in langs]
         for j in jobs:
             ok, name, detail = j.result()

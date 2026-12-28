@@ -7,7 +7,9 @@ Do agents write correct code more often, or with fewer tokens, in Tenon than in 
 | Language | What must pass before a submission is accepted |
 |---|---|
 | Tenon | `tenon check` at L2 with a contract that allows one result, and the given header lines unchanged |
-| Zero | `verify-leaf` (memory bounds and loops), its stable path. Not its experimental prover (DECISIONS D42) |
+| Zero | `verify-leaf` (memory bounds and loops), its stable path (DECISIONS D42) |
+| Zero with a proof (`zero-proof`) | Zero's experimental prover, with a statement of the result that the agent writes (DECISIONS D46) |
+| Tenon as JSON or as a graph (`tenon-json`, `tenon-graph`) | The same as Tenon; only the form differs (DECISIONS D47) |
 | C | gcc with warnings as errors, address and undefined-behaviour checks on the examples |
 | Rust | rustc without `unsafe` |
 
@@ -15,17 +17,23 @@ These are not equal: Tenon proves the whole contract, the others prove less or n
 
 | File | Use |
 |---|---|
-| `tasks.py` | The 16 tasks, each with a Python model that defines the right answer. `HARDER` lists the four of the second pilot |
+| `tasks.py` | The 24 tasks, each with a Python model that defines the right answer. `HARDER` lists the four of the second pilot, `FULL` the eight of the full comparison |
+| `ZERO.md` | Our short guide to Zero, as Tenon has `REFERENCE.md`. Every rule in it was tried on Zero's checker |
+| `ZERO_PROOF.md` | The same for Zero's prover |
+| `zero-exprs.ts` | Reads the statements with Zero's own parser |
+| `forms.py` | Turns the JSON and graph forms into text, and line numbers back into places |
 | `langs.py` | How each language is explained, checked and built |
 | `native.py` | Runs code in a child process beside unmapped pages and compares it with the model |
 | `server.py` | The only tools an agent has |
 | `run.py` | Runs agents with `claude -p`. Spends tokens. The agent has no shell, files or web |
 | `desk.py` | The same tools for agents that have a shell, where `claude -p` cannot sign in. Records every command |
 | `score.py` | Scores finished runs with the hidden cases |
+| `ratio.py` | Compares the tokens of two languages, with a 95% interval over tasks |
+| `spec_strength.py` | Tests whether the statements that Zero proved allow only the right result |
 | `cost.py` | Splits the tokens of scored runs into reading, writing and the rest, and counts why submissions were refused |
 | `selftest.py` | Checks the scoring with right answers, wrong answers, and code with one bit changed. Spends no tokens. Tenon takes about 5 minutes, the others seconds, so run the languages side by side |
 
-Zero is not part of this repository: clone `vercel-labs/zerolang` and set `ZERO_HOME`. We used commit `0460d25` (version 0.20.0). Its catalog of finished routines is blocked, because it holds answers to some of the tasks.
+Zero is not part of this repository: clone `vercel-labs/zerolang` and set `ZERO_HOME`. We used commit `0460d25` (version 0.20.0). Its catalog of finished routines is blocked, because it holds answers to some of the tasks. For `zero-proof`, also set `BITWUZLA_DIR` to a folder with Bitwuzla 0.11.1.
 
 ```sh
 python3 bench/selftest.py tenon c

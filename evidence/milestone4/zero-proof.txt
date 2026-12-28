@@ -1,0 +1,21 @@
+model              lang   task         runs right first wrong tries  output new-in  cached     all   cost  secs other
+claude-haiku-5-5   zero-proof all             8     4     2     0   5.8       0      0       0  106516   0.00   306     2
+claude-haiku-5-5   zero-proof cond_swap       1     0     0     0   8.0       0      0       0  113985   0.00   288     0
+claude-haiku-5-5   zero-proof find_header_end    1     1     1     0   1.0       0      0       0   58713   0.00    72     0
+claude-haiku-5-5   zero-proof parse_u16       1     1     1     0   1.0       0      0       0   52780   0.00    56     0
+claude-haiku-5-5   zero-proof reduce_once     1     1     0     0   7.0       0      0       0   90944   0.00   290     0
+claude-haiku-5-5   zero-proof ring_read       1     0     0     0   8.0       0      0       0  181425   0.00   597     1
+claude-haiku-5-5   zero-proof split_rgb       1     0     0     0   8.0       0      0       0  104176   0.00   343     0
+claude-haiku-5-5   zero-proof take_slot       1     1     0     0   5.0       0      0       0   74845   0.00   327     0
+claude-haiku-5-5   zero-proof utf8_decode     1     0     0     0   8.0       0      0       0  175256   0.00   474     1
+claude-opus-5-6    zero-proof all             8     5     3     0   5.0       0      0       0   70685   0.00   374     0
+claude-opus-5-6    zero-proof cond_swap       1     0     0     0   8.0       0      0       0   90794   0.00   785     0
+claude-opus-5-6    zero-proof find_header_end    1     1     1     0   1.0       0      0       0   44587   0.00    25     0
+claude-opus-5-6    zero-proof parse_u16       1     1     1     0   1.0       0      0       0   43937   0.00    29     0
+claude-opus-5-6    zero-proof reduce_once     1     1     0     0   7.0       0      0       0   74346   0.00   390     0
+claude-opus-5-6    zero-proof ring_read       1     0     0     0   8.0       0      0       0   94006   0.00   740     0
+claude-opus-5-6    zero-proof split_rgb       1     0     0     0   8.0       0      0       0   84657   0.00   712     0
+claude-opus-5-6    zero-proof take_slot       1     1     1     0   1.0       0      0       0   43065   0.00    30     0
+claude-opus-5-6    zero-proof utf8_decode     1     1     0     0   6.0       0      0       0   90091   0.00   278     0
+
+16 runs, 1417607 tokens, $0.00

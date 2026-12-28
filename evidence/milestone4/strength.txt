@@ -1,0 +1,10 @@
+take_slot-zero-proof-claude-haiku-5-5-1: right results held 36/36, changed results refused 121/226
+   accepted although wrong: {"name": "changed: byte 1 of used", "inputs": {"used_hex": "008a", "n": "0x2"}, "expected": {"used_post_hex": "010a", "r": "0x0"}}
+take_slot-zero-proof-claude-opus-5-6-1: right results held 36/36, changed results refused 226/226
+reduce_once-zero-proof-claude-haiku-5-5-1: right results held 51/51, changed results refused 432/432
+reduce_once-zero-proof-claude-opus-5-6-1: right results held 51/51, changed results refused 432/432
+parse_u16-zero-proof-claude-haiku-5-5-1: right results held 62/62, changed results refused 235/235
+parse_u16-zero-proof-claude-opus-5-6-1: right results held 62/62, changed results refused 235/235
+utf8_decode-zero-proof-claude-opus-5-6-1: right results held 74/74, changed results refused 312/312
+find_header_end-zero-proof-claude-haiku-5-5-1: right results held 43/43, changed results refused 179/179
+find_header_end-zero-proof-claude-opus-5-6-1: right results held 43/43, changed results refused 179/179

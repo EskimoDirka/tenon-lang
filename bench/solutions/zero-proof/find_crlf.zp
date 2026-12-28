@@ -1,0 +1,25 @@
+ensures mem_unchanged_all()
+ensures (if result.r == 0xffffffffffffffff_u64
+  then (forall i in [0_u64, n): i + 1_u64 >= n || u8_pre(buf, i) != 13_u8 || u8_pre(buf, i + 1_u64) != 10_u8)
+  else result.r + 1_u64 < n && u8_pre(buf, result.r) == 13_u8 && u8_pre(buf, result.r + 1_u64) == 10_u8
+  && (forall i in [0_u64, result.r): u8_pre(buf, i) != 13_u8 || u8_pre(buf, i + 1_u64) != 10_u8))
+inv 09: reg(rdi:u64) == buf && reg(rsi:u64) == n && reg(rcx:u64) <= n && mem_unchanged_all()
+inv 09: reg(rax:u64) == 0xffffffffffffffff_u64
+inv 09: (forall i in [0_u64, reg(rcx:u64)): u8_pre(buf, i) != 13_u8 || u8_pre(buf, i + 1_u64) != 10_u8)
+rank 09: n - reg(rcx:u64)
+code:
+0000: 48 c7 c0 ff ff ff ff    ; mov rax,0xffffffffffffffff
+0007: 31 c9                   ; xor ecx,ecx
+0009: 48 8d 51 01             ; lea rdx,[rcx+0x1]
+000d: 48 39 f2                ; cmp rdx,rsi
+0010: 73 19                   ; jae 0x2b
+0012: 48 39 f1                ; cmp rcx,rsi
+0015: 73 14                   ; jae 0x2b
+0017: 80 3c 0f 0d             ; cmp BYTE PTR [rdi+rcx*1],0xd
+001b: 75 06                   ; jne 0x23
+001d: 80 3c 17 0a             ; cmp BYTE PTR [rdi+rdx*1],0xa
+0021: 74 05                   ; je 0x28
+0023: 48 ff c1                ; inc rcx
+0026: eb e1                   ; jmp 0x9
+0028: 48 89 c8                ; mov rax,rcx
+002b: c3                      ; ret
