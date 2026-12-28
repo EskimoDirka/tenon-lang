@@ -1,0 +1,1 @@
+{"add_cap": null, "copy_bytes": "`need` refuses n = 0", "find_first": "returns n when there is none", "set_all": null, "is_digit": "`9` counts as no digit", "put_front": "wipes the rest of dst", "max_two": null, "read_be16": "byte order swapped"}

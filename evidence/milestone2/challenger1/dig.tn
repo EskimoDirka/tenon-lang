@@ -1,0 +1,19 @@
+block is_digit
+  in rdi = x: u64
+  out rax = r: u64
+  clobber flags
+  stack 0
+  give x >= 48 && x < 57 => r == 1
+  give x < 48 || x >= 57 => r == 0
+{
+  xor eax, eax
+  cmp rdi, 48
+  jb @done
+  cmp rdi, 57
+  jb @yes
+  ret
+@yes:
+  mov eax, 1
+@done:
+  ret
+}

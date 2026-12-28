@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Refuse commits that change the trusted base together with Tenon programs (DECISIONS D12),
+and approval logs that lost or changed a line.
+
+usage: check-commits.py BASE [HEAD]     checks every commit in BASE..HEAD
+"""
+import subprocess
+import sys
+
+# The rule starts after this commit; milestone 1 was built before it was enforced.
+START = "edfb025"
+# Everything listed as trusted in DECISIONS.md, and what decides which code that is.
+TRUSTED = ("src/", "Cargo.toml", "Cargo.lock", "tools/get-z3.sh")
+PROGRAMS = (".tn", ".tn.log")
+
+
+def git(*a, ok=True):
+    r = subprocess.run(["git", *a], capture_output=True, text=True)
+    if ok and r.returncode:
+        sys.exit(r.stderr.strip())
+    return r.stdout if r.returncode == 0 else ""
+
+
+def problems(commit):
+    # Against the first parent, so a merge counts as what it brings in; its own commits are checked too.
+    parents = git("rev-list", "--parents", "-n1", commit).split()[1:]
+    merge = len(parents) > 1
+    before = parents[0] if parents else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    files = git("diff", "--name-only", "--no-renames", before, commit).splitlines()
+    trusted = [f for f in files if f.startswith(TRUSTED)]
+    programs = [f for f in files if f.endswith(PROGRAMS)]
+    if trusted and programs and not merge:
+        yield f"changes trusted code ({trusted[0]}) and Tenon programs ({programs[0]}); split it"
+    for f in files:
+        if f.endswith(".tn.log"):
+            old = git("show", f"{before}:{f}", ok=False)
+            if not git("show", f"{commit}:{f}", ok=False).startswith(old):
+                yield f"{f} lost or changed a line; approval logs only grow"
+
+
+def main():
+    base, head = sys.argv[1], (sys.argv[2:] or ["HEAD"])[0]
+    bad = 0
+    commits = git("rev-list", "--reverse", head, "--not", base, START).split()
+    for c in commits:
+        for p in problems(c):
+            bad += 1
+            print(f"{c[:9]} {p}")
+    print(f"{len(commits)} commits checked, {bad} problems")
+    sys.exit(bad > 0)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    main()

@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestone 1 is built (D17 to D23). Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23) and 2 (D24 to D30) are built. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -91,7 +91,7 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **Options:** (a) one agent writes everything; (b) header changes need a second agent; (c) separate agents for contract, code and challenge.
 - **Choice:** (c), enforced by header fingerprints and an append-only approval log.
 - **Limit:** a local tool can check that two approvals carry different agent identities. It cannot check that the agents think independently. Assumed useful; measured at milestone 2.
-- **Trusted base:** a change to the instruction model, encoder or checker cannot be in the same commit as Tenon programs that depend on it. CI enforces this.
+- **Trusted base:** a change to the instruction model, encoder or checker cannot be in the same commit as Tenon programs that depend on it. CI enforces this (D30).
 
 ## D13. No ownership transfer in v0.1
 
@@ -172,7 +172,70 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **Speed:** 0.03 to 0.43 s per sample. A loop of 60 instructions took about 0.1 s with a trivial contract, so it says little about harder proofs. One machine, solver start included.
 - **Not checked by a second solver** (D10); that comes with `build`.
 - **CPU coverage:** one Intel Xeon at 2.1 GHz.
-- **Not done:** the D12 rule that trusted code and Tenon programs change in separate commits is not enforced by a tool yet.
+- **Not done then:** the D12 rule that trusted code and Tenon programs change in separate commits had no tool. It has one since milestone 2 (D30).
+
+## D24. Mutation breaks results as well as code
+
+- **Options:** (a) break instructions only; (b) also change single bits of a correct final result; (c) let an agent write the mutants.
+- **Choice:** (b).
+- **Why:** tested: on the weak copy contract, all 30 broken programs were caught or behaved the same, as in the design stage. Changing bits of correct results found the hole at once: 300 of 1,172 passed the contract.
+- **How the two strength checks relate:** if the solver says a contract allows one result and a mutant shows two, one of them is wrong, so that is `E-INTERNAL`. If the solver cannot decide, a missed mutant is `C-MUTANT`.
+- **Limit:** mutants run on small inputs and on up to 50 generated ones of at most 48 bytes. `same` means "no difference seen", not "equivalent".
+
+## D25. L1 runs on the instruction model, not on the CPU
+
+- **Options:** (a) native runs; (b) the interpreter that shares the instruction model with the prover.
+- **Choice:** (b).
+- **Why:** `check` then gives the same answer on every machine and never executes agent code. The hardware tests connect the model to the CPU.
+- **Rules:** default seed 1, up to 200 generated inputs plus the small list. At least 10 distinct inputs, unless the block has none. A run that hits the step limit is not a pass and prevents L1, but does not contradict an L2 proof. Inputs include the numbers written in the header and their neighbours; without them, `x < 57` was never tried near 57.
+- **Meaning:** L1 is reported for a block with a weak contract too. It says the contract held, not that it is a good one; `contract` says that.
+
+## D26. `loose` needs both results to agree that a place is free
+
+- **Options:** (a) a place is free if either result calls it loose; (b) only if both do.
+- **Choice:** (b), the stricter one. It matters when the range depends on an output.
+- **Also:** a range cannot read memory, must stay inside the region, and is part of the header, so it always needs approval. The mutation counts show the reviewer an example of what the freedom lets through.
+- **Not checked:** whether a `loose` line frees more than the code needs. The reviewer has to judge that.
+
+## D27. Approvals live in an append-only log beside the program
+
+- **Options:** (a) git history and review rules; (b) signed approvals; (c) a hash-linked text log that is replayed and checked on every read.
+- **Choice:** (c).
+- **Why:** (a) ties the rule to one hosting service. (b) needs keys that agents would hold in the same place as their code, so it would look stronger than it is.
+- **Rules, enforced on replay and not only on writing:** the approver is not the proposer and has never written the block. A block that was removed and added again needs approval unless nothing about it was ever logged. The log stores whole headers, not short fingerprints, because two texts with the same 64-bit fingerprint can be found with ordinary effort.
+- **Limits:** agent names are claims, so one agent using two names gets through. Reports list this as `agent-names`. Deleting the log, or cutting off its end together with the matching file, cannot be seen by the tool; `tools/check-commits.py` catches it in version control. A file that never had a log is `headers-unlogged`.
+
+## D28. Edits lock the file, and failing code may be stored
+
+- **Options:** (a) refuse edits that do not pass; (b) store them and report.
+- **Choice:** (b) for bodies, under one lock per file, with the new file swapped in whole.
+- **Why:** a block that does not pass affects no other block, and the report comes back in the same answer. Checking runs after the lock is released, so agents do not wait for each other's proofs.
+- **Order:** log first, then file. A crash in between leaves a mismatch that `check` refuses.
+
+## D29. A challenge is one confirmed input, and its meaning is a claim
+
+- **Options:** (a) accept only wrong code that reaches L2; (b) also accept a wrong result that the contract allows, or a valid input that `need` refuses.
+- **Choice:** (b).
+- **Why:** a contract can be wrong by refusing valid input, and no code can show that. When the contract allows one result and the block is proven, an accepted wrong result is what the block itself returns, so extra code adds nothing.
+- **Limit:** the tool confirms what the contract accepts. Whether that is wrong for the task is a judgement, so the challenge stays open until the header changes or a third agent dismisses it.
+
+## D30. A tool enforces separate commits
+
+- `tools/check-commits.py` runs in CI. It refuses a commit that changes `src/`, the dependencies or the pinned solver together with a `.tn` program or its log, and any commit in which a log lost or changed a line.
+- **Consequence:** pull requests that touch both must be merged with a merge commit, not squashed.
+- **Limit:** programs inside SPEC.md and test files do not count.
+
+## Milestone 2 result (tested, 2026-12-28)
+
+- **The weak contract is refused:** `copy_into_weak` gets `C-WEAK` and stops at L1.
+- **Challengers:** two fresh agents (Claude Opus and Claude Sonnet) each saw eight tasks with their headers. Five contracts were wrong on purpose and passed every automatic check. Each agent found all 5, confirmed each with one challenge, and raised no false alarm on the 3 correct ones, one of which was made to look off by one.
+- **What that does not show:** the contracts were short, the planted faults were ones we thought of, and each task text was precise. It says little about subtle faults in long contracts or vague tasks. `find_first` could be attacked with a program from the reference.
+- **Two agents, one file:** two fresh agents each replaced a different block of one file and reached L2 at the first submission; both edits survived. Neither met a conflict, so the evidence for conflicts is the test: 24 threads editing 8 blocks, three per block, with no lost edit. Without the lock that test fails.
+- **Agents still never needed an error report.** Both tasks were further from the examples than in milestone 1, one with a loop that remembers a position. Milestone 4 needs harder ones.
+- **Would the tests notice a bug?** We broke the new code in 19 ways (`evidence/milestone2/sabotage.py`). The first round caught 17 of 18; the miss led to a stronger test and one more planted bug. All 19 are now caught, and so are the 12 from milestone 1.
+- **Found on the way:** the mutation check crashed on a `cmp` with a constant. Fixed, with a test.
+- **Speed:** eight blocks checked in 2.7 s in total, tests and mutation included, about 0.35 s each. One machine.
+- **Setup limits:** agents were told not to look outside their folder; nothing enforced it.
 
 ## Trusted base
 
@@ -181,6 +244,8 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 | Parser, control-flow and register checks | `src/syntax.rs`, `src/flow.rs` |
 | Contract meaning and obligations | `src/contract.rs`, `src/symex.rs` |
 | Verdicts | `src/check.rs` (levels and contract checks) |
+| Approvals, for who may change a header | `src/log.rs`, `src/edit.rs` |
+| Interpreter and input generator, for L1 | `src/interp.rs` |
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
 | Encoder | `src/encode.rs` |
 | Solver link, and Z3 5.5.0 | `src/solve.rs` |

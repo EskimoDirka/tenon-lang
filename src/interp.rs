@@ -108,8 +108,70 @@ pub fn cheap(i: &Input) -> bool {
     i.mem.iter().map(|m| m.len()).sum::<usize>() <= 2048
 }
 
+/// Numbers written in the header, and their neighbours: where contracts change their mind.
+fn turning_points(b: &Block) -> Vec<u64> {
+    fn go(e: &Expr, out: &mut Vec<u64>) {
+        match e {
+            Expr::Num(n) => out.extend([n.wrapping_sub(1), *n, n.wrapping_add(1)]),
+            Expr::Max | Expr::Name(_) | Expr::Reg(_) => {}
+            Expr::Elem { ix: a, .. } | Expr::Not(a) => go(a, out),
+            Expr::Bin(_, a, c) | Expr::Implies(a, c) => [a, c].iter().for_each(|x| go(x, out)),
+            Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().for_each(|x| go(x, out)),
+        }
+    }
+    let mut out = vec![];
+    let lines = b.defs.iter().map(|d| &d.1).chain(&b.need).chain(&b.give);
+    lines.for_each(|c| go(&c.e, &mut out));
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Inputs drawn from `seed` that satisfy every `need`: longer regions, extreme numbers,
+/// and the numbers that the contract mentions.
+pub fn generated(b: &Block, seed: u64, want: usize) -> Vec<Input> {
+    const EDGE: [u64; 12] = [0, 1, 2, 127, 128, 255, 256, u32::MAX as u64, 1 << 32, 1 << 63, u64::MAX - 1, u64::MAX];
+    let rs = regions(b);
+    let turns = turning_points(b);
+    let mut rng = Rng(seed);
+    let mut out: Vec<Input> = vec![];
+    for t in 0..want as u64 * 10 {
+        if out.len() == want {
+            break;
+        }
+        let mut ints: Vec<(String, u64)> = vec![];
+        for x in &b.ins {
+            let Ty::Int(w) = x.ty else { continue };
+            let len = rs.iter().any(|r| matches!(&r.len, Len::Name(n) if *n == x.name));
+            let r = rng.next();
+            let v = match r >> 32 & 7 {
+                // Equal values matter: a full buffer, two equal lengths.
+                0 | 1 if !ints.is_empty() => ints[r as usize % ints.len()].1,
+                2..=6 if len => r % 40,
+                _ if len => r % 200,
+                2 | 3 => EDGE[r as usize % EDGE.len()],
+                4 | 5 if !turns.is_empty() => turns[r as usize % turns.len()],
+                6 => r % 40,
+                _ => rng.next(),
+            };
+            ints.push((x.name.clone(), low(v, w)));
+        }
+        let Some(mem) = fill(&rs, &ints, &mut rng, t) else { continue };
+        let i = Input { ints, mem };
+        if cheap(&i) && !out.contains(&i) && allowed(b, &rs, &i).is_some() {
+            out.push(i);
+        }
+    }
+    out
+}
+
 /// Run to `ret` or to the first broken rule. `None`: too many steps.
 pub fn run(b: &Block, flow: &Flow, input: &Input) -> Option<Result<Done, Box<Fail>>> {
+    run_with(b, flow, input, true)
+}
+
+/// Without `proofs`, `inv` and `dec` lines are skipped: they help the proof and promise nothing to a caller.
+pub fn run_with(b: &Block, flow: &Flow, input: &Input, proofs: bool) -> Option<Result<Done, Box<Fail>>> {
     let rs = regions(b);
     let mut rng = Rng(input.mem.iter().map(|m| m.len() as u64).sum());
     let mut start = [V::Int(0); 16].map(|_| V::Int(rng.next()));
@@ -148,6 +210,7 @@ pub fn run(b: &Block, flow: &Flow, input: &Input) -> Option<Result<Done, Box<Fai
                     return fail(&m, "E-BOUNDS", line, Some(a));
                 }
             }
+            Kind::Loop { .. } if !proofs => m.flags = None,
             Kind::Loop { inv, dec, .. } => {
                 let ints = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
                 let reg = |r: Reg| m.int(r);

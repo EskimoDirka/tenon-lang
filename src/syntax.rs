@@ -57,6 +57,14 @@ pub struct Clause {
     pub line: usize,
 }
 
+/// Freedom the contract leaves on purpose: an output, a region, or some elements of one.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Loose {
+    pub name: String,
+    pub range: Option<(Expr, Expr)>,
+    pub line: usize,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Mem {
     pub size: u8, // bytes
@@ -120,12 +128,13 @@ pub struct Block {
     pub defs: Vec<(String, Clause)>,
     pub need: Vec<Clause>,
     pub give: Vec<Clause>,
+    pub loose: Vec<Loose>,
     pub body: Vec<Item>,
 }
 
-const KEYWORDS: [&str; 16] = [
-    "MAX", "block", "byte", "clobber", "dec", "def", "dword", "flags", "forall", "give", "in", "inv", "loop", "old",
-    "qword", "word",
+const KEYWORDS: [&str; 17] = [
+    "MAX", "block", "byte", "clobber", "dec", "def", "dword", "flags", "forall", "give", "in", "inv", "loop", "loose",
+    "old", "qword", "word",
 ];
 /// Instructions in SPEC section 4 that this build does not have yet.
 const LATER: [&str; 31] = [
@@ -630,6 +639,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         defs: vec![],
         need: vec![],
         give: vec![],
+        loose: vec![],
         body: vec![],
     };
     l.end()?;
@@ -687,7 +697,15 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
             "need" => b.need.push(Clause { e: l.expr()?, line: l.no }),
             "give" => b.give.push(Clause { e: l.expr()?, line: l.no }),
             "loose" => {
-                return Err(Diag::new("E-LATER", l.no, "`loose` needs the approval log, which this build does not have"));
+                let name = l.name()?;
+                let mut range = None;
+                if l.eat("[") {
+                    let lo = l.sum()?;
+                    l.want("..")?;
+                    range = Some((lo, l.sum()?));
+                    l.want("]")?;
+                }
+                b.loose.push(Loose { name, range, line: l.no });
             }
             _ => return err(l.no, format!("`{k}` does not start a header line")),
         }
@@ -861,6 +879,12 @@ fn print_bind(k: &str, b: &Bind) -> String {
     };
     format!("  {k} {} = {}: {ty}\n", reg_name(b.reg), b.name)
 }
+pub fn print_loose(l: &Loose) -> String {
+    match &l.range {
+        None => format!("loose {}", l.name),
+        Some((a, b)) => format!("loose {}[{}..{}]", l.name, at_level(a, 4), at_level(b, 4)),
+    }
+}
 /// Registers in the order the spec lists them.
 pub const LISTED: [u8; 15] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
@@ -879,6 +903,7 @@ pub fn print_header(b: &Block) -> String {
     b.defs.iter().for_each(|(n, c)| s += &format!("  def {n} = {}\n", print_expr(&c.e)));
     b.need.iter().for_each(|c| s += &format!("  need {}\n", print_expr(&c.e)));
     b.give.iter().for_each(|c| s += &format!("  give {}\n", print_expr(&c.e)));
+    b.loose.iter().for_each(|l| s += &format!("  {}\n", print_loose(l)));
     s
 }
 pub fn print_block(b: &Block) -> String {

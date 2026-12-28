@@ -12,3 +12,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: tools/get-z3.sh
       - run: cargo test --locked --no-fail-fast
+  commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: tests/check-commits.sh
+      - run: tools/check-commits.py "$BASE" "$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}

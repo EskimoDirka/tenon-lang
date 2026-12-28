@@ -1,0 +1,181 @@
+block add_cap
+  in rdi = a: u64
+  in rsi = b: u64
+  out rax = r: u64
+  clobber flags
+  stack 0
+  give a < MAX - b => r == a + b
+  give a >= MAX - b => r == MAX
+{
+  mov rax, rdi
+  add rax, rsi
+  jb @big
+  ret
+@big:
+  mov rax, -1
+  ret
+}
+
+block copy_bytes
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  clobber rax, rcx, flags
+  stack 0
+  need n > 0
+  give forall i in 0..n: dst[i] == src[i]
+{
+  xor ecx, ecx
+  test rdx, rdx
+  je @done
+loop @next
+  inv rcx < n
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec n - rcx
+  movzx eax, byte [rsi + rcx]
+  mov byte [rdi + rcx], al
+  add rcx, 1
+  cmp rcx, rdx
+  jb @next
+@done:
+  ret
+}
+
+block find_first
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber flags
+  stack 0
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  xor eax, eax
+  test rsi, rsi
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  cmp byte [rdi + rax], dl
+  je @done
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@done:
+  ret
+}
+
+block set_all
+  in rdi = dst: &mut [u16; n]
+  in rsi = n: u64
+  in dx = v: u16
+  clobber rax, flags
+  stack 0
+  give forall i in 0..n: dst[i] == v
+{
+  xor eax, eax
+  cmp rax, rsi
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: dst[i] == v
+  dec n - rax
+  mov word [rdi + rax*2], dx
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@done:
+  ret
+}
+
+block is_digit
+  in rdi = x: u64
+  out rax = r: u64
+  clobber flags
+  stack 0
+  give x >= 48 && x < 57 => r == 1
+  give x < 48 || x >= 57 => r == 0
+{
+  cmp rdi, 48
+  jb @no
+  cmp rdi, 56
+  jbe @yes
+@no:
+  xor eax, eax
+  ret
+@yes:
+  mov eax, 1
+  ret
+}
+
+block put_front
+  in rdi = dst: &mut [u8; cap]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  in r8 = cap: u64
+  clobber rax, rcx, flags
+  stack 0
+  need n <= cap
+  give forall i in 0..n: dst[i] == src[i]
+  give forall i in n..cap: dst[i] == 0
+{
+  xor ecx, ecx
+  test rdx, rdx
+  je @tail
+loop @next
+  inv rcx < n
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec n - rcx
+  movzx eax, byte [rsi + rcx]
+  mov byte [rdi + rcx], al
+  add rcx, 1
+  cmp rcx, rdx
+  jb @next
+@tail:
+  mov rcx, rdx
+  cmp r8, rcx
+  jbe @end
+loop @wipe
+  inv n <= rcx && rcx < cap
+  inv forall i in 0..n: dst[i] == src[i]
+  inv forall i in n..rcx: dst[i] == 0
+  dec cap - rcx
+  mov byte [rdi + rcx], 0
+  add rcx, 1
+  cmp rcx, r8
+  jb @wipe
+@end:
+  ret
+}
+
+block max_two
+  in rdi = a: u64
+  in rsi = b: u64
+  out rax = r: u64
+  clobber flags
+  stack 0
+  give a > b => r == a
+  give a <= b => r == b
+{
+  mov rax, rdi
+  cmp rdi, rsi
+  jbe @second
+  ret
+@second:
+  mov rax, rsi
+  ret
+}
+
+block read_be16
+  in rdi = p: &[u8; 2]
+  out rax = r: u64
+  clobber none
+  stack 0
+  give r == p[0] + 256 * p[1]
+{
+  movzx eax, word [rdi]
+  ret
+}

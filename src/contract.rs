@@ -58,6 +58,7 @@ enum Place {
     Need,
     Give,
     Inv,
+    Loose,
 }
 struct Rs<'a> {
     b: &'a Block,
@@ -107,12 +108,15 @@ impl Rs<'_> {
                     return self.bad(format!("`{n}` is a region; read an element with `{n}[i]`"));
                 }
                 if self.b.outs.iter().any(|x| x.name == *n) {
-                    if self.place == Place::Give {
+                    if matches!(self.place, Place::Give | Place::Loose) {
                         return Ok(Int);
                     }
                     return self.bad(format!("`{n}` is an output; it exists only in `give`"));
                 }
                 return self.bad(format!("unknown name `{n}`"));
+            }
+            Expr::Elem { .. } if self.place == Place::Loose => {
+                return self.bad("a `loose` range cannot read memory; name the value with `def` first");
             }
             Expr::Elem { old, region, ix } => {
                 let Some(r) = self.regions.iter().find(|x| x.name == *region) else {
@@ -232,6 +236,21 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
     };
     lines(Place::Need, b.need.iter().collect(), Sort::Bool)?;
     lines(Place::Give, b.give.iter().collect(), Sort::Bool)?;
+    for (i, l) in b.loose.iter().enumerate() {
+        let out = b.outs.iter().any(|o| o.name == l.name);
+        let region = b.ins.iter().any(|x| x.name == l.name && matches!(x.ty, Ty::Region { mutable: true, .. }));
+        if !region && !(out && l.range.is_none()) {
+            return bad(l.line, format!("`{}` must be an `out` name or a `&mut` region; only a region takes a range", l.name));
+        }
+        // Two spellings of the same freedom would be two forms of one contract.
+        if b.loose[..i].iter().any(|k| k.name == l.name && (k.range.is_none() || l.range.is_none() || k.range == l.range)) {
+            return bad(l.line, format!("`{}` is already loose", l.name));
+        }
+        if let Some((lo, hi)) = &l.range {
+            let c = [lo, hi].map(|e| Clause { e: e.clone(), line: l.line });
+            lines(Place::Loose, c.iter().collect(), Sort::Int)?;
+        }
+    }
     for i in &b.body {
         if let Kind::Loop { inv, dec, .. } = &i.kind {
             lines(Place::Inv, inv.iter().collect(), Sort::Bool)?;
@@ -492,4 +511,52 @@ impl World<'_> {
             }
         })
     }
+}
+
+/// One result of a block: outputs and final memory.
+pub struct Outcome<'a> {
+    pub outs: &'a [(String, u64)],
+    pub mem: &'a [Vec<u8>],
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Diff {
+    Same,
+    /// Different only where both results are `loose`.
+    Loose,
+    Fixed,
+}
+
+/// Compare two results of the same input.
+pub fn compare(b: &Block, rs: &[Region], ints: &[(String, u64)], entry: &[Vec<u8>], x: &Outcome, y: &Outcome) -> Diff {
+    let mut d = Diff::Same;
+    let free = |name: &str, at: Option<usize>, o: &Outcome| {
+        let get = |n: &str| ints.iter().chain(o.outs).find(|v| v.0 == n).map(|v| v.1);
+        let w = World { b, regions: rs, ints: &get, reg: &|_| None, now: o.mem, entry };
+        b.loose.iter().filter(|l| l.name == name).any(|l| match (&l.range, at) {
+            (None, _) => true,
+            (Some((lo, hi)), Some(i)) => match (w.int(lo), w.int(hi)) {
+                (Some(lo), Some(hi)) => lo <= i as u64 && (i as u64) < hi,
+                _ => false,
+            },
+            _ => false,
+        })
+    };
+    let mut note = |name: &str, at| {
+        let l = free(name, at, x) && free(name, at, y);
+        d = if l && d != Diff::Fixed { Diff::Loose } else { Diff::Fixed };
+    };
+    for (p, q) in x.outs.iter().zip(y.outs) {
+        if p != q {
+            note(&p.0, None);
+        }
+    }
+    for (k, r) in rs.iter().enumerate() {
+        let n = r.elem as usize;
+        for (i, (p, q)) in x.mem[k].chunks(n).zip(y.mem[k].chunks(n)).enumerate() {
+            if p != q {
+                note(&r.name, Some(i));
+            }
+        }
+    }
+    d
 }

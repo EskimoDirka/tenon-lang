@@ -2,15 +2,23 @@
 
 Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree, that is a bug in one of them. The syntax is provisional until the format experiment (DECISIONS D2).
 
-**This build** (milestone 1) has `tenon check`, `run` and `list` for ten instructions: `mov movzx xor test add cmp je jb jbe ret`. Not in this build yet: the other instructions, calls, stack use, `loose`, L1 tests, the mutation check, versioned edits, and `build` with a second solver. Sections marked *later* describe them.
+**This build** (milestone 2) has ten instructions: `mov movzx xor test add cmp je jb jbe ret`. Not in this build yet: the other instructions, calls, stack use, and `build` with a second solver. Sections marked *later* describe them.
 
 Tenon is assembly for x86-64 with contracts. You write real instructions. The tool checks them and never adds, removes, reorders or replaces one.
 
 ```text
-tenon check FILE [--stats]          check every block, print one JSON report
-tenon run FILE BLOCK NAME=VALUE...  run a checked block on this CPU: n=5 src=text:hello or src=0x68656c6c6f
-tenon list FILE BLOCK               show the exact bytes of each instruction
+tenon check FILE [--seed N] [--stats]   check every block, print one JSON report
+tenon run FILE BLOCK NAME=VALUE...      run a checked block on this CPU: n=5 src=text:hello or src=0x68656c6c6f
+tenon list FILE BLOCK                   show the exact bytes of each instruction
+tenon read FILE [BLOCK [--header]]      text and fingerprints, without checking
+tenon edit FILE BLOCK --as NAME --base REV|new [--why TEXT]     new block text on standard input
+tenon remove FILE BLOCK --as NAME --base REV --why TEXT
+tenon review FILE                       open proposals and challenges
+tenon approve|reject|dismiss FILE N --as NAME --why TEXT
+tenon challenge FILE BLOCK --as NAME --why TEXT NAME=VALUE... [--result NAME=VALUE... | --code FILE]
 ```
+
+Section 9 covers `read` to `dismiss`, section 7 covers `challenge`. In `NAME=VALUE`, `NAME` is one of the block's own names. A region is given whole, lowest address first; `0x` is an empty one.
 
 Exit status: 0 accepted, 1 rejected or failed, 2 bad usage. In `run`, a `&mut` region you do not give starts as zeros; `model_agrees` compares the CPU with Tenon's own model and is `null` when the regions total over 2048 bytes.
 
@@ -55,7 +63,7 @@ Header lines come in this order. `in`, `out`, `def`, `need`, `give`, `loose` may
 | `def name = EXPR` | Shorthand usable in contract lines. Memory inside a `def` means memory on entry. It may use `in` names and earlier `def` names. |
 | `need EXPR` | Must be true on entry. The caller proves it. |
 | `give EXPR` | True at every `ret`. This block proves it. |
-| `loose NAME` or `loose NAME[a..b]` | This output is deliberately not fixed by the contract (section 7). *Later.* |
+| `loose NAME` or `loose NAME[a..b]` | This output is deliberately not fixed by the contract: an `out`, a `&mut` region, or its elements `a` to `b - 1`. The range may use entry and `out` names and `def`s, not `REGION[...]`. Needs approval (section 9). |
 
 The body holds one instruction or label per line. The last instruction is `ret` or `jmp`. Unreachable code and unused labels are errors.
 
@@ -91,7 +99,7 @@ Callers guarantee that a region is mapped, does not wrap around the address spac
 
 ## 4. Instructions
 
-This build has only `mov movzx xor test add cmp je jb jbe ret`; the rest of the table is *later*. Anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
+This build has only `mov movzx xor test add cmp je jb jbe ret`; the rest of the table is *later*. So there is no `jmp` or `jae` yet: skip forward with `je`, `jb` or `jbe`, and swap the operands of `cmp` for the opposite test. Anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
 
 | Instruction | Forms | Flags afterwards |
 |---|---|---|
@@ -157,8 +165,8 @@ Every block gets a level. A level is granted only when every obligation below it
 |---|---|
 | none (`null`) | Something in L0 failed. The block cannot be built or run. |
 | L0 safe | Types, bounds, permissions, clobbers, flags, stack and callee requirements all check. |
-| L1 tested | *Later.* L0, and the contract held on generated inputs. The report gives the seed and the count. |
-| L2 proven | L0, and every `inv`, `dec`, `give` and callee `need` is proved by the solver, and the contract passes the strength check. |
+| L1 tested | L0, and every `give` held on small and generated inputs, including the numbers written in the header and their neighbours, run on the instruction model. The report gives the seed and the count, which must be at least 10 unless the block has no inputs. A run that does not end within the step limit is `unfinished` and also prevents L1. |
+| L2 proven | L0, and every `inv`, `dec`, `give` and callee `need` is proved by the solver, the contract passes checks 1 to 3 below, and its header is approved and not under challenge. |
 | L3 | Reserved. L2 plus the encoded bytes checked against the instruction model. |
 
 - L0 does not promise that the block ends or gives the right answer.
@@ -170,9 +178,21 @@ Every block gets a level. A level is granted only when every obligation below it
 
 1. **Possible.** Some input satisfies all `need` lines, else `C-VACUOUS` and the block is rejected.
 2. **Defined.** No contract line can overflow or index out of range, else `C-UNDEF`.
-3. **Strong.** If two different results satisfy the contract for the same input, it is too weak: `C-WEAK`, with both results shown. "Result" means every `out` and every byte of every `&mut` region. Deliberate freedom is declared with `loose`.
-4. **Mutation** (*later*). The tool breaks the code in small ways and runs the results. A broken version that behaves differently and still satisfies the contract is reported as `C-MUTANT`.
-5. **Challenge** (*later*). Another agent, given only the task text and the header, submits wrong code. If wrong code reaches L2, the contract is sent back.
+3. **Strong.** If two different results satisfy the contract for the same input, it is too weak: `C-WEAK`, with both results shown. "Result" means every `out` and every byte of every `&mut` region. Deliberate freedom is declared with `loose`. An element is free only if both results put it in a `loose` range.
+4. **Mutation.** The tool breaks the code in small ways (`code`), and changes single bits of correct results (`result`), then sees whether safety rules or `give` lines notice; `inv` and `dec` are ignored. The report counts each as `caught`, `same` (no difference on the inputs tried), `loose` (differs only where `loose` allows) or `missed`, with an example of what got through. If the strength of a contract is unknown, `missed` above 0 is `C-MUTANT`.
+5. **Challenge.** Another agent, given only the task text and the header (`tenon read FILE BLOCK --header`), looks for something the contract gets wrong and submits one input with `tenon challenge`:
+   - with `--code FILE`: a block with the same header that reaches L2 but gives a wrong result on this input;
+   - with `--result`: a wrong final value for every `out` and `&mut` region that the contract accepts;
+   - with neither: the `need` lines refuse this input, though the task allows it.
+
+   Give every input in all three cases. Example, for a contract that returns `n` where the task wants `MAX`:
+
+   ```text
+   tenon challenge prog.tn find --as eve --why "must return MAX when absent" n=1 want=5 buf=0x00 --result r=1
+   {"v":1,"ok":true,"stands":true,"challenge":9,"claim":{"kind":"accepted-result",...}}
+   ```
+
+   The tool confirms these facts (`"stands":true`); that they are *wrong for the task* is the challenger's claim, stated in `--why`. A confirmed challenge is logged, and the block reports `C-CHALLENGED` and stays below L2 until its header changes or an agent who neither wrote the block nor raised the challenge dismisses it.
 
 Checks 1 to 4 cannot tell that a strong contract asks for the wrong thing. Only check 5 and task examples address that.
 
@@ -191,8 +211,12 @@ Afterwards the callee's `out` and `give` are known, its `clobber` registers are 
 
 - A block's name is its stable ID. Renaming is its own operation.
 - The tool computes two fingerprints from canonical text (SHA-256, first 16 hex digits shown): `rev` for the whole block and `crev` for the header. They are never written in the source.
-- *Later:* an edit replaces one block and must name the `rev` it was based on. If the block has changed, the edit fails with `E-STALE` and returns the current text. If a callee's `crev` changed since it was read, the edit fails with `E-STALE-DEP`.
-- Body, `inv` and `dec` can be edited freely. **Any header change, any `loose` line and any trusted block needs a separate approval** by an agent other than the implementer. It is written to an append-only log with old `crev`, new `crev`, both agents and the reason. Until then the block stays at its old header.
+- `tenon read FILE` lists each block's `rev`; with a block name it adds the text. `tenon edit` replaces one whole block, header included, and must name the `rev` it was based on, or `new` to add a block at the end. If the block has changed, the edit fails with `E-STALE` and returns the `current` text and `rev`; edits to other blocks do not matter. *Later:* if a callee's `crev` changed since it was read, the edit fails with `E-STALE-DEP`.
+- An edit under an unchanged header is stored at once (`"applied":true`), even if the block then fails its checks. The answer includes the block's report in `block`; its line numbers count from the block's own first line.
+- **Any header change, any `loose` line and any removal needs approval** by an agent who has not written any version of the block. Give `--why`; the change is then stored as a numbered proposal and the file stays as it was. `tenon review` shows it, `tenon approve FILE N` applies it, `reject` closes it. If the block changed in the meantime, approval fails with `E-STALE`; propose again. A new block without `loose` needs no approval, unless a block of that name was removed before.
+- To rename, add the new block and remove the old one.
+- Everything is recorded in `FILE.log`, one JSON object per line, each with the hash of the line before. Never edit it. A log that breaks a rule is `E-LOG`. Once it exists, every header in the file must be the approved one, else `E-APPROVAL`. Without a log, the report lists `headers-unlogged` under `assumed`: nobody has vouched for the headers. With one, it lists `agent-names` instead: agents are assumed to use their own names.
+- `--as` is a claim, not a proof of identity. Use your own name, always the same one, and never another agent's.
 - There is one canonical form: two-space indent, single spaces, sorted clobbers, numbers in decimal below 65536 and lowercase hex from there. The tool rejects other spellings and returns the canonical text.
 
 ## 10. Trusted blocks
@@ -205,7 +229,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 
 ```json
 {"v":1,"ok":false,
- "blocks":[{"id":"copy_over","rev":"<16 hex>","crev":"<16 hex>","level":null,"contract":"strong",
+ "blocks":[{"id":"copy_over","rev":"<16 hex>","crev":"<16 hex>","level":null,"contract":"strong","tests":null,"mutants":null,
    "errors":[{"code":"E-BOUNDS","line":16,"text":"movzx eax, byte [rsi + rcx]",
      "message":"this access can leave `src`",
      "region":"src","offset":1,"size":1,"bytes":1,
@@ -213,10 +237,11 @@ One JSON object. Same input, same output. No timings or paths unless asked.
      "repairs":[{"edits":[{"line":13,"from":"inv rcx <= n","to":"inv rcx < n"},
                           {"line":20,"from":"jbe @next","to":"jb @next"}],"checked":true}]}]}],
  "trusted":[],
- "assumed":["instruction-model","encoder","checker","solver","caller-regions-valid","no-concurrent-writes","stack-available"]}
+ "assumed":["instruction-model","encoder","checker","solver","caller-regions-valid","no-concurrent-writes","stack-available","headers-unlogged"]}
 ```
 
-- `ok` is true only when every block is L2 with no errors and the text is canonical. `level` is `null`, `"L0"` or `"L2"`. `contract` is `strong`, `weak`, `undefined`, `vacuous` or `unknown`.
+- `ok` is true only when every block is L2 with no errors and the text is canonical. `level` is `null`, `"L0"`, `"L1"` or `"L2"`. `contract` is `strong`, `weak`, `undefined`, `vacuous` or `unknown`.
+- `tests` is like `{"seed":1,"passed":227}`, plus `failed` with an input if one broke the contract, and `unfinished` if some runs hit the step limit. `mutants` holds the counts of check 4. Both are `null` if the block did not get that far.
 - Problems with the file itself are in a top-level `errors` list. With `E-CANON`, the field `canonical` holds the text to use instead.
 - If a block fails L0, only its L0 errors and contract errors are shown.
 - `example.kind` is `run` when executing the block on that input really fails, or `step` when the solver only found a loop state that your `inv` lines allow. A `step` usually means a missing `inv`. The tool looks for the smallest `run` first.
@@ -237,11 +262,12 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-CALL` | callee requirement not met | check sizes before the call |
 | `E-GIVE` | contract not met at a `ret` | fix code, or strengthen `inv` |
 | `E-UNKNOWN` | solver budget ran out | simplify, or add an `inv` |
-| `E-STALE` `E-STALE-DEP` | changed since you read it | re-read, redo |
-| `E-LATER` | valid Tenon that this build does not support | do without it |
+| `E-STALE` `E-STALE-DEP` | changed since you read it | redo your change on the returned text |
+| `E-APPROVAL` | header change that another agent has not approved | keep the header, or propose with `--why` |
+| `E-LOG` `E-FILE` | the approval log is damaged; a file cannot be read or written | restore the log from version control |
 | `E-INTERNAL` | Tenon's own checks disagree | a Tenon bug; report it |
 | `E-TRUSTED` | trusted block without approval | request review |
-| `C-VACUOUS` `C-UNDEF` `C-WEAK` `C-MUTANT` | contract checks, section 7 | propose a header change |
+| `C-VACUOUS` `C-UNDEF` `C-WEAK` `C-MUTANT` `C-CHALLENGED` | contract checks, section 7 | propose a header change |
 
 ## 12. More examples
 
