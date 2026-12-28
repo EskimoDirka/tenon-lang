@@ -9,7 +9,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
-| No issuer key exists yet, so nothing can be approved | 3: the issuer makes its key and `programs/tenon.trust` is added in its own commit |
 | If the issuer's machine is reset, its key is lost (D33) | 4: a way to name a new issuer without starting the logs again |
 | Agents on one machine can read each other's key files (D33) | Accepted, with a rule: one key per machine or session, never per helper agent |
 | `tenon.trust` can be replaced together with a new log. Reports then show a different `issuer`, but no tool compares it (D33) | 4: CI compares the issuer and the logs with `main` |
@@ -55,5 +54,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Mutation testing missed the weak copy contract | One-result proof (D11), then changed results (D24). Test: `weak_copy_contract_is_refused` |
 | Trusted code and programs could change in one commit (D12) | `tools/check-commits.py` (D30). Test: `tests/check-commits.sh` |
 | One agent could approve its own contract change under a second name (D27) | Signed logs (D33). Test: `a_second_name_does_not_help` |
+| No issuer key existed, so nothing could be approved (D33) | `programs/tenon.trust`. Test: `programs_have_an_issuer` |
+| A new program in a linked folder could start with an unsigned log, which was then refused | Test: `linked_folders_have_one_issuer` |
 | A proven block without approval claimed L1 although its tests had not finished | Test: `long_loops_can_still_be_proven` |
 | An approver could not see the first block of a new file | Test: `loose_is_strong_only_with_approval` |
