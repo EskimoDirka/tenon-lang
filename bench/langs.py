@@ -63,9 +63,13 @@ class Lang:
         return False, "an example of the task fails: " + json.dumps(readable(bad))
 
     def judge(self, task, d):
-        ok, out = self.check(task, d)
+        # C and Rust run the examples inside their own check, and say so with a third value:
+        # a wrong result there is the examples' catch, not the language's.
+        ok, out, *examples = self.check(task, d)
         r = {"tool_ok": ok, "examples_ok": None, "output": out}
-        if ok:
+        if examples == [False]:
+            r["examples_ok"] = False
+        elif ok:
             r["examples_ok"], text = self.examples(task, d)
             r["output"] = (out + "\n" + text).strip()
         return r
@@ -78,6 +82,8 @@ def readable(x):
 
 
 # ---- Tenon
+
+WRONG_RESULT = 3  # exit code of an examples program whose results are wrong; crashes give others
 
 REGS = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 LOW = {"rdi": "dil", "rsi": "sil", "rdx": "dl", "rcx": "cl", "r8": "r8b", "r9": "r9b"}
@@ -323,7 +329,7 @@ class C(Lang):
                     lines.append(f'    same({i}, "{p.name}", {p.name}, {c_bytes(after.get(p.name, c[p.name]))}, {len(c[p.name])});')
                     lines.append(f"    free({p.name});")
             lines.append("  }")
-        lines += ["  return bad;", "}"]
+        lines += [f"  return bad ? {WRONG_RESULT} : 0;", "}"]
         (d / "examples.c").write_text("\n".join(lines) + "\n")
         san = ["-g", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         code, out = sh(["gcc", *self.WARN, *san, "-c", self.file, "-o", "solution.o"], d)
@@ -333,7 +339,8 @@ class C(Lang):
         if code:
             return False, (out + "\n" + more).strip()
         code, more = sh(["./examples"], d, 20)
-        return code == 0, "\n".join(x for x in (out, more, "" if code else "compiled; sanitizers found nothing") if x)
+        text = "\n".join(x for x in (out, more, "" if code else "compiled; sanitizers found nothing") if x)
+        return (True, text, False) if code == WRONG_RESULT else (code == 0, text)
 
     def build(self, task, d):
         code, _ = sh(["gcc", "-std=c11", "-O2", "-shared", "-fPIC", self.file, "-o", "solution.so"], d)
@@ -400,13 +407,14 @@ class Rust(Lang):
                 p = next(p for p in task.params if p.name == k)
                 lines.append(f'        if {k} != {rust_values(p, v)} {{ bad = true; println!("example {i}: {k} afterwards is {{{k}:?}}"); }}')
             lines.append("    }")
-        lines += ["    std::process::exit(bad as i32);", "}"]
+        lines += ["    std::process::exit(if bad { %d } else { 0 });" % WRONG_RESULT, "}"]
         (d / "examples.rs").write_text("#![allow(unused)]\n" + "\n".join(lines) + "\n")
         code, more = sh(["rustc", "--edition", "2021", "examples.rs", "--extern", "solution=libsolution.rlib", "-o", "examples"], d)
         if code:
             return False, (out + "\n" + more).strip()
         code, more = sh(["./examples"], d, 20)
-        return code == 0, "\n".join(x for x in (out, more, "" if code else "compiled") if x)
+        text = "\n".join(x for x in (out, more, "" if code else "compiled") if x)
+        return (True, text, False) if code == WRONG_RESULT else (code == 0, text)
 
     def build(self, task, d):
         code, _ = self.rlib(d, "-O")

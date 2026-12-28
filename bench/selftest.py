@@ -30,12 +30,13 @@ WRONG = [
     ("zero", "insert_byte", "77 20 ", "73 20 ", "hidden"),
     ("zero", "insert_byte", "73 25 ", "72 25 ", "tool"),
     ("c", "insert_byte", "len >= cap", "len > cap", "tool"),
+    ("c", "add192", "return ", "return 2 + ", "examples"),
     ("c", "insert_byte", "pos > len", "pos > cap", "hidden"),
     ("c", "two_fields", "x + y + 2 != n", "x + y + 2 > n", "hidden"),
     ("c", "two_fields", "n < 2 || ", "", "hidden"),
     ("c", "add192", "(s < a[i]) | (t < s)", "s < a[i]", "hidden"),
     ("rust", "insert_byte", "|| pos > len", "", "hidden"),
-    ("rust", "add192", "c >>= 64", "c = 0", "tool"),
+    ("rust", "add192", "c >>= 64", "c = 0", "examples"),
     ("rust", "two_fields", "pub fn", "pub unsafe fn", "tool"),
 ]
 
