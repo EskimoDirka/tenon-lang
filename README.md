@@ -4,7 +4,8 @@ A typed, verified x86-64 assembly language written by agents, for agents. Status
 
 The name: a tenon is the part of a wood joint cut to fit its slot exactly, so the joint holds without nails. That suits a language where code has to fit its contract before it builds.
 
-- [SPEC.md](SPEC.md): the language reference and source of truth
+- [REFERENCE.md](REFERENCE.md): the short reference that agents start with, printed by `tenon help`
+- [SPEC.md](SPEC.md): every rule, and the source of truth
 - [DECISIONS.md](DECISIONS.md): what was chosen, why, and what is trusted
 - [GAPS.md](GAPS.md): known gaps, each with its fix or the reason it is accepted
 - [bench/](bench/README.md): the agent benchmark, and [its two pilots](evidence/milestone4/README.md)

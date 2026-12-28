@@ -31,9 +31,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A contract with a running total or a recurrence is not shown to allow one result: that needs induction | 5, if real routines hit it |
 | Contracts cannot say "some element", sum or fold a buffer, or use XOR, bit operations, division or remainder. So checksums, and "the buffers differ", cannot be specified | 5: decide which to add, from real routines |
 | A block write into a ring buffer that wraps around was not proven in six formulations; the solver ran out of its budget | 5 |
-| `forall i in pos..len: buf[i + 1] == old buf[i]` is not shown to allow one result, although the same rule written with `buf[i]` is. Strong agents lost a try to this `C-WEAK` twice on `insert_byte` and twice on `insert_sorted` | 4: fix it, or say it in the reference and the error, before the full benchmark |
-| Correct, proven code is refused when it is not in the canonical spelling, and must be sent again in full. This was 6 of 13 refused submissions in the second pilot (D43) | 4: let an agent take the canonical text without sending it again |
-| A loop fact with a subtraction, such as `forall i in pos..len - k`, is refused with `E-UNKNOWN` when the checker cannot show that it does not wrap, also where the code is right (D43) | 4: say in the error how to write it without the subtraction |
+| A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
 | A move between overlapping ranges was not proven: the solver ran out of its budget in every form, also with one direction only | 5 |
 | A result returned through memory (`at[0]`, `size[0]`) beside a changed buffer was not shown to allow one result | 5: until then, return results in registers |
 | Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof. With bytes it takes 6 s | 5 |
@@ -52,7 +50,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 |---|---|
 | All 82 pilot runs were right in every language, also on harder tasks, so success cannot rank the languages (D42, D43) | 4: compare tokens and tries, and add tasks that Tenon was not tuned on |
 | Error reports: 18 refused submissions so far, all fixed within two more tries | 4: more in the full benchmark |
-| Both references were chosen by us, and their length explains most of the token gap with Zero (D43) | 4: shorten both with the same care |
+| Both references were chosen by us, and their length explains most of the token gap with Zero (D43) | 4: Tenon's is cut (D44); Zero's gets the same care before the full comparison |
 | Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 4: exact counts with `bench/run.py` |
 | The tasks leave out what Tenon cannot specify, which favours Tenon (D42) | 4: say so with every result, and count such tasks as failures in the harder set |
 | Zero was measured without its experimental prover (D42) | 4: add it if the comparison is close |
@@ -67,6 +65,10 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| `forall i in pos..len: buf[i + 1] == old buf[i]` was not shown to allow one result | D44. Test: `shifted_elements_count_as_fixed` |
+| Proven code in another spelling had to be sent again in full (6 of 13 refusals in the second pilot) | `tenon fmt` (D44). Test: `another_spelling_is_rewritten_not_refused` |
+| A loop fact with a subtraction used up the solver's budget beside facts about memory | D44. Test: `numbers_are_decided_without_memory` |
+| The checker could crash instead of reporting an error, because a stored solver answer lacked its values | Test: `numbers_are_still_checked_beside_memory` |
 | Mutation testing missed the weak copy contract | One-result proof (D11), then changed results (D24). Test: `weak_copy_contract_is_refused` |
 | Trusted code and programs could change in one commit (D12) | `tools/check-commits.py` (D30). Test: `tests/check-commits.sh` |
 | One agent could approve its own contract change under a second name (D27) | Signed logs (D33). Test: `a_second_name_does_not_help` |

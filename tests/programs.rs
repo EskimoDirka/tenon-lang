@@ -120,6 +120,45 @@ fn one_byte_too_far_is_rejected_and_really_crashes() {
     assert_eq!(codes(&c), [("E-INV", 13)]);
 }
 
+/// `insert` writes `d[i + 1]` or `d[i]`: the same rule, and both fix one result. `gap` leaves an element out.
+#[test]
+fn shifted_elements_count_as_fixed() {
+    let head = "block insert\n  in rdi = d: &mut [u8; 8]\n  in cl = v: u8\n  clobber rax\n  stack 0\n  give d[0] == v\n";
+    let body = "{\n  mov rax, qword [rdi]\n  shl rax, 8\n  mov al, cl\n  mov qword [rdi], rax\n  ret\n}\n";
+    let head = head.replace("clobber rax", "clobber rax, flags");
+    for (rule, want) in [
+        ("give forall i in 0..7: d[i + 1] == old d[i]", None),
+        ("give forall i in 1..8: d[i] == old d[i - 1]", None),
+        ("give forall i in 0..6: d[i + 1] == old d[i]", Some("C-WEAK")),
+        ("give forall i in 1..7: d[i + 1] == old d[i]", Some("C-WEAK")),
+    ] {
+        let c = check(&format!("{head}  {rule}\n{body}"));
+        assert_eq!(codes(&c).first().map(|x| x.0), want, "{rule}: {}", c.json);
+    }
+}
+
+/// Whether `len - k` wraps does not depend on memory, so facts about memory may not use up the budget.
+#[test]
+fn numbers_are_still_checked_beside_memory() {
+    let head = "block f\n  in rdi = d: &mut [u8; n]\n  in rsi = n: u64\n  clobber none\n  stack 0\n  give forall i in 0..n: d[i] == old d[i]\n";
+    for (line, want) in [("n + 1 > n", Some("C-UNDEF")), ("n <= MAX - 1 => n + 1 > n", None)] {
+        let c = check(&format!("{head}  give {line}\n{{\n  ret\n}}\n"));
+        assert_eq!(codes(&c).last().map(|x| x.0), want, "{line}: {}", c.json);
+        // The question is asked without and with memory facts. The answer must still carry its values.
+        assert!(want.is_none() || !c.json.to_string().contains(r#""in":{}"#), "{}", c.json);
+    }
+    // The same for a claim at a loop head. This once stopped the checker.
+    let body = "{\n  xor eax, eax\n  test rsi, rsi\n  je @end\nloop @l\n  inv rax < n\n  inv forall i in 0..n: d[i] == old d[i]\n  inv rax + n >= n\n  dec n - rax\n  add rax, 1\n  cmp rax, rsi\n  jb @l\n@end:\n  ret\n}\n";
+    let c = check(&(head.replace("clobber none", "clobber rax, flags") + body));
+    assert!(codes(&c).iter().any(|x| x.0 == "C-UNDEF" && x.1 == 14), "{}", c.json);
+}
+
+#[test]
+fn numbers_are_decided_without_memory() {
+    let c = check(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/close_gap.tn")).unwrap());
+    assert!(c.ok, "{}", c.json);
+}
+
 #[test]
 fn weak_copy_contract_is_refused() {
     let c = check(&sample("copy_into_weak"));
@@ -325,7 +364,7 @@ fn one_canonical_form() {
         assert!(j.contains("E-CANON") || j.contains("E-PARSE"), "{j}");
     }
     let c = check(&good.replace("add rcx, 1", "add  rcx,1"));
-    assert!(c.json.to_string().contains(&tenon::json::s(good.clone()).to_string()), "returns the canonical text");
+    assert!(c.json.to_string().contains(r#""respelled":[{"line":18,"from":"add  rcx,1","to":"add rcx, 1"}]"#), "{}", c.json);
     // Printing and parsing again changes nothing.
     for n in ["copy", "find_byte", "copy_into_strong", "swap_words", "fill"] {
         assert_eq!(print(&parse(&sample(n)).unwrap()), sample(n));
@@ -431,4 +470,41 @@ fn spec_examples() {
     let r = &check(programs[3]);
     let real = r.json.to_string().replace(&r.reports[0].crev, "<16 hex>").replace(&r.reports[0].rev, "<16 hex>");
     assert_eq!(shown.lines().map(str::trim).collect::<String>(), real);
+}
+
+/// The short reference that agents start with is short, names every instruction, and its program passes.
+#[test]
+fn short_reference() {
+    let short = tenon::help::help("").unwrap();
+    assert!(short.len() < 8000, "{} bytes", short.len());
+    let programs: Vec<&str> = short.split("```tenon\n").skip(1).map(|p| p.split("```").next().unwrap()).collect();
+    assert_eq!(programs, [sample("find_byte")]);
+    let table = tenon::help::help("4").unwrap();
+    let names: Vec<&str> = table
+        .lines()
+        .filter(|l| l.starts_with("| `"))
+        .flat_map(|l| l.split('|').nth(1).unwrap().split('`').skip(1).step_by(2))
+        .collect();
+    assert_eq!(names.len(), 41);
+    for n in names {
+        assert!(short.contains(&format!("`{n}`")), "{n}");
+    }
+}
+
+#[test]
+fn help_explains_every_code() {
+    // Every code that the source can report has a row in SPEC.md, or at least a sentence.
+    let mut seen = 0;
+    for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+        let src = std::fs::read_to_string(f.unwrap().path()).unwrap();
+        for code in src.split('"').filter(|w| (w.starts_with("E-") || w.starts_with("C-")) && w.len() > 2 && w.bytes().all(|b| b.is_ascii_uppercase() || b == b'-')) {
+            assert!(tenon::help::help(code).is_some(), "{code}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 30);
+    assert!(tenon::help::help("9").unwrap().starts_with("## 9. Editing"));
+    for no in ["99", "E-NONE", "rax", "E-"] {
+        assert!(tenon::help::help(no).is_none(), "{no}");
+    }
 }

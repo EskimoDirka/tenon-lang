@@ -118,7 +118,7 @@ impl Open {
             Ok(src) => {
                 let b = parse(&src).map_err(|d| Diag { msg: format!("in the file: {}", d.msg), ..d })?;
                 if print(&b) != src {
-                    return no("E-CANON", "the file was edited by hand and is not canonical; `tenon check` shows the text to use");
+                    return no("E-CANON", "the file was edited by hand and is not canonical; run `tenon fmt` on it first");
                 }
                 b
             }
@@ -169,19 +169,58 @@ impl Open {
     }
     fn save(&mut self) -> Result<(), Refusal> {
         self.save_log()?;
-        let name = self.file.file_name().unwrap_or_default().to_string_lossy();
-        let tmp = self.file.with_file_name(format!(".{name}.tmp"));
-        let write = || {
-            let mut f = File::create(&tmp)?;
-            f.write_all(print(&self.blocks).as_bytes())?;
-            if let Ok(m) = std::fs::metadata(&self.file) {
-                f.set_permissions(m.permissions())?;
-            }
-            f.sync_all()?;
-            std::fs::rename(&tmp, &self.file)
-        };
-        io(write(), &self.file)
+        swap_in(&self.file, &print(&self.blocks))
     }
+}
+/// Replace the whole file in one step.
+fn swap_in(file: &Path, text: &str) -> Result<(), Refusal> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = file.with_file_name(format!(".{name}.tmp"));
+    let write = || {
+        let mut f = File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        if let Ok(m) = std::fs::metadata(file) {
+            f.set_permissions(m.permissions())?;
+        }
+        f.sync_all()?;
+        std::fs::rename(&tmp, file)
+    };
+    io(write(), file)
+}
+
+/// The lines that differ, if the two texts have the same number of lines.
+pub fn respelled(from: &str, to: &str) -> J {
+    if from.lines().count() != to.lines().count() {
+        return J::Arr(vec![]);
+    }
+    let pairs = from.lines().zip(to.lines()).enumerate().filter(|(_, (a, b))| a != b);
+    let line = |(n, (a, b)): (usize, (&str, &str))| obj(vec![("line", J::Num(n as u64 + 1)), ("from", s(a.trim())), ("to", s(b.trim()))]);
+    J::Arr(pairs.map(line).collect())
+}
+
+/// Give a file its canonical spelling. The program stays the same, so the log
+/// has nothing to record.
+pub fn fmt(file: &Path) -> Result<Vec<(&'static str, J)>, Refusal> {
+    let file = io(keys::real_path(file), file)?;
+    let at = log_path(&file);
+    // With a log, nobody may edit in the meantime.
+    let log = match OpenOptions::new().read(true).append(true).open(&at) {
+        Ok(f) => Some(f),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return io(Err(e), &at),
+    };
+    if let Some(f) = &log {
+        lock(f, libc::LOCK_EX, &at)?;
+    }
+    let src = io(std::fs::read_to_string(&file), &file)?;
+    let want = print(&parse(&src)?);
+    if print(&parse(&want)?) != want {
+        return no("E-INTERNAL", "the canonical text is not stable; nothing was written");
+    }
+    if want != src {
+        swap_in(&file, &want)?;
+    }
+    Ok(vec![("changed", J::Bool(want != src)), ("respelled", respelled(&src, &want))])
 }
 
 /// What a change did. `text` is the block to check, if there is one.
@@ -245,7 +284,10 @@ fn one_block(id: &str, text: &str) -> Result<Block, Refusal> {
 
 /// Replace a block, or add one when `base` is `new`.
 pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, text: &str) -> Result<Done, Refusal> {
+    // The canonical spelling is what gets stored. Reading that again checks that it is stable.
+    let (given, text) = (text, &print(&parse(text)?)[..]);
     let new = one_block(id, text)?;
+    let respelled = (given != text).then_some(("respelled", J::Bool(true)));
     let mut o = Open::new(file)?;
     let at = match base {
         "new" if o.blocks.iter().any(|b| b.name == id) => {
@@ -264,7 +306,7 @@ pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, t
         let act = Act::Propose { id: id.into(), base: base.into(), header, text: text.into() };
         o.note(by, why, act)?;
         o.save_log()?;
-        let kv = waiting(&o.log);
+        let kv = waiting(&o.log).into_iter().chain(respelled).collect();
         put(&mut o.blocks, new);
         return Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, new_header });
     }
@@ -274,7 +316,8 @@ pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, t
     }
     put(&mut o.blocks, new);
     o.save()?;
-    Ok(Done { kv: vec![("applied", J::Bool(true))], text: Some(text.into()), log: o.log, all: o.blocks, new_header })
+    let kv = [("applied", J::Bool(true))].into_iter().chain(respelled).collect();
+    Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, new_header })
 }
 
 /// Propose to take a block out.

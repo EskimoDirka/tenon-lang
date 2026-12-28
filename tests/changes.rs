@@ -249,7 +249,6 @@ fn stale_edits_fail_and_return_the_text() {
         ("edit gone --as ann --base 0123", sample("copy").replace("block copy", "block gone"), "E-STALE"),
         ("edit copy --as ann --base new", sample("find_byte"), "E-PARSE"),
         ("edit copy --as ann --base new", two(), "E-PARSE"),
-        ("edit copy --as ann --base new", v2.replace("rcx, 1", "rcx,1"), "E-CANON"),
     ] {
         let before = d.src();
         let (x, j) = d.tenon(args, &text);
@@ -260,6 +259,31 @@ fn stale_edits_fail_and_return_the_text() {
     let bad = v2.replace("jb @next", "jbe @next");
     let (x, j) = d.tenon(&format!("edit copy --as ann --base {}", d.rev("copy")), &bad);
     assert!(x == 1 && has(&j, "\"applied\":true") && has(&j, "E-INV"), "{j}");
+}
+
+#[test]
+fn another_spelling_is_rewritten_not_refused() {
+    let odd = sample("copy").replace("add rcx, 1", "add  rcx,0x1");
+    let d = Dir::new("spelling", &odd);
+    // `check` refuses it and says what to write; `edit` wants a canonical file.
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 1 && has(&j, "E-CANON") && has(&j, "\"level\":\"L2\""), "{j}");
+    let (x, j) = d.tenon("edit copy --as ann --base new", &odd);
+    assert!(x == 1 && has(&j, "E-CANON"), "{j}");
+    let (x, j) = d.tenon("fmt", "");
+    assert!(x == 0 && has(&j, "\"changed\":true") && has(&j, "\"to\":\"add rcx, 1\""), "{j}");
+    assert_eq!(d.src(), sample("copy"));
+    let (x, j) = d.tenon("fmt", "");
+    assert!(x == 0 && has(&j, "\"changed\":false"), "{j}");
+    // An edit in another spelling stores the canonical one.
+    let (x, j) = d.tenon(&format!("edit copy --as ann --base {}", d.rev("copy")), &odd);
+    assert!(x == 0 && has(&j, "\"applied\":true") && has(&j, "\"respelled\":true"), "{j}");
+    assert_eq!(d.src(), sample("copy"));
+    // What does not parse is left alone.
+    let bad = odd.replace("  ret\n", "  return\n");
+    std::fs::write(d.file(), &bad).unwrap();
+    let (x, _) = d.tenon("fmt", "");
+    assert_eq!((x, d.src()), (1, bad));
 }
 
 #[test]

@@ -38,7 +38,8 @@ impl Drop for Proc {
 pub struct Solver {
     path: String,
     proc: Option<Proc>,
-    seen: HashMap<String, Verdict>,
+    /// By question and by the values asked for, which an answer carries.
+    seen: HashMap<(String, Vec<String>), Verdict>,
     pub queries: usize,
     pub time: Duration,
     /// Changes the solver's choices, not what counts as a proof. For tests of how steady proofs are.
@@ -133,14 +134,15 @@ impl Solver {
             let set = format!("(reset)\n(set-option :smt.random_seed {n})\n(set-option :sat.random_seed {n})\n");
             text = text.replacen("(reset)\n", &set, 1);
         }
-        if let Some(v) = self.seen.get(&text) {
+        let key = (text, names);
+        if let Some(v) = self.seen.get(&key) {
             return v.clone();
         }
         let t = Instant::now();
         self.queries += 1;
-        let v = self.ask(&text, &names);
+        let v = self.ask(&key.0, &key.1);
         self.time += t.elapsed();
-        self.seen.insert(text, v.clone());
+        self.seen.insert(key, v.clone());
         v
     }
     fn ask(&mut self, text: &str, names: &[String]) -> Verdict {
@@ -176,6 +178,31 @@ impl Solver {
     /// Do the facts imply the goal? Facts with `forall` are used only at the
     /// indexes in play, which can miss a proof but never invent one.
     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        self.prove_at(facts, l0, goal, cands, show, false)
+    }
+
+    /// `prove`, but a goal about numbers alone is first tried without the facts
+    /// about memory, which can use up the budget. Fewer facts never prove more.
+    pub fn prove_numbers(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        let apart = !l0 && !reads_memory(goal.m) && facts.iter().any(|f| f.mem);
+        if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {
+            return Verdict::Proved;
+        }
+        self.prove(facts, l0, goal, cands, show)
+    }
+
+    /// `prove`, and if that fails, once more with facts such as
+    /// `buf[i + 1] == old buf[i]` also used where they speak of the goal's elements.
+    pub fn prove_shifted(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> Verdict {
+        let v = self.prove(facts, false, goal, cands, &[]);
+        let again = v != Verdict::Proved && facts.iter().any(|f| !shifts(&f.f).is_empty());
+        if again && self.prove_at(facts, false, goal, cands, &[], true) == Verdict::Proved {
+            return Verdict::Proved;
+        }
+        v
+    }
+
+    fn prove_at(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T], shifted: bool) -> Verdict {
         let fresh: Vec<T> = goal.vars.iter().map(|_| var(64)).collect();
         let g = goal.at(&fresh);
         if as_bool(g.m) == Some(true) {
@@ -197,7 +224,9 @@ impl Solver {
             let mut met = vec![];
             for f in &facts {
                 let mut here = at.clone();
-                for t in f.views.iter().flat_map(|v| at.iter().map(|t| v.inward(*t))) {
+                let moved = if shifted { shifts(&f.f) } else { vec![] };
+                let moved = moved.iter().flat_map(|k| fresh.iter().map(|t| sub(*t, *k)));
+                for t in f.views.iter().flat_map(|v| at.iter().map(|t| v.inward(*t))).chain(moved) {
                     if !here.contains(&t) {
                         here.push(t);
                     }
@@ -222,6 +251,19 @@ impl Solver {
         asserts.push(not(g.m));
         self.sat(&asserts, show)
     }
+}
+
+/// For a formula with one variable `i`: the `k` of each element index `i + k`, except 0.
+fn shifts(f: &Formula) -> Vec<T> {
+    let [i] = f.vars[..] else { return vec![] };
+    let mut out = vec![];
+    for ix in &f.idx {
+        let k = subst(*ix, &mut HashMap::from([(i, b64(0))]));
+        if as_const(k) != Some(0) && add(i, k) == *ix && !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
 }
 
 fn tuples(at: &[T], n: usize) -> Vec<Vec<T>> {
