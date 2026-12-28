@@ -1,0 +1,25 @@
+0000: 4c 8b 06                ; mov r8,QWORD PTR [rsi]
+0003: 31 c0                   ; xor eax,eax
+0005: 31 c9                   ; xor ecx,ecx
+0007: 4c 03 02                ; add r8,QWORD PTR [rdx]
+000a: 73 05                   ; jae 0x11
+000c: b9 01 00 00 00          ; mov ecx,0x1
+0011: 4c 8b 4e 08             ; mov r9,QWORD PTR [rsi+0x8]
+0015: 49 01 c9                ; add r9,rcx
+0018: b9 00 00 00 00          ; mov ecx,0x0
+001d: 73 05                   ; jae 0x24
+001f: b9 01 00 00 00          ; mov ecx,0x1
+0024: 4c 03 4a 08             ; add r9,QWORD PTR [rdx+0x8]
+0028: 73 05                   ; jae 0x2f
+002a: b9 01 00 00 00          ; mov ecx,0x1
+002f: 4c 8b 56 10             ; mov r10,QWORD PTR [rsi+0x10]
+0033: 49 01 ca                ; add r10,rcx
+0036: 73 05                   ; jae 0x3d
+0038: b8 01 00 00 00          ; mov eax,0x1
+003d: 4c 03 52 10             ; add r10,QWORD PTR [rdx+0x10]
+0041: 73 05                   ; jae 0x48
+0043: b8 01 00 00 00          ; mov eax,0x1
+0048: 4c 89 07                ; mov QWORD PTR [rdi],r8
+004b: 4c 89 4f 08             ; mov QWORD PTR [rdi+0x8],r9
+004f: 4c 89 57 10             ; mov QWORD PTR [rdi+0x10],r10
+0053: c3                      ; ret

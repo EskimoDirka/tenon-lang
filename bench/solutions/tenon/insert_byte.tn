@@ -1,0 +1,44 @@
+block insert_byte
+  in rdi = buf: &mut [u8; cap]
+  in rsi = cap: u64
+  in rdx = len: u64
+  in rcx = pos: u64
+  in r8b = v: u8
+  out rax = r: u64
+  clobber rdx, r9, flags
+  stack 0
+  def ok = len < cap && pos <= len
+  give ok => r == len + 1
+  give ok => forall i in 0..pos: buf[i] == old buf[i]
+  give ok => buf[pos] == v
+  give ok => forall i in pos + 1..len + 1: buf[i] == old buf[i - 1]
+  give ok => forall i in len + 1..cap: buf[i] == old buf[i]
+  give !ok => r == MAX
+  give !ok => forall i in 0..cap: buf[i] == old buf[i]
+{
+  cmp rdx, rsi
+  jae @bad
+  cmp rcx, rdx
+  ja @bad
+  lea rax, [rdx + 1]
+  cmp rdx, rcx
+  je @put
+loop @next
+  inv rdx > pos
+  inv rdx <= len
+  inv forall i in 0..rdx + 1: buf[i] == old buf[i]
+  inv forall i in rdx + 1..len + 1: buf[i] == old buf[i - 1]
+  inv forall i in len + 1..cap: buf[i] == old buf[i]
+  dec rdx
+  sub rdx, 1
+  movzx r9d, byte [rdi + rdx]
+  mov byte [rdi + rdx + 1], r9b
+  cmp rdx, rcx
+  ja @next
+@put:
+  mov byte [rdi + rcx], r8b
+  ret
+@bad:
+  mov rax, -1
+  ret
+}

@@ -1,0 +1,27 @@
+block pack_pairs
+  in rdi = dst: &mut [u64; n]
+  in rsi = a: &[u8; n]
+  in rdx = b: &[u8; n]
+  in rcx = n: u64
+  clobber rax, r8, r9, flags
+  stack 0
+  give forall i in 0..n: dst[i] == 256 * a[i] + b[i]
+{
+  xor eax, eax
+  test rcx, rcx
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: dst[i] == 256 * a[i] + b[i]
+  dec n - rax
+  movzx r8d, byte [rsi + rax]
+  shl r8, 8
+  movzx r9d, byte [rdx + rax]
+  add r8, r9
+  mov qword [rdi + rax*8], r8
+  add rax, 1
+  cmp rax, rcx
+  jb @next
+@done:
+  ret
+}

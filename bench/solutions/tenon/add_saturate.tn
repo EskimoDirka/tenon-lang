@@ -1,0 +1,42 @@
+block add_saturate
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  out rax = r: u64
+  clobber rcx, r8, r9, flags
+  stack 0
+  give r <= n
+  give r < n => old dst[r] + src[r] > 255
+  give forall i in 0..r: old dst[i] + src[i] <= 255
+  give forall i in 0..n: old dst[i] + src[i] <= 255 => dst[i] == old dst[i] + src[i]
+  give forall i in 0..n: old dst[i] + src[i] > 255 => dst[i] == 255
+{
+  mov rax, rdx
+  xor ecx, ecx
+  test rdx, rdx
+  je @done
+loop @next
+  inv rcx < n
+  inv rax == n || rax < rcx
+  inv rax < n => old dst[rax] + src[rax] > 255
+  inv forall i in 0..rcx: i < rax => old dst[i] + src[i] <= 255
+  inv forall i in 0..rcx: old dst[i] + src[i] <= 255 => dst[i] == old dst[i] + src[i]
+  inv forall i in 0..rcx: old dst[i] + src[i] > 255 => dst[i] == 255
+  inv forall i in rcx..n: dst[i] == old dst[i]
+  dec n - rcx
+  movzx r8d, byte [rdi + rcx]
+  movzx r9d, byte [rsi + rcx]
+  add r8, r9
+  cmp r8, 255
+  jbe @store
+  mov r8d, 255
+  cmp rax, rdx
+  cmove rax, rcx
+@store:
+  mov byte [rdi + rcx], r8b
+  add rcx, 1
+  cmp rcx, rdx
+  jb @next
+@done:
+  ret
+}
