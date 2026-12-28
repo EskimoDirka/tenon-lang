@@ -1,0 +1,13 @@
+block swap_words
+  in rdi = a: &mut [u32; 2]
+  clobber rax, rcx
+  stack 0
+  give a[0] == old a[1]
+  give a[1] == old a[0]
+{
+  mov eax, dword [rdi]
+  mov ecx, dword [rdi + 4]
+  mov dword [rdi], ecx
+  mov dword [rdi + 4], eax
+  ret
+}

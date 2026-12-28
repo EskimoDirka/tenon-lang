@@ -1,0 +1,285 @@
+//! Runs a block on concrete inputs, checking every contract line as it goes.
+//! Used to confirm counterexamples and to cross-check accepted blocks.
+use crate::contract::*;
+use crate::flow::{target, Flow};
+use crate::model;
+use crate::syntax::*;
+use crate::term::{as_bool, as_const, b64, bv, zx};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Input {
+    /// One per integer `in` line, in order.
+    pub ints: Vec<(String, u64)>,
+    /// One per region, in order.
+    pub mem: Vec<Vec<u8>>,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum V {
+    Int(u64),
+    Ptr(usize, u64),
+}
+#[derive(Clone, Debug)]
+pub struct Fail {
+    pub code: &'static str,
+    pub line: usize,
+    pub regs: [V; 16],
+    /// Region, offset and size of a bad access.
+    pub access: Option<(usize, u64, u8)>,
+}
+#[derive(Clone, Debug)]
+pub struct Done {
+    pub regs: [V; 16],
+    pub outs: Vec<(String, u64)>,
+    pub mem: Vec<Vec<u8>>,
+}
+
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+}
+
+fn low(v: u64, w: u8) -> u64 {
+    v & crate::term::mask(w)
+}
+fn byte_len(r: &Region, ints: &[(String, u64)]) -> Option<usize> {
+    let n = match &r.len {
+        Len::Num(n) => *n,
+        Len::Name(s) => ints.iter().find(|x| x.0 == *s)?.1,
+    };
+    n.checked_mul(r.elem as u64).filter(|n| *n <= 1 << 20).map(|n| n as usize)
+}
+
+/// `None` if some `need` is false or undefined.
+pub fn allowed(b: &Block, rs: &[Region], i: &Input) -> Option<()> {
+    let ints = |n: &str| i.ints.iter().find(|x| x.0 == n).map(|x| x.1);
+    let w = World { b, regions: rs, ints: &ints, reg: &|_| None, now: &i.mem, entry: &i.mem };
+    b.need.iter().all(|c| w.truth(&c.e) == Some(true)).then_some(())
+}
+
+/// Memory for given integers, or none if a region would be too large.
+pub fn fill(rs: &[Region], ints: &[(String, u64)], rng: &mut Rng, style: u64) -> Option<Vec<Vec<u8>>> {
+    rs.iter()
+        .map(|r| {
+            let n = byte_len(r, ints)?;
+            Some((0..n).map(|_| if style % 2 == 0 { rng.next() % 4 } else { rng.next() % 256 } as u8).collect())
+        })
+        .collect()
+}
+
+/// Small inputs that satisfy every `need`, smallest first. Always the same list.
+pub fn small_inputs(b: &Block) -> Vec<Input> {
+    let rs = regions(b);
+    let names: Vec<(&str, u8)> = b
+        .ins
+        .iter()
+        .filter_map(|x| if let Ty::Int(w) = x.ty { Some((x.name.as_str(), w)) } else { None })
+        .collect();
+    let k = names.len() as u32;
+    let mut rng = Rng(1);
+    let mut picks: Vec<Vec<u64>> = match k {
+        0..=4 => {
+            let m: u64 = [1, 10, 6, 5, 4][k as usize];
+            (0..m.pow(k)).map(|c| (0..k).map(|j| c / m.pow(j) % m).collect()).collect()
+        }
+        _ => (0..300).map(|_| (0..k).map(|_| rng.next() % 5).collect()).collect(),
+    };
+    picks.sort_by_key(|p| p.iter().sum::<u64>());
+    let mut out = vec![];
+    for p in picks {
+        let ints: Vec<(String, u64)> = names.iter().zip(&p).map(|(n, v)| (n.0.to_string(), low(*v, n.1))).collect();
+        for style in 0..3 {
+            let Some(mem) = fill(&rs, &ints, &mut rng, style) else { continue };
+            let i = Input { ints: ints.clone(), mem };
+            if !out.contains(&i) && allowed(b, &rs, &i).is_some() {
+                out.push(i);
+            }
+        }
+    }
+    out
+}
+
+/// Contract lines are re-evaluated on every pass, so cost grows with the square of the size.
+pub fn cheap(i: &Input) -> bool {
+    i.mem.iter().map(|m| m.len()).sum::<usize>() <= 2048
+}
+
+/// Run to `ret` or to the first broken rule. `None`: too many steps.
+pub fn run(b: &Block, flow: &Flow, input: &Input) -> Option<Result<Done, Box<Fail>>> {
+    let rs = regions(b);
+    let mut rng = Rng(input.mem.iter().map(|m| m.len() as u64).sum());
+    let mut start = [V::Int(0); 16].map(|_| V::Int(rng.next()));
+    let (mut p, mut n) = (0, 0);
+    for x in &b.ins {
+        let r = &mut start[x.reg.0 as usize];
+        match (x.ty.clone(), *r) {
+            (Ty::Int(w), V::Int(junk)) => {
+                *r = V::Int(junk & !crate::term::mask(w) | input.ints[n].1);
+                n += 1;
+            }
+            _ => {
+                *r = V::Ptr(p, 0);
+                p += 1;
+            }
+        }
+    }
+    let mut m = Machine { regs: start, mem: input.mem.clone(), flags: None };
+    let mut active: Vec<(usize, u64)> = vec![];
+    let mut i = 0;
+    let fail = |m: &Machine, code, line, access| Some(Err(Box::new(Fail { code, line, regs: m.regs, access })));
+    let steps = 20_000 + 64 * input.mem.iter().map(|m| m.len()).sum::<usize>();
+    for _ in 0..steps {
+        let line = b.body[i].line;
+        active.retain(|a| a.0 <= i && i <= flow.loops[a.0].as_ref().unwrap().end);
+        match &b.body[i].kind {
+            Kind::Label(_) => {}
+            Kind::Jcc(c, l) => {
+                if as_bool(model::taken(*c, m.flags.as_ref()?))? {
+                    i = target(b, l)?;
+                    continue;
+                }
+            }
+            Kind::Ins(x) => {
+                if let Err(a) = m.step(x) {
+                    return fail(&m, "E-BOUNDS", line, Some(a));
+                }
+            }
+            Kind::Loop { inv, dec, .. } => {
+                let ints = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
+                let reg = |r: Reg| m.int(r);
+                let w = World { b, regions: &rs, ints: &ints, reg: &reg, now: &m.mem, entry: &input.mem };
+                for c in inv {
+                    match w.truth(&c.e) {
+                        Some(true) => {}
+                        Some(false) => return fail(&m, "E-INV", c.line, None),
+                        None => return fail(&m, "C-UNDEF", c.line, None),
+                    }
+                }
+                let Some(d) = w.int(&dec.e) else { return fail(&m, "C-UNDEF", dec.line, None) };
+                match active.iter_mut().find(|a| a.0 == i) {
+                    Some(a) if d >= a.1 => return fail(&m, "E-DEC", dec.line, None),
+                    Some(a) => a.1 = d,
+                    None => active.push((i, d)),
+                }
+                m.flags = None;
+            }
+            Kind::Ret => {
+                for r in LISTED {
+                    let out = b.outs.iter().any(|o| o.reg.0 == r);
+                    if !out && !b.clobber.contains(&r) && m.regs[r as usize] != start[r as usize] {
+                        let first = b.body.iter().find(|i| match &i.kind {
+                            Kind::Ins(x) => x.op.writes_dst() && matches!(x.dst, Opnd::Reg((d, _)) if d == r),
+                            _ => false,
+                        });
+                        return fail(&m, "E-CLOBBER", first?.line, None);
+                    }
+                }
+                let outs: Option<Vec<_>> = b.outs.iter().map(|o| Some((o.name.clone(), m.int(o.reg)?))).collect();
+                let outs = outs?;
+                let ints = |n: &str| input.ints.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
+                let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &m.mem, entry: &input.mem };
+                for c in &b.give {
+                    match w.truth(&c.e) {
+                        Some(true) => {}
+                        Some(false) => return fail(&m, "E-GIVE", c.line, None),
+                        None => return fail(&m, "C-UNDEF", c.line, None),
+                    }
+                }
+                return Some(Ok(Done { regs: m.regs, outs, mem: m.mem }));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Registers, flags and region bytes. `step` applies the instruction model.
+pub struct Machine {
+    pub regs: [V; 16],
+    pub mem: Vec<Vec<u8>>,
+    pub flags: Option<model::Flags>,
+}
+type Bad = (usize, u64, u8);
+
+impl Machine {
+    pub fn int(&self, r: Reg) -> Option<u64> {
+        match self.regs[r.0 as usize] {
+            V::Int(v) => Some(low(v, r.1)),
+            V::Ptr(..) => None,
+        }
+    }
+    fn num(&self, r: Reg) -> u64 {
+        self.int(r).expect("flow analysis let a pointer be read as a number")
+    }
+    fn place(&self, m: &Mem) -> Result<(usize, usize), Bad> {
+        let V::Ptr(r, base) = self.regs[m.base as usize] else { panic!("flow analysis let a number be an address") };
+        let index = m.index.map(|(i, s)| (b64(self.num((i, 64))), s));
+        let off = as_const(model::address(b64(base), index, m.disp)).unwrap();
+        let bytes = b64(self.mem[r].len() as u64);
+        if as_bool(model::in_bounds(b64(off), m.size, bytes)) != Some(true) {
+            return Err((r, off, m.size));
+        }
+        Ok((r, off as usize))
+    }
+    fn load(&self, m: &Mem) -> Result<u64, Bad> {
+        let (r, o) = self.place(m)?;
+        Ok(self.mem[r][o..o + m.size as usize].iter().rev().fold(0, |v, b| v << 8 | *b as u64))
+    }
+    fn read(&self, o: &Opnd) -> Result<u64, Bad> {
+        match o {
+            Opnd::Reg(r) => Ok(self.num(*r)),
+            Opnd::Imm(v) => Ok(*v),
+            Opnd::Mem(m) => self.load(m),
+        }
+    }
+    pub fn step(&mut self, x: &Ins) -> Result<(), Bad> {
+        let w = x.width();
+        if let (Opnd::Reg((d, 64)), true) = (x.dst, x.op.writes_dst()) {
+            if let (model::Op::Mov, Opnd::Reg((s, 64))) = (x.op, x.src) {
+                self.regs[d as usize] = self.regs[s as usize];
+                return Ok(());
+            }
+            if let (model::Op::Add, V::Ptr(r, off)) = (x.op, self.regs[d as usize]) {
+                self.regs[d as usize] = V::Ptr(r, off.wrapping_add(self.read(&x.src)?));
+                self.flags = None;
+                return Ok(());
+            }
+        }
+        let zeroing = x.op == model::Op::Xor && x.dst == x.src;
+        let sw = x.src.width().unwrap_or(w);
+        let mut b = bv(sw, if zeroing { 0 } else { self.read(&x.src)? });
+        if x.op == model::Op::Movzx {
+            b = zx(32, b);
+        }
+        let a = match x.op.reads_dst() {
+            true if zeroing => Some(bv(w, 0)),
+            true => Some(bv(w, self.read(&x.dst)?)),
+            false => None,
+        };
+        let (result, flags) = model::exec(x.op, a, b);
+        if flags.is_some() {
+            self.flags = flags;
+        }
+        let Some(v) = result else { return Ok(()) };
+        match x.dst {
+            Opnd::Reg((r, _)) => {
+                let old = match self.regs[r as usize] {
+                    V::Int(o) => o,
+                    V::Ptr(..) => 0x5a5a_5a5a_5a5a_5a5a,
+                };
+                self.regs[r as usize] = V::Int(as_const(model::write_reg(b64(old), v)).unwrap());
+            }
+            Opnd::Mem(m) => {
+                let (r, o) = self.place(&m)?;
+                let bytes = as_const(v).unwrap().to_le_bytes();
+                self.mem[r][o..o + m.size as usize].copy_from_slice(&bytes[..m.size as usize]);
+            }
+            Opnd::Imm(_) => unreachable!(),
+        }
+        Ok(())
+    }
+}

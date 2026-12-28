@@ -1,0 +1,350 @@
+//! Solver terms: hash-consed, so equal structure means equal id.
+//!
+//! TRUSTED. The constructors fold constants and apply a few rewrites. Tests
+//! compare each one with Z3 and with evaluation on random constants.
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct T(u32);
+
+/// Bit-vector widths are 1..=64. `Arr` maps 64-bit byte offsets to bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum N {
+    Bool(bool),
+    Bv(u8, u64),
+    Var(u8, u32),
+    ArrVar(u32),
+    Add(T, T),
+    Sub(T, T),
+    Mul(T, T),
+    And(T, T),
+    Xor(T, T),
+    /// True when the unsigned product does not overflow.
+    MulOk(T, T),
+    Eq(T, T),
+    Ult(T, T),
+    Not(T),
+    Conj(T, T),
+    Disj(T, T),
+    /// Bits hi..=lo.
+    Ext(u8, u8, T),
+    /// First operand is the high part.
+    Cat(T, T),
+    Zx(u8, T),
+    Store(T, T, T),
+    Sel(T, T),
+}
+
+#[derive(Default)]
+struct Arena {
+    nodes: Vec<N>,
+    ids: HashMap<N, T>,
+    vars: u32,
+}
+thread_local!(static A: RefCell<Arena> = RefCell::default());
+
+pub fn node(t: T) -> N {
+    A.with(|a| a.borrow().nodes[t.0 as usize])
+}
+fn mk(n: N) -> T {
+    A.with(|a| {
+        let a = &mut *a.borrow_mut();
+        *a.ids.entry(n).or_insert_with(|| {
+            a.nodes.push(n);
+            T(a.nodes.len() as u32 - 1)
+        })
+    })
+}
+fn next_var() -> u32 {
+    A.with(|a| {
+        let mut a = a.borrow_mut();
+        a.vars += 1;
+        a.vars
+    })
+}
+pub fn var(w: u8) -> T {
+    mk(N::Var(w, next_var()))
+}
+pub fn arr_var() -> T {
+    mk(N::ArrVar(next_var()))
+}
+
+pub fn mask(w: u8) -> u64 {
+    if w >= 64 {
+        u64::MAX
+    } else {
+        (1 << w) - 1
+    }
+}
+pub fn bv(w: u8, v: u64) -> T {
+    mk(N::Bv(w, v & mask(w)))
+}
+pub fn b64(v: u64) -> T {
+    bv(64, v)
+}
+pub fn bool(b: bool) -> T {
+    mk(N::Bool(b))
+}
+pub fn as_const(t: T) -> Option<u64> {
+    if let N::Bv(_, v) = node(t) {
+        Some(v)
+    } else {
+        None
+    }
+}
+pub fn as_bool(t: T) -> Option<bool> {
+    if let N::Bool(b) = node(t) {
+        Some(b)
+    } else {
+        None
+    }
+}
+
+/// Width of a bit-vector term. Panics on booleans and arrays, which is a checker bug.
+pub fn width(t: T) -> u8 {
+    match node(t) {
+        N::Bv(w, _) | N::Var(w, _) | N::Zx(w, _) => w,
+        N::Add(a, _) | N::Sub(a, _) | N::Mul(a, _) | N::And(a, _) | N::Xor(a, _) => width(a),
+        N::Ext(h, l, _) => h - l + 1,
+        N::Cat(a, b) => width(a) + width(b),
+        N::Sel(..) => 8,
+        n => panic!("no width: {n:?}"),
+    }
+}
+fn same(a: T, b: T) -> u8 {
+    let w = width(a);
+    assert_eq!(w, width(b), "width mismatch");
+    w
+}
+
+pub fn add(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x.wrapping_add(y)),
+        (Some(_), None) => add(b, a),
+        (_, Some(0)) => a,
+        (_, Some(y)) => match node(a) {
+            N::Add(p, q) if as_const(q).is_some() => add(p, bv(w, as_const(q).unwrap().wrapping_add(y))),
+            _ => mk(N::Add(a, b)),
+        },
+        _ => mk(N::Add(a, b)),
+    }
+}
+pub fn sub(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x.wrapping_sub(y)),
+        (_, Some(0)) => a,
+        _ if a == b => bv(w, 0),
+        _ => mk(N::Sub(a, b)),
+    }
+}
+pub fn mul(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x.wrapping_mul(y)),
+        _ => mk(N::Mul(a, b)),
+    }
+}
+pub fn mul_ok(a: T, b: T) -> T {
+    assert_eq!(same(a, b), 64);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bool(x.checked_mul(y).is_some()),
+        _ => mk(N::MulOk(a, b)),
+    }
+}
+pub fn and(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x & y),
+        _ if a == b => a,
+        _ => mk(N::And(a, b)),
+    }
+}
+pub fn xor(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x ^ y),
+        _ if a == b => bv(w, 0),
+        _ => mk(N::Xor(a, b)),
+    }
+}
+pub fn eq(a: T, b: T) -> T {
+    same(a, b);
+    if a == b {
+        return bool(true);
+    }
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bool(x == y),
+        (Some(_), None) => eq(b, a),
+        (_, Some(0)) => match node(a) {
+            N::Sub(p, q) => eq(p, q),
+            _ => mk(N::Eq(a, b)),
+        },
+        _ => mk(N::Eq(a, b)),
+    }
+}
+pub fn ult(a: T, b: T) -> T {
+    same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bool(x < y),
+        (_, Some(0)) => bool(false),
+        _ if a == b => bool(false),
+        _ => mk(N::Ult(a, b)),
+    }
+}
+pub fn ule(a: T, b: T) -> T {
+    not(ult(b, a))
+}
+pub fn not(a: T) -> T {
+    match node(a) {
+        N::Bool(b) => bool(!b),
+        N::Not(x) => x,
+        _ => mk(N::Not(a)),
+    }
+}
+pub fn conj(a: T, b: T) -> T {
+    match (as_bool(a), as_bool(b)) {
+        (Some(false), _) | (_, Some(false)) => bool(false),
+        (Some(true), _) => b,
+        (_, Some(true)) => a,
+        _ => mk(N::Conj(a, b)),
+    }
+}
+pub fn disj(a: T, b: T) -> T {
+    match (as_bool(a), as_bool(b)) {
+        (Some(true), _) | (_, Some(true)) => bool(true),
+        (Some(false), _) => b,
+        (_, Some(false)) => a,
+        _ => mk(N::Disj(a, b)),
+    }
+}
+pub fn implies(a: T, b: T) -> T {
+    disj(not(a), b)
+}
+pub fn all(v: &[T]) -> T {
+    v.iter().fold(bool(true), |a, b| conj(a, *b))
+}
+pub fn ext(hi: u8, lo: u8, a: T) -> T {
+    let w = width(a);
+    assert!(lo <= hi && hi < w);
+    if lo == 0 && hi == w - 1 {
+        return a;
+    }
+    match node(a) {
+        N::Bv(_, v) => bv(hi - lo + 1, v >> lo),
+        N::Ext(_, l, x) => ext(hi + l, lo + l, x),
+        N::Zx(_, x) if hi < width(x) => ext(hi, lo, x),
+        N::Zx(_, x) if lo >= width(x) => bv(hi - lo + 1, 0),
+        N::Cat(_, y) if hi < width(y) => ext(hi, lo, y),
+        N::Cat(x, y) if lo >= width(y) => ext(hi - width(y), lo - width(y), x),
+        _ => mk(N::Ext(hi, lo, a)),
+    }
+}
+pub fn cat(a: T, b: T) -> T {
+    let (wa, wb) = (width(a), width(b));
+    assert!(wa + wb <= 64);
+    match (node(a), node(b)) {
+        (N::Bv(_, x), N::Bv(_, y)) => bv(wa + wb, x << wb | y),
+        (N::Bv(_, 0), _) => zx(wa + wb, b),
+        (N::Ext(h, m, x), N::Ext(n, l, y)) if x == y && m == n + 1 => ext(h, l, x),
+        _ => mk(N::Cat(a, b)),
+    }
+}
+pub fn zx(w: u8, a: T) -> T {
+    let from = width(a);
+    assert!(w >= from);
+    match node(a) {
+        _ if w == from => a,
+        N::Bv(_, v) => bv(w, v),
+        N::Zx(_, x) => zx(w, x),
+        _ => mk(N::Zx(w, a)),
+    }
+}
+/// a * 2^k and a / 2^k for 64-bit a.
+pub fn shl(a: T, k: u8) -> T {
+    if k == 0 {
+        a
+    } else {
+        cat(ext(63 - k, 0, a), bv(k, 0))
+    }
+}
+pub fn shr(a: T, k: u8) -> T {
+    if k == 0 {
+        a
+    } else {
+        zx(64, ext(63, k, a))
+    }
+}
+pub fn sel(m: T, i: T) -> T {
+    if let N::Store(a, j, v) = node(m) {
+        if i == j {
+            return v;
+        }
+        if as_const(i).is_some() && as_const(j).is_some() {
+            return sel(a, i);
+        }
+    }
+    mk(N::Sel(m, i))
+}
+pub fn store(m: T, i: T, v: T) -> T {
+    assert!(width(i) == 64 && width(v) == 8);
+    mk(N::Store(m, i, v))
+}
+/// Little-endian load and store of `n` bytes.
+pub fn load(m: T, off: T, n: u8) -> T {
+    (1..n).fold(sel(m, off), |lo, k| cat(sel(m, add(off, b64(k as u64))), lo))
+}
+pub fn store_n(m: T, off: T, v: T) -> T {
+    (0..width(v) / 8).fold(m, |m, k| store(m, add(off, b64(k as u64)), ext(8 * k + 7, 8 * k, v)))
+}
+
+pub fn kids(n: N) -> Vec<T> {
+    match n {
+        N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) => vec![],
+        N::Not(a) | N::Ext(_, _, a) | N::Zx(_, a) => vec![a],
+        N::Store(a, b, c) => vec![a, b, c],
+        N::Add(a, b) | N::Sub(a, b) | N::Mul(a, b) | N::And(a, b) | N::Xor(a, b) => vec![a, b],
+        N::MulOk(a, b) | N::Eq(a, b) | N::Ult(a, b) | N::Conj(a, b) => vec![a, b],
+        N::Disj(a, b) | N::Cat(a, b) | N::Sel(a, b) => vec![a, b],
+    }
+}
+
+/// Replace variables, rebuilding through the constructors.
+pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
+    if let Some(r) = memo.get(&t) {
+        return *r;
+    }
+    let n = node(t);
+    let k: Vec<T> = kids(n).into_iter().map(|x| subst(x, memo)).collect();
+    let r = match n {
+        N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) => t,
+        N::Add(..) => add(k[0], k[1]),
+        N::Sub(..) => sub(k[0], k[1]),
+        N::Mul(..) => mul(k[0], k[1]),
+        N::And(..) => and(k[0], k[1]),
+        N::Xor(..) => xor(k[0], k[1]),
+        N::MulOk(..) => mul_ok(k[0], k[1]),
+        N::Eq(..) => eq(k[0], k[1]),
+        N::Ult(..) => ult(k[0], k[1]),
+        N::Not(_) => not(k[0]),
+        N::Conj(..) => conj(k[0], k[1]),
+        N::Disj(..) => disj(k[0], k[1]),
+        N::Ext(h, l, _) => ext(h, l, k[0]),
+        N::Cat(..) => cat(k[0], k[1]),
+        N::Zx(w, _) => zx(w, k[0]),
+        N::Store(..) => store(k[0], k[1], k[2]),
+        N::Sel(..) => sel(k[0], k[1]),
+    };
+    memo.insert(t, r);
+    r
+}
+
+/// Does the term depend on memory contents?
+pub fn reads_memory(t: T) -> bool {
+    fn go(t: T, seen: &mut std::collections::HashSet<T>) -> bool {
+        seen.insert(t) && (matches!(node(t), N::Sel(..)) || kids(node(t)).into_iter().any(|k| go(k, seen)))
+    }
+    go(t, &mut Default::default())
+}

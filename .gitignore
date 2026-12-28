@@ -1,2 +1,4 @@
 __pycache__/
 evidence/samples/t.tn
+target/
+tools/z3
