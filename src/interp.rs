@@ -422,9 +422,13 @@ impl Machine {
             let callee = Some((name.to_string(), f));
             Some(Err(Box::new(Fail { code: "", line: 0, regs: self.regs, access: None, l0: false, callee })))
         };
-        let d = match enter(c, callee.flow.as_ref()?, &input, start, false, fuel, None)? {
-            Ok(d) => d,
-            Err(f) => return inner(f),
+        let whole = |code| inner(Box::new(Fail { code, line: c.line, regs: self.regs, access: None, l0: false, callee: None }));
+        // A body that cannot run, or does not end, is the callee's fault and not ours.
+        let Some(its) = &callee.flow else { return whole("E-CALL") };
+        let d = match enter(c, its, &input, start, false, fuel, None) {
+            Some(Ok(d)) => d,
+            Some(Err(f)) => return inner(f),
+            None => return whole("E-DEC"),
         };
         for (k, _) in rs.iter().enumerate().filter(|(_, r)| r.mutable) {
             self.mem[at[k].0][parts[k].clone()].copy_from_slice(&d.mem[k]);
