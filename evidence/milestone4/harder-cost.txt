@@ -1,0 +1,28 @@
+Mean tokens a task added, per run
+model              lang   runs     read contract    proof     code    again  answers     rest    total
+claude-haiku-5-5   c         4        0        0        0      235        0       27     3500     3763
+claude-haiku-5-5   rust      4        0        0        0      184        0       16     3524     3724
+claude-haiku-5-5   tenon     8    11463      306      120      234      614     1125    25200    39063
+claude-haiku-5-5   zero      8    20171        0        0      482     1448      609    36961    59672
+claude-opus-5-6    c         2        0        0        0      235        0       27     4798     5060
+claude-opus-5-6    rust      2        0        0        0      204        0       16     4793     5014
+claude-opus-5-6    tenon     8    11458      301      120      204      537      658     4214    17491
+claude-opus-5-6    zero      8    20257        0        0      561      761      322     4661    26562
+
+Tenon's tokens divided by Zero's, per task. The range is 95 % over tasks (t), so it is wide with few tasks
+claude-opus-5-6    all              0.65 (0.60 to 0.71)  copy_line=0.62 delete_range=0.69 insert_sorted=0.63 three_fields=0.68
+claude-opus-5-6    without reading  1.11 (0.75 to 1.66)  copy_line=1.30 delete_range=1.42 insert_sorted=1.02 three_fields=0.82
+claude-haiku-5-5   all              0.68 (0.50 to 0.91)  copy_line=0.84 delete_range=0.55 insert_sorted=0.73 three_fields=0.62
+claude-haiku-5-5   without reading  0.79 (0.41 to 1.52)  copy_line=1.38 delete_range=0.54 insert_sorted=0.83 three_fields=0.63
+
+Refused submissions, by the set of codes in the answer
+tenon    6 E-CANON
+tenon    2 E-UNKNOWN
+tenon    2 C-WEAK
+tenon    1 E-CANON + E-GIVE
+tenon    1 E-GIVE
+tenon    1 E-BOUNDS + E-CALL + E-CANON
+zero    19 illegal-memory-access
+zero     5 non-monotone-back-edge
+zero     1 label-unknown
+zero     1 opcode-not-allowed

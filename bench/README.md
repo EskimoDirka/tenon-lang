@@ -15,14 +15,15 @@ These are not equal: Tenon proves the whole contract, the others prove less or n
 
 | File | Use |
 |---|---|
-| `tasks.py` | The 12 tasks, each with a Python model that defines the right answer |
+| `tasks.py` | The 16 tasks, each with a Python model that defines the right answer. `HARDER` lists the four of the second pilot |
 | `langs.py` | How each language is explained, checked and built |
 | `native.py` | Runs code in a child process beside unmapped pages and compares it with the model |
 | `server.py` | The only tools an agent has |
 | `run.py` | Runs agents with `claude -p`. Spends tokens. The agent has no shell, files or web |
 | `desk.py` | The same tools for agents that have a shell, where `claude -p` cannot sign in. Records every command |
 | `score.py` | Scores finished runs with the hidden cases |
-| `selftest.py` | Checks the scoring with right answers, wrong answers, and code with one bit changed. Spends no tokens, takes a few minutes |
+| `cost.py` | Splits the tokens of scored runs into reading, writing and the rest, and counts why submissions were refused |
+| `selftest.py` | Checks the scoring with right answers, wrong answers, and code with one bit changed. Spends no tokens. Tenon takes about 5 minutes, the others seconds, so run the languages side by side |
 
 Zero is not part of this repository: clone `vercel-labs/zerolang` and set `ZERO_HOME`. We used commit `0460d25` (version 0.20.0). Its catalog of finished routines is blocked, because it holds answers to some of the tasks.
 

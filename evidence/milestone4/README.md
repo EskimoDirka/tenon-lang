@@ -18,3 +18,46 @@
 **Not the plan's 27 runs.** The first runs were all right, so we used more tasks and a second model instead of three repeats. The choice was made after seeing results, so do not read the counts as a planned comparison.
 
 **Other calls.** Four haiku runs made 1 or 2 tool calls outside the benchmark. Asked or unasked, the agents said they were session tools (a documentation page, a refused document call, a "no reply" marker), not shell commands. That is their word. All four runs were right; without them nothing below changes.
+
+# Second pilot with harder tasks, 2026-12-28
+
+44 runs: `delete_range`, `insert_sorted`, `copy_line` and `three_fields`, which changes a given two-block program. Same models. `harder.txt` is the score table, `harder.jsonl` has every submission, `harder-cost.txt` is made with `bench/cost.py`.
+
+| Model | Language | Runs | Right | Right at first try | Tries (mean) | Tokens added by the task (mean) | Seconds |
+|---|---|---|---|---|---|---|---|
+| opus | Tenon | 8 | 8 | 3 | 1.8 | 17,500 | 54 |
+| opus | Zero | 8 | 8 | 3 | 2.0 | 26,600 | 45 |
+| opus | C | 2 | 2 | 2 | 1.0 | 5,100 | 8 |
+| opus | Rust | 2 | 2 | 2 | 1.0 | 5,000 | 10 |
+| haiku | Tenon | 8 | 8 | 3 | 1.9 | 39,100 | 130 |
+| haiku | Zero | 8 | 8 | 2 | 3.2 | 59,700 | 170 |
+| haiku | C | 4 | 4 | 4 | 1.0 | 3,800 | 12 |
+| haiku | Rust | 4 | 4 | 4 | 1.0 | 3,700 | 12 |
+
+No run was accepted and wrong. By the session's count the runs used 2.83 million tokens, most of it the session's own text.
+
+**Where the tokens went.** Mean per run, in tokens added by the task:
+
+| | Reading | First submission | Later submissions | Answers | Rest, mostly thinking |
+|---|---|---|---|---|---|
+| Tenon, opus | 11,500 | 600 (contract 300, loop facts 120, code 200) | 540 | 660 | 4,200 |
+| Zero, opus | 20,300 | 560 | 760 | 320 | 4,700 |
+| Tenon, haiku | 11,500 | 660 (contract 310, loop facts 120, code 230) | 610 | 1,130 | 25,200 |
+| Zero, haiku | 20,200 | 480 | 1,450 | 610 | 37,000 |
+
+Reading was measured with one agent per model and language that only read the pages, minus one per model that only ran `echo` (36,591 with opus, 37,824 with haiku). Writing and answers are estimated from the number of characters. "Rest" is what is left over, so it holds the errors of the others.
+
+**Tenon against Zero.** Tenon used 0.65 of Zero's tokens with opus (range over the 4 tasks 0.60 to 0.71) and 0.68 with haiku (0.50 to 0.91). Without the reading, the ratio is 1.11 (0.75 to 1.66) and 0.79 (0.41 to 1.52): no clear difference. So the clear part of Tenon's lead is its shorter reference, and we chose both references. Tenon proved the whole contract for that, Zero the memory bounds.
+
+**Refused submissions.**
+
+| Tenon, 13 | Zero, 26 |
+|---|---|
+| 6 only `E-CANON`: proven code in another spelling, such as `256 * lb` for `lb * 256` | 19 `illegal-memory-access` |
+| 2 `E-UNKNOWN`: a fact with a subtraction that may wrap | 5 `non-monotone-back-edge` |
+| 2 `C-WEAK`: the known `buf[i + 1]` gap | 1 `label-unknown` |
+| 3 with a contract or access that was really wrong (`E-GIVE`, `E-BOUNDS`, `E-CALL`) | 1 `opcode-not-allowed` |
+
+**How this differs from the plan.** 48 runs were planned. Opus ran C and Rust on two tasks only, because every C and Rust run was right at once. After the first haiku runs we added one sentence to the prompt ("Call no tool other than the shell ..."), because some agents called session tools: two tried to send an empty message to another session, which was refused. Two later haiku runs still made one such call each (`insert_sorted` in Rust, `copy_line` in C). All these runs were right, and we kept them.
+
+**Tasks dropped before any run**, because Tenon could not prove our own solution: a move between overlapping ranges, and a trim that returns its result through memory (GAPS.md). `insert_sorted` uses bytes because 64-bit elements ran out of solver budget. This favours Tenon.

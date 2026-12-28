@@ -1,6 +1,6 @@
 # Known gaps
 
-Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 to 3 and the milestone 4 pilot. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
+Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 to 3 and the milestone 4 pilots. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
 
 **Rule:** a change that finds or leaves a gap adds it here in the same pull request. A fix moves its line to "Closed", with the test that shows it. Before a milestone is called done, every gap planned for it is closed or moved, with the reason.
 
@@ -31,7 +31,12 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A contract with a running total or a recurrence is not shown to allow one result: that needs induction | 5, if real routines hit it |
 | Contracts cannot say "some element", sum or fold a buffer, or use XOR, bit operations, division or remainder. So checksums, and "the buffers differ", cannot be specified | 5: decide which to add, from real routines |
 | A block write into a ring buffer that wraps around was not proven in six formulations; the solver ran out of its budget | 5 |
-| `forall i in pos..len: buf[i + 1] == old buf[i]` is not shown to allow one result, although the same rule written with `buf[i]` is. Both strong pilot agents lost a try to this `C-WEAK` on `insert_byte` | 4: fix it, or say it in the reference and the error, before the full benchmark |
+| `forall i in pos..len: buf[i + 1] == old buf[i]` is not shown to allow one result, although the same rule written with `buf[i]` is. Strong agents lost a try to this `C-WEAK` twice on `insert_byte` and twice on `insert_sorted` | 4: fix it, or say it in the reference and the error, before the full benchmark |
+| Correct, proven code is refused when it is not in the canonical spelling, and must be sent again in full. This was 6 of 13 refused submissions in the second pilot (D43) | 4: let an agent take the canonical text without sending it again |
+| A loop fact with a subtraction, such as `forall i in pos..len - k`, is refused with `E-UNKNOWN` when the checker cannot show that it does not wrap, also where the code is right (D43) | 4: say in the error how to write it without the subtraction |
+| A move between overlapping ranges was not proven: the solver ran out of its budget in every form, also with one direction only | 5 |
+| A result returned through memory (`at[0]`, `size[0]`) beside a changed buffer was not shown to allow one result | 5: until then, return results in registers |
+| Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof. With bytes it takes 6 s | 5 |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
 | `tenon run` and `tenon list` work on one file; code cannot be called from C yet | 5 |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 5, if real routines hit the limit |
@@ -45,14 +50,16 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| All 38 pilot runs were right in every language, so the 12 tasks are too easy to compare languages (D42) | 4: harder tasks before the full benchmark |
-| Error reports: only 5 refused submissions so far, all fixed | 4: the harder tasks |
+| All 82 pilot runs were right in every language, also on harder tasks, so success cannot rank the languages (D42, D43) | 4: compare tokens and tries, and add tasks that Tenon was not tuned on |
+| Error reports: 18 refused submissions so far, all fixed within two more tries | 4: more in the full benchmark |
+| Both references were chosen by us, and their length explains most of the token gap with Zero (D43) | 4: shorten both with the same care |
+| Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 4: exact counts with `bench/run.py` |
 | The tasks leave out what Tenon cannot specify, which favours Tenon (D42) | 4: say so with every result, and count such tasks as failures in the harder set |
 | Zero was measured without its experimental prover (D42) | 4: add it if the comparison is close |
 | The pilot counted tokens as one total per agent, without input, output or price | 4: use `bench/run.py` where the command line can sign in |
 | Planted wrong contracts were short, and we chose the faults | 4: longer contracts, faults chosen by another agent |
 | Pilot agents had a shell and the session's tools. Commands were recorded, not blocked (D41) | 4: `bench/run.py` gives an agent only the benchmark tools |
-| No fresh agent has written a program with calls, or used `known` or `--trace` (D39) | 4 |
+| Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 4 |
 | Speed was measured on small blocks on one machine (D10, D31) | 5: under 1 second on real routines |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
 
