@@ -372,6 +372,29 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Speed:** `read_msg` with `copy` checks in 0.35 s, `read_msg` alone in 0.17 s. With 4 cores, a whole file of 40 small blocks now takes 2.4 s instead of 9.2 s, and a one-block edit about 0.23 s (`evidence/focus/`). One machine.
 - **What this does not show:** no fresh agent has written a program with calls yet. One CPU type. The programs are short.
 
+## D41. The benchmark judges with hidden cases, and agents only get its tools
+
+- **Options:** (a) trust each language's own verdict; (b) hidden cases from a model of the task; (c) a second agent reads the code.
+- **Choice:** (b). It treats all languages alike and counts "accepted but wrong", which (a) cannot see. (c) costs tokens and can be wrong itself.
+- **Tested:** `bench/selftest.py`. Right answers pass and planted wrong ones stop at the expected stage. We also changed single bits in the machine code of the Tenon solutions. This showed three gaps, now closed: tag words whose differences cancel out, indexes cut to 32 bits, and unused registers that held the same junk value. We read the changes that still go unnoticed in all 12 tasks: they do not change what the code does within the task's rules.
+- **Agents get** `submit`, `run` and `helper` only. In the pilot they had a shell, because the command line could not sign in; every benchmark command was recorded.
+
+## D42. Zero is measured on its stable path
+
+- **Options:** (a) `verify-leaf` with examples; (b) its experimental prover, with a written spec; (c) both.
+- **Choice:** (a) for the pilot, (c) if the full comparison is close.
+- **Why:** (a) is what Zero documents as ready. With (b), our own proofs of `add192` and `insert_byte` ran out of time at 30 to 45 s per question, even with two solvers. That does not show it is impossible; someone better at it may succeed.
+- **Consequence:** in this comparison Zero proves memory bounds and Tenon proves the contract. A tie in tokens is then a point for Tenon, but only if the extra proof stops wrong code. The pilot saw no wrong code to stop.
+- **Bias to declare:** we wrote the tasks, dropped some that Tenon cannot specify (see GAPS.md), fixed the buffers of `two_fields` at 255 bytes because Zero allows one length, and chose which Zero documents its agents read. Zero's catalog is blocked.
+
+## Milestone 4 pilot (tested, 2026-12-28)
+
+- **38 of 38 runs were right**, in all four languages and with both a strong and a small model (`evidence/milestone4/`). No run was accepted and wrong.
+- **So these tasks cannot rank the languages on success.** Running the planned 480 runs on tasks this easy would mostly repeat that. The full benchmark needs harder tasks first: longer, with calls between blocks, and with changes to existing code.
+- **Tokens:** the task added 14,200 in Tenon and 22,900 in Zero with opus, 30,500 and 34,500 with haiku. Much of the gap may be the reference text, about 27,000 characters against 41,000, and we chose both. C and Rust need about 2,500 and no reference.
+- **Error reports work, on a small count:** 5 Tenon submissions were refused, and each agent fixed it within two more tries. Two were wrong code or loop facts. One was a contract that really was too weak. Two were correct contracts that Tenon could not show to allow one result, because the written element was `buf[i + 1]` instead of `buf[i]` (GAPS.md).
+- **What this does not show:** which language is better. `two_fields` was meant to invite calls, but both agents wrote one block.
+
 ## Trusted base
 
 | Part | Where |

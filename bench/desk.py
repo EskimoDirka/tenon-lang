@@ -9,8 +9,9 @@ usage: desk.py serve OUT CLIENT --langs L --tasks T --model M --repeats N
 the code an agent uses for it), and answers until it is stopped. An agent only ever sees
 the client and its code. A shell could do more than call the client, so the client also
 sends the whole shell command it was called from. `finish` adds what the session reports
-about an agent. An agent that made more tool calls than the server has commands for did
-something else, and its run does not count.
+about an agent. If an agent made more tool calls than the server has commands for, it did
+something else as well: `other_calls` counts these, and someone must find out what they were.
+The prompt to give an agent is in agent-prompt.txt.
 """
 import argparse
 import json
@@ -25,7 +26,7 @@ from langs import prompt
 from server import Run
 from tasks import PILOT, TASKS
 
-PORT = 8317
+PORT = 8317  # the default
 PART = 18000  # characters per page of the task text; a shell tool cuts longer output
 
 CLIENT = r'''#!/usr/bin/env python3
@@ -50,10 +51,11 @@ def command():
             pid = int(f.read().rsplit(")", 1)[1].split()[1])
     return pid, " ".join(seen[-1])
 
-if len(sys.argv) < 3 or sys.argv[2] not in ("task", "submit", "run", "helper"):
+if len(sys.argv) < 2:
     sys.exit(__doc__)
 pid, text = command()
-body = {"code": sys.argv[1], "tool": sys.argv[2], "args": sys.argv[3:], "pid": pid, "command": text}
+tool = sys.argv[2] if len(sys.argv) > 2 else ""
+body = {"code": sys.argv[1], "tool": tool, "args": sys.argv[3:], "pid": pid, "command": text}
 if body["tool"] == "submit":
     body["source"] = sys.stdin.read()
 c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=600)
@@ -86,7 +88,7 @@ class Desk:
         with self.lock:
             with open(self.dir / "commands.jsonl", "a") as f:
                 f.write(json.dumps({k: m[k] for k in ("tool", "args", "pid", "command")}) + "\n")
-            tool, args = m["tool"], m["args"]
+            tool, args = m["tool"], m["args"]  # a call with a mistake in it is logged too
             if tool == "task":
                 n = int(args[0]) if args and args[0].isdigit() else 1
                 if not 1 <= n <= len(self.pages):
@@ -100,6 +102,8 @@ class Desk:
                     return self.run.call("run", {"inputs": json.loads(" ".join(args))})
                 except json.JSONDecodeError as e:
                     return f"the inputs are not JSON: {e}"
+            if tool != "helper":
+                return "the commands are: task N, submit, run, helper"
             if not self.run.lang.helpers:
                 return "this command is not available"
             return self.run.call("helper", {"args": args})
@@ -130,9 +134,9 @@ def serve(a):
             pass
 
     a.client.parent.mkdir(parents=True, exist_ok=True)
-    a.client.write_text(CLIENT.replace("PORT", str(PORT)))
+    a.client.write_text(CLIENT.replace("PORT", str(a.port)))
     a.client.chmod(0o755)
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
 
 
 def finish(a):
@@ -162,6 +166,7 @@ def main():
     s.add_argument("--tasks", default=",".join(PILOT))
     s.add_argument("--model", required=True)
     s.add_argument("--repeats", type=int, default=1)
+    s.add_argument("--port", type=int, default=PORT)
     f = sub.add_parser("finish")
     f.add_argument("out", type=Path)
     f.add_argument("run")

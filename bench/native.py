@@ -15,7 +15,7 @@ import sys
 PAGE = 4096
 # Saves the callee-saved registers, loads the six argument registers from [rdi],
 # fills others with junk, calls rsi and restores. Source: trampoline.asm.
-TRAMPOLINE = bytes.fromhex("535541544155415641574883ec08488934244989fb498b3b498b7308498b5310498b4b184d8b43204d8b4b2848b85a5a5a5a5a5a5a5a49ba6b6b6b6b6b6b6b6b4f8d1c124a8d5c10014a8d6c5003ff1424fc4883c408415f415e415d415c5d5bc3")
+TRAMPOLINE = bytes.fromhex("535541544155415641574883ec08488934244989fb498b3b498b7308498b5310498b4b184d8b43204d8b4b2848b83c3c3c3c3c3c3c3c49ba6b6b6b6b6b6b6b6b4f8d1c124a8d5c10014a8d6c5003ff1424fc4883c408415f415e415d415c5d5bc3")
 LIMIT_S = 20
 
 

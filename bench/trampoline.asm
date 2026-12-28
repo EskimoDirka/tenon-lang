@@ -15,7 +15,7 @@ mov rdx,[r11+16]
 mov rcx,[r11+24]
 mov r8,[r11+32]
 mov r9,[r11+40]
-mov rax,0x5a5a5a5a5a5a5a5a
+mov rax,0x3c3c3c3c3c3c3c3c
 mov r10,0x6b6b6b6b6b6b6b6b
 lea r11,[r10+r10]
 lea rbx,[rax+r10+1]

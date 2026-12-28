@@ -33,7 +33,7 @@ def score(d):
         if not (s / "result.json").exists():
             break
         j = json.loads((s / "result.json").read_text())
-        t = {"tool_ok": j["tool_ok"], "examples_ok": j["examples_ok"]}
+        t = {"source": (s / LANGS[r["lang"]].file).read_text(), "output": j["output"], "tool_ok": j["tool_ok"], "examples_ok": j["examples_ok"]}
         if j["tool_ok"]:
             bad = hidden(r["lang"], task, s)
             t["hidden_ok"] = bad is None
