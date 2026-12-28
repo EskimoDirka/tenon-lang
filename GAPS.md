@@ -1,0 +1,57 @@
+# Known gaps
+
+Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 and 2. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
+
+**Rule:** a change that finds or leaves a gap adds it here in the same pull request. A fix moves its line to "Closed", with the test that shows it. Before a milestone is called done, every gap planned for it is closed or moved, with the reason.
+
+## Could let something wrong through
+
+| Gap | Plan |
+|---|---|
+| Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Who holds the key is Ron's decision, open |
+| Agents on one machine can read each other's key files (D33) | Accepted, with a rule: one key per machine or session, never per helper agent |
+| `tenon.trust` can be replaced together with a new log. Reports then show a different `issuer`, but no tool compares it (D33) | 4: CI compares the issuer and the logs with `main` |
+| Nobody knows who wrote headers that were in a file before its log began (D27) | 4: with the comparison above, files on `main` must have a log |
+| Two agents can agree on a bad contract, or share a blind spot (D12) | 4: a different model as challenger, measured. Never fully closed |
+| A precise contract can ask for the wrong thing (D11) | 4: task examples as well as challengers. Never fully closed |
+| `loose` may free more than the code needs (D26) | 4: warn when the block still passes with the line removed |
+| One solver decides L2 (D10) | 4: `build` asks a second solver before the comparison with Zero |
+| The instruction model was tested on one CPU type (D14) | 5: run the hardware tests on an AMD machine too |
+| Term rewriting is tested on random terms, not proven (D18) | 7 |
+| The encoder is tested, not proven (D9) | 7 |
+| The commit rule does not see programs inside SPEC.md or tests (D30) | Accepted: they are examples, and nothing depends on them |
+| The commit rule separates commits, not people: one agent can write both (D30) | 4: trusted code needs a signed review by another agent |
+
+## Limits what Tenon can do
+
+| Gap | Plan |
+|---|---|
+| 31 instructions, calls and stack use are missing (D8) | 3 |
+| `E-STALE-DEP` is never raised | 3 |
+| `tenon check` runs blocks one at a time and cannot be limited to some of them (D31) | 3 |
+| Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 5, if real routines hit the limit |
+| A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
+| No allocators or ownership transfer (D13) | 6 |
+| No overlapping copies or linked structures (D4) | Not planned for v0.1 |
+| No vector instructions, so no competitive bulk copy or crypto speed (D8) | After the core is stable |
+| No check that timing is independent of secrets (D32) | 5, before any crypto routine |
+
+## Not measured well enough
+
+| Gap | Plan |
+|---|---|
+| Every test agent succeeded at first try, so we do not know whether error reports help | 4: harder tasks, further from the examples |
+| Planted wrong contracts were short, and we chose the faults | 4: longer contracts, faults chosen by another agent |
+| Test agents were told, not forced, to stay in their folder | 4: run them in separate containers |
+| Speed was measured on small blocks on one machine (D10, D31) | 5: under 1 second on real routines |
+| `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
+
+## Closed
+
+| Gap | Closed by |
+|---|---|
+| Mutation testing missed the weak copy contract | One-result proof (D11), then changed results (D24). Test: `weak_copy_contract_is_refused` |
+| Trusted code and programs could change in one commit (D12) | `tools/check-commits.py` (D30). Test: `tests/check-commits.sh` |
+| One agent could approve its own contract change under a second name (D27) | Signed logs (D33). Test: `a_second_name_does_not_help` |
+| A proven block without approval claimed L1 although its tests had not finished | Test: `long_loops_can_still_be_proven` |
+| An approver could not see the first block of a new file | Test: `loose_is_strong_only_with_approval` |

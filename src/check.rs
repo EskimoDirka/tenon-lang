@@ -740,9 +740,17 @@ pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut So
     }
     kv.push(("blocks", J::Arr(reports.iter().map(block).collect())));
     kv.push(("trusted", J::Arr(vec![])));
-    // Without a log nobody has vouched for the headers. With one, agents are who they say they are.
-    let headers = if logged.is_some() { "agent-names" } else { "headers-unlogged" };
+    // Without a log nobody has vouched for the headers. With one, names are claims or certified.
+    let issuer = logged.and_then(|l| l.log.issuer.as_ref());
+    let headers = match (logged, issuer) {
+        (None, _) => "headers-unlogged",
+        (_, None) => "agent-names",
+        _ => "key-issuer",
+    };
     kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain([headers]).map(s).collect())));
+    if let Some(i) = issuer {
+        kv.push(("issuer", s(i)));
+    }
     let json = obj(kv);
     Checked { ok, json, blocks, reports }
 }

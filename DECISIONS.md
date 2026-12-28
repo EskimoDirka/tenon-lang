@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23) and 2 (D24 to D30) are built. D31 and D32 plan what comes next. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23) and 2 (D24 to D30) are built. Known gaps are in GAPS.md. D31 and D32 plan what comes next. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -90,7 +90,7 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 
 - **Options:** (a) one agent writes everything; (b) header changes need a second agent; (c) separate agents for contract, code and challenge.
 - **Choice:** (c), enforced by header fingerprints and an append-only approval log.
-- **Limit:** a local tool can check that two approvals carry different agent identities. It cannot check that the agents think independently. Assumed useful; measured at milestone 2.
+- **Limit:** a local tool can check that two approvals carry different agent identities. It cannot check that the agents think independently. D33 adds the proof of identity. That reviews help is assumed; first measured at milestone 2.
 - **Trusted base:** a change to the instruction model, encoder or checker cannot be in the same commit as Tenon programs that depend on it. CI enforces this (D30).
 
 ## D13. No ownership transfer in v0.1
@@ -203,7 +203,7 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **Choice:** (c).
 - **Why:** (a) ties the rule to one hosting service. (b) needs keys that agents would hold in the same place as their code, so it would look stronger than it is.
 - **Rules, enforced on replay and not only on writing:** the approver is not the proposer and has never written the block. A block that was removed and added again needs approval unless nothing about it was ever logged. The log stores whole headers, not short fingerprints, because two texts with the same 64-bit fingerprint can be found with ordinary effort.
-- **Limits:** agent names are claims, so one agent using two names gets through. Reports list this as `agent-names`. Deleting the log, or cutting off its end together with the matching file, cannot be seen by the tool; `tools/check-commits.py` catches it in version control. A file that never had a log is `headers-unlogged`.
+- **Limits:** agent names were claims, so one agent using two names got through; D33 closes this. Deleting the log, or cutting off its end together with the matching file, cannot be seen by the tool; `tools/check-commits.py` catches it in version control. A file that never had a log is `headers-unlogged`.
 
 ## D28. Edits lock the file, and failing code may be stored
 
@@ -299,6 +299,23 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 | A compiler that picks registers | Jasmin | the agent would no longer see the final instructions |
 | Proving that two blocks behave the same | NoCompiler | mostly free already: two L2 blocks with the same strong header give the same results. It would only add something for `loose` |
 
+## D33. Approvals need keys that an issuer certifies
+
+- **Problem (from D27):** names were claims, so one agent could propose under one name and approve under another.
+- **Options:** (a) trust the name of the git commit or the account; (b) let agents make their own keys; (c) an issuer certifies one key per agent, and every log line is signed; (d) a CI job starts a fresh reviewer and signs its verdict.
+- **Choice:** (c).
+- **Why not the others:** (a) all agents here work through one GitHub account. (b) an agent can make two keys as easily as two names. (d) is stronger still, but needs a paid API key in CI and ties Tenon to one service; it can be added later as one more certified name.
+- **How:** `tenon.trust` holds the issuer's public key. An agent makes its key locally and sends only the public part, so the secret never leaves its machine. The certificate ties one name to one key. The log is replayed as before, and every line must carry a certificate and a signature over its content, its number and the hash of the line before.
+- **Unsigned logs still work** for edits, proposals and challenges, but nobody can approve, reject or dismiss in them. So names on trust never decide anything.
+- **What this moves:** trust now rests on the issuer giving each agent one name. It must be someone who can tell agents apart and does not write programs. Helper agents that share a machine share one name, so they cannot approve each other's work.
+- **Cost:** the `ed25519-dalek` crate and what it uses join the trusted base for approvals. We use its strict verification and no code of our own for the mathematics. Losing the issuer key means a new `tenon.trust` and new logs.
+- **Tested:** `a_second_name_does_not_help` tries a key without a certificate, a self-made certificate, a borrowed certificate, five forged log lines, late anonymous lines and a swapped issuer. All are refused. Eight bugs planted in this code are all caught.
+- **Not covered:** see GAPS.md.
+
+## D34. Known gaps have one list
+
+- `GAPS.md` lists every known gap with the milestone that fixes it or the reason it is accepted. Limits noted in single decisions were easy to forget: the agent-name gap was written down in D27 without a plan.
+
 ## Trusted base
 
 | Part | Where |
@@ -306,7 +323,7 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 | Parser, control-flow and register checks | `src/syntax.rs`, `src/flow.rs` |
 | Contract meaning and obligations | `src/contract.rs`, `src/symex.rs` |
 | Verdicts | `src/check.rs` (levels and contract checks) |
-| Approvals, for who may change a header | `src/log.rs`, `src/edit.rs` |
+| Approvals, for who may change a header | `src/log.rs`, `src/edit.rs`, `src/keys.rs`, the `ed25519-dalek` crate, the issuer named in `tenon.trust` |
 | Interpreter and input generator, for L1 | `src/interp.rs` |
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
 | Encoder | `src/encode.rs` |

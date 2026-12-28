@@ -4,9 +4,10 @@ use std::process::exit;
 use tenon::challenge::{read_input, Attack};
 use tenon::check::{check_logged, Checked, Level, Logged, Opts};
 use tenon::contract::regions;
-use tenon::edit::{self, Refusal};
+use tenon::edit::{self, Refusal, Who};
 use tenon::interp;
 use tenon::json::{obj, s, J};
+use tenon::keys::Identity;
 use tenon::log::State;
 use tenon::native::{self, Outcome};
 use tenon::solve::Solver;
@@ -18,11 +19,15 @@ const USAGE: &str = "usage:
   tenon run FILE BLOCK [NAME=VALUE...]       run a checked block on this CPU
   tenon list FILE BLOCK                      show the exact bytes of each instruction
   tenon read FILE [BLOCK [--header]]         text and fingerprints, without checking
-  tenon edit FILE BLOCK --as NAME --base REV|new [--why TEXT]   new text on standard input
-  tenon remove FILE BLOCK --as NAME --base REV --why TEXT
+  tenon edit FILE BLOCK WHO --base REV|new [--why TEXT]   new text on standard input
+  tenon remove FILE BLOCK WHO --base REV --why TEXT
   tenon review FILE                          open proposals and challenges
-  tenon approve|reject|dismiss FILE N --as NAME --why TEXT
-  tenon challenge FILE BLOCK --as NAME --why TEXT NAME=VALUE... [--result NAME=VALUE... | --code FILE]
+  tenon approve|reject|dismiss FILE N --id KEYFILE --why TEXT
+  tenon challenge FILE BLOCK WHO --why TEXT NAME=VALUE... [--result NAME=VALUE... | --code FILE]
+  tenon key new KEYFILE                      make a key; prints its public part
+  tenon key issue ISSUERFILE NAME PUBLIC     certify that NAME has this key
+  tenon key accept KEYFILE NAME CERT ISSUER  store the certificate
+WHO is --id KEYFILE, or --as NAME where there is no tenon.trust
 values: n=3 for integers, src=0x616263 or src=text:abc for region bytes;
 a &mut region that is not given starts as zeros
 exit status: 0 accepted, 1 rejected or failed, 2 bad usage";
@@ -44,21 +49,24 @@ fn main() {
         ["read", file, block, "--header"] => show(file, Some(block), true),
         ["review", file] => review(file),
         ["edit", file, block, ..] => {
-            let o = options(&a[3..], &["--as", "--base", "--why"]);
+            let o = options(&a[3..], &["--as", "--id", "--base", "--why"]);
+            let key = o.key();
             let mut text = String::new();
             if std::io::stdin().read_to_string(&mut text).is_err() {
                 die("the block text on standard input is not UTF-8");
             }
-            finish(edit::edit(Path::new(file), block, o.need("--base"), o.need("--as"), o.get("--why"), &text))
+            finish(edit::edit(Path::new(file), block, o.need("--base"), o.who(&key), o.get("--why"), &text))
         }
         ["remove", file, block, ..] => {
-            let o = options(&a[3..], &["--as", "--base", "--why"]);
-            finish(edit::remove(Path::new(file), block, o.need("--base"), o.need("--as"), o.need("--why")))
+            let o = options(&a[3..], &["--as", "--id", "--base", "--why"]);
+            let key = o.key();
+            finish(edit::remove(Path::new(file), block, o.need("--base"), o.who(&key), o.need("--why")))
         }
         [what @ ("approve" | "reject" | "dismiss"), file, n, ..] => {
-            let o = options(&a[3..], &["--as", "--why"]);
+            let o = options(&a[3..], &["--as", "--id", "--why"]);
+            let key = o.key();
             let n = n.parse().unwrap_or_else(|_| die(&format!("`{n}` is not an item number from `tenon review`")));
-            let (file, by, why) = (Path::new(file), o.need("--as"), o.need("--why"));
+            let (file, by, why) = (Path::new(file), o.who(&key), o.need("--why"));
             if what == "dismiss" {
                 match edit::dismiss(file, n, by, why) {
                     Ok(()) => answer(true, vec![("dismissed", J::Num(n))]),
@@ -67,6 +75,7 @@ fn main() {
             }
             finish(edit::decide(file, n, what == "approve", by, why))
         }
+        ["key", ..] => key(&a[1..]),
         ["challenge", file, block, ..] => challenge(file, block, &a[3..]),
         _ => {
             eprintln!("{USAGE}");
@@ -108,6 +117,48 @@ impl<'a> Options<'a> {
             "" => die(&format!("`{n}` is required")),
             v => v,
         }
+    }
+}
+
+impl Options<'_> {
+    fn key(&self) -> Option<Identity> {
+        match self.get("--id") {
+            "" => None,
+            f => Some(Identity::load(Path::new(f)).unwrap_or_else(|m| die(&m))),
+        }
+    }
+    fn who<'k>(&'k self, key: &'k Option<Identity>) -> Who<'k> {
+        match (key, self.get("--as")) {
+            (Some(k), "") => Who::Key(k),
+            (None, _) => Who::Name(self.need("--as")),
+            _ => die("use --id or --as, not both"),
+        }
+    }
+}
+
+fn key(args: &[&str]) {
+    let fail = |m: String| -> ! { die(&m) };
+    match args {
+        ["new", file] => {
+            let k = Identity::new().unwrap_or_else(|e| fail(e.to_string()));
+            k.save(Path::new(file), false).unwrap_or_else(|e| fail(format!("{file}: {e}")));
+            answer(true, vec![("public", s(k.public()))])
+        }
+        ["issue", issuer, name, public] => {
+            let k = Identity::load(Path::new(issuer)).unwrap_or_else(|m| fail(m));
+            let cert = k.certify(name, public).unwrap_or_else(|m| fail(m));
+            answer(true, vec![("name", s(*name)), ("cert", s(cert)), ("issuer", s(k.public()))])
+        }
+        ["accept", file, name, cert, issuer] => {
+            let mut k = Identity::load(Path::new(file)).unwrap_or_else(|m| fail(m));
+            if !tenon::keys::cert_ok(issuer, name, &k.public(), cert) {
+                fail("this certificate is not for this name and key, or not from this issuer".into());
+            }
+            (k.name, k.cert) = (name.to_string(), cert.to_string());
+            k.save(Path::new(file), true).unwrap_or_else(|e| fail(format!("{file}: {e}")));
+            answer(true, vec![("name", s(*name))])
+        }
+        _ => die("use: tenon key new KEYFILE | issue ISSUERFILE NAME PUBLIC | accept KEYFILE NAME CERT ISSUER"),
     }
 }
 
@@ -172,8 +223,9 @@ fn challenge(file: &str, block: &str, args: &[&str]) {
         Some(i) => (&args[..i], Some(args[i + 1..].to_vec())),
         None => (args, None),
     };
-    let o = options(args, &["--as", "--why", "--code"]);
-    let (by, why) = (o.need("--as"), o.need("--why"));
+    let o = options(args, &["--as", "--id", "--why", "--code"]);
+    let key = o.key();
+    let (by, why) = (o.who(&key), o.need("--why"));
     let code = o.get("--code");
     let text = if code.is_empty() { String::new() } else { read(code) };
     let attack = match (result, code) {

@@ -4,6 +4,7 @@ A typed, verified x86-64 assembly language written by agents, for agents. Status
 
 - [SPEC.md](SPEC.md): the language reference and source of truth
 - [DECISIONS.md](DECISIONS.md): what was chosen, why, and what is trusted
+- [GAPS.md](GAPS.md): known gaps, each with its fix or the reason it is accepted
 
 ```sh
 tools/get-z3.sh                 # once: fetch the pinned solver
