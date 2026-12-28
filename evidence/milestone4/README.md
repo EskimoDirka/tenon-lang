@@ -87,3 +87,38 @@ The same care for Zero: `bench/ZERO.md` in place of its own documents, `fmt` on 
 | haiku | 4 | 4 | 3 | 1.5 | 29,000 | 59,700 | 33,100 |
 
 **Tenon's lead in the pilots was mostly the length of the documents that we had chosen for Zero.** With equal care the two are close on these tasks, on which both were tuned. Two haiku agents called one other session tool after they had finished (a documentation page, and a message that was refused).
+
+# Full comparison, 2026-12-28
+
+Plan and changes: DECISIONS D45. Eight new tasks that neither side was tuned on. `full.txt`, `full.jsonl`; the one replaced Zero run is in `full-replaced.jsonl`. No run in any language was accepted and wrong.
+
+| Model | Language | Runs | Right | First try | Tokens added (mean over the seven shared tasks) |
+|---|---|---|---|---|---|
+| opus | Tenon | 24 | 24 | 18 | 5,600 |
+| opus | Zero | 21 + 3 `ring_read` | 21 | 21 | 4,800 |
+| opus | C, Rust | 8 each | 8, 8 | 8, 8 | 1,700 |
+| haiku | Tenon | 24 | 21 | 12 | 23,100 |
+| haiku | Zero | 21 + 3 `ring_read` | 21 | 19 | 16,500 |
+| haiku | C, Rust | 8 each | 8, 8 | 8, 8 | 2,700, 3,400 |
+
+- **Success:** Tenon 45 of 48. Zero 42 of 48, where `ring_read` counts as six failures: one was run and failed, five were not made, because Zero's stable checker cannot accept two independent lengths. On the seven tasks both can do, Tenon 41 of 42 and Zero 42 of 42.
+- **Tokens, Tenon divided by Zero, seven tasks:** opus 1.16 (95% interval 0.98 to 1.37), haiku 1.38 (0.81 to 2.37). By the rule of D45, no difference is shown.
+- **C and Rust cost about a third with opus and an eighth with haiku**, and every run was right. They prove nothing about the result, but on tasks of this size agents did not need it.
+- **Where Tenon lost:** `ring_read` ran out of solver steps 19 times (haiku failed 2 of 3). `find_header_end` was refused 12 times for one case that cannot happen: a buffer of 2^64 - 1 bytes, where the end index equals the "not found" value. Both are in GAPS.md.
+- **The two did not promise the same.** Tenon proved the whole result, Zero memory bounds and loops. Hence the next part.
+
+# Zero with a proof of the result, 2026-12-28
+
+Plan: DECISIONS D46. Zero's experimental prover, 16 runs. `zero-proof.txt`, `zero-proof.jsonl`.
+
+| Model | Tenon right | Zero accepted | Tokens added, Tenon divided by Zero, eight tasks |
+|---|---|---|---|
+| opus | 24 of 24 | 5 of 8 | 0.26 (0.11 to 0.60) |
+| haiku | 21 of 24 | 4 of 8 | 0.44 (0.20 to 0.98) |
+
+- **For the same guarantee, Tenon's agents succeed more often and use fewer tokens.** One Zero run for each cell and the same few tasks, so the sizes are rough; the direction holds for both models.
+- **Failed runs weigh in the token ratio.** With only the tasks that Zero's agents finished, it is 0.39 (0.11 to 1.35) with opus and 0.78 (0.15 to 3.92) with haiku: not enough data to say. On simple tasks (`parse_u16`, `find_header_end`) Zero's haiku runs were cheaper than Tenon's.
+- **What failed:** `cond_swap`, `ring_read` and `split_rgb` with both models, `utf8_decode` with haiku. The solvers ran out of time on loops that write several regions, or the statement was over Zero's size limit (`prove-term-budget`). Tenon's memory model, one array for each region that may not overlap (D4), is what makes these cheap; we believe this is the reason, and did not test it separately.
+- **Our part in it:** we also failed to prove `cond_swap` and `split_rgb` in Zero, in eight forms. A Zero expert may do better. The prover is experimental and says so.
+- **A busy machine was not the cause.** The time limit is wall-clock time, so 11 submissions that had failed only by running out of time ran once more with the machine to themselves: all of `cond_swap`'s with one open question, three of `ring_read`, four of `split_rgb`. All 11 ran out of time again.
+- **Zero does not say when a statement is too weak, and one of the nine was** (`bench/spec_strength.py`, `strength.txt`). haiku's statement for `take_slot` forgets the other slots: with `used = 00 8a`, a routine that also turns `8a` into `0a` satisfies it. Of 226 wrong results with one change, it lets 105 through; the other eight statements let none through. The code itself was right. Tenon refuses such a contract with `C-WEAK`.

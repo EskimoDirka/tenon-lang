@@ -13,6 +13,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import forms
 from langs import LANGS
 from native import run_cases
 from score import CASES, SEED, hidden
@@ -68,6 +69,25 @@ WRONG = [
 ]
 
 
+# Tenon's other forms have no solutions of their own: the text ones are converted
+FORMS = {"tenon-json": lambda t, name: forms.to_json(t), "tenon-graph": forms.to_graph}
+WRONG += [
+    ("tenon-json", "two_fields", '"sub r11, 2"', '"sub r11, 1"', "tool"),
+    ("tenon-json", "insert_byte", '"dec":', '"decs":', "tool"),
+    ("tenon-json", "insert_byte", "]}", "]", "tool"),
+    ("tenon-graph", "two_fields", '"sub r11, 2"', '"sub r11, 1"', "tool"),
+    ("tenon-graph", "insert_byte", '{"node":"start"', '{"node":"begin"', "tool"),
+    ("tenon-graph", "insert_byte", '"to":"', '"to":"no', "tool"),
+    ("tenon-graph", "insert_byte", '"dec":', '"decs":', "tool"),
+]
+
+
+def source(lang, name):
+    if lang in FORMS:
+        return FORMS[lang]((SOL / "tenon" / f"{name}.tn").read_text(), name)
+    return next((SOL / lang).glob(name + ".*")).read_text()
+
+
 def judge(lang, task, text):
     with tempfile.TemporaryDirectory() as t:
         d = Path(t)
@@ -77,16 +97,14 @@ def judge(lang, task, text):
         return ok, r, hidden(lang, task, d) if r["tool_ok"] else "not run"
 
 
-def right(path):
-    lang = path.parent.name
-    ok, r, bad = judge(lang, TASKS[path.stem], path.read_text())
-    return ok and bad is None, f"right    {lang:6} {path.stem}", (r, bad)
+def right(lang, name):
+    ok, r, bad = judge(lang, TASKS[name], source(lang, name))
+    return ok and bad is None, f"right    {lang:6} {name}", (r, bad)
 
 
 def wrong(case):
     lang, name, old, new, stopped = case
-    path = next((SOL / lang).glob(name + ".*"))
-    text = path.read_text()
+    text = source(lang, name)
     if old not in text:
         return False, f"wrong    {lang:6} {name}: `{old}` is not in the solution", None
     ok, r, bad = judge(lang, TASKS[name], text.replace(old, new, 1))
@@ -116,7 +134,7 @@ def main():
     langs = sys.argv[1:] or list(LANGS)
     bad = 0
     with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(right, p) for lang in langs for p in sorted((SOL / lang).iterdir())]
+        jobs = [pool.submit(right, lang, p.stem) for lang in langs for p in sorted((SOL / ("tenon" if lang in FORMS else lang)).iterdir())]
         jobs += [pool.submit(wrong, c) for c in WRONG if c[0] in langs]
         for j in jobs:
             ok, name, detail = j.result()

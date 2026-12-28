@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import forms
 from native import run_cases
 from tasks import MAX, TASKS
 
@@ -44,6 +45,7 @@ def example_text(task, i, skip=()):
 
 
 class Lang:
+    base_title = "The code to change"
     helpers = ()  # subcommands of the language's own tool that inspect but do not judge
 
     def build(self, task, d):
@@ -62,6 +64,10 @@ class Lang:
         if bad is None:
             return True, "all examples of the task pass"
         return False, "an example of the task fails: " + json.dumps(readable(bad))
+
+    def base(self, task):
+        """The code to change, for a task that has some."""
+        return next((HERE / "solutions" / self.name).glob(task.base + ".*")).read_text()
 
     def judge(self, task, d):
         # C and Rust run the examples inside their own check, and say so with a third value:
@@ -178,6 +184,165 @@ class Tenon(Lang):
         if args[0] == "help":
             return 0, self.help(*args[1:2]) if args[1:] else self.reference()
         return sh([TENON, args[0], self.file, *args[1:]], d)
+
+
+class TenonForm(Tenon):
+    """Tenon in another form: turned into text here, checked by the same tool, answered in the form's own places."""
+
+    title = ""  # how the reference introduces the form
+    swaps = ()  # what the short reference says about syntax, in this form instead
+
+    def reference(self):
+        ref = super().reference()
+        example = re.search(r"```tenon\n(.*?)```", ref, re.S)
+        ref = ref.replace(example[0], self.title + "\n\n```json\n" + self.example(example[1]) + "```")
+        for a, b in self.swaps:
+            assert ref.count(a) == 1, a
+            ref = ref.replace(a, b)
+        return ref
+
+    def convert(self, task, d):
+        raise NotImplementedError
+
+    def check(self, task, d):
+        try:
+            text, where = self.convert(task, d)
+        except forms.Bad as e:
+            return False, str(e)
+        (d / Tenon.file).write_text(text)
+        (d / "where.json").write_text(json.dumps(where))
+        ok, out = LANGS["tenon"].check(task, d)
+        return ok, self.placed(out, where)
+
+    def placed(self, out, where):
+        try:
+            return json.dumps(forms.placed(json.loads(out), where), separators=(",", ":"), ensure_ascii=False)
+        except ValueError:
+            return out
+
+    def build(self, task, d):
+        return LANGS["tenon"].build(task, d) if (d / Tenon.file).exists() else None
+
+    def helper(self, task, d, args):
+        if args[0] == "help":
+            note = "" if not args[1:] else "(This is about the text form. Contracts, instructions and rules are the same in yours.)\n\n"
+            return 0, note + self.help(*args[1:2]) if args[1:] else self.reference()
+        if not (d / Tenon.file).exists():
+            return 1, "the last submission could not be read, so there is nothing to look at"
+        where = json.loads((d / "where.json").read_text())
+        if args[0] == "known":
+            at = " ".join(args[1:])
+            if at not in where:
+                return 1, f"no place `{at}`; places look like `{where[-2]}`"
+            args = ["known", str(where.index(at) + 1)]
+        code, out = LANGS["tenon"].helper(task, d, args)
+        return code, self.placed(out, where)
+
+    HELP = (
+        "`helper` runs `known PLACE`, `list BLOCK`, or `run BLOCK [--trace] NAME=VALUE...` on your last submission, and "
+        "`help SECTION` or `help CODE` at any time. A PLACE is written as in the answers: "
+    )
+    ACCEPT = (
+        "It is accepted when `tenon check` reports `ok` true and level L2 for every block, and the examples pass. "
+        "The `headers-unlogged` note is expected. `tenon fmt` runs on every submission before the check."
+    )
+
+
+class TenonJson(TenonForm):
+    file = "solution.json"
+    title = "A block is a JSON object. A program with several blocks is a list of them."
+    swaps = (
+        ("## Header, in this order\n", "## Header\n\nEach line below is a field of the block: the keyword is the key, and the rest is the value, or a list of values.\n"),
+        ("- One instruction or label per line, no comments. The last one is `ret` or `jmp`. One empty line between blocks.\n", "- `body` is a list of strings, one instruction or label each, no comments. The last one is `ret` or `jmp`.\n"),
+        ("`loop @name` starts a loop, and only code in the loop jumps back to it. Then come `inv` lines (at least one) and one `dec`.", '`{"loop":"name","inv":[...],"dec":"...","body":[...]}` is a loop, and only code in its `body` jumps back to `@name`. It has at least one `inv` and one `dec`.'),
+        ("tenon known FILE LINE                   what is known just before a line", "tenon known FILE PLACE                  what is known just before a place"),
+        ("Write number facts as `need` and `inv` lines of their own", "Write number facts as `need` and `inv` strings of their own"),
+    )
+    note = (
+        "Write the solution in Tenon, in JSON, whose short reference is above. Submit the whole program, starting with the given "
+        "fields unchanged; add the other fields, the body, and more blocks if you want them. Do not add `need` to "
+        "the given block. " + TenonForm.ACCEPT
+    )
+    helper_note = TenonForm.HELP + "`find_byte body[3].body[0]`, `find_byte body[3].inv[0]`."
+
+    def example(self, text):
+        return forms.to_json(text)
+
+    def fields(self, task):
+        a, needs = self.interface(task)
+        h = {k: [x.strip().split(" ", 1)[1] for x in a[1:] if x.strip().startswith(k + " ")] for k in ("in", "out")}
+        return {k: forms.one(v) for k, v in (h | {"need": [x.strip()[5:] for x in needs]}).items() if v}
+
+    def start(self, task):
+        return f'{{"block":"{task.id}",\n' + "\n".join(f' "{k}":{json.dumps(v)},' for k, v in self.fields(task).items()) + "\n"
+
+    def convert(self, task, d):
+        return forms.json_text((d / self.file).read_text())
+
+    def base(self, task):
+        return forms.to_json(LANGS["tenon"].base(task))
+
+
+class TenonGraph(TenonJson):
+    file = "operations.txt"
+    title = (
+        "The program is a stored graph, and you change it with operations, one JSON object per line. `header` sets the fields it "
+        "names. `node` adds a node, or replaces it whole. `{\"drop\":\"name\"}` removes one. Everything else stays, so after a "
+        "refusal send only what changes."
+    )
+    swaps = (
+        ("## Header, in this order\n", "## Header\n\nEach line below is a field of `header`: the keyword is the key, and the rest is the value, or a list of values.\n"),
+        ("- One instruction or label per line, no comments. The last one is `ret` or `jmp`. One empty line between blocks.\n", '- A node has `code`, a list of strings, one instruction each, without jumps. After it comes at most one conditional jump, a field such as `"jb":"target"`, and then `to`, the node that follows, unless `code` ends with `ret`. The block begins at `start`.\n- The tool puts the nodes in order. It writes `jmp` only where `to` cannot come next. For another block of the program, add `"block":"name"` to each of its operations.\n'),
+        ("- `@name:` is a label, reached only by jumps **forward**. `loop @name` starts a loop, and only code in the loop jumps back to it. Then come `inv` lines (at least one) and one `dec`.", "- A node with `inv` (at least one) and `dec` is a loop head. Only the nodes of its loop go back to it, and nothing goes back to any other node."),
+        ("| `jmp` `je` ", "| fields `je` "),
+        ("tenon known FILE LINE                   what is known just before a line", "tenon known FILE PLACE                  what is known just before a place"),
+        ("Write number facts as `need` and `inv` lines of their own", "Write number facts as `need` and `inv` strings of their own"),
+    )
+    note = (
+        "Write the solution in Tenon, as operations on a stored graph; the short reference is above. The given header is stored "
+        "already: do not change its `in`, `out` and `need`. Each submission is a list of operations, applied to what is stored; "
+        "add the other header fields, the nodes, and more blocks if you want them. " + TenonForm.ACCEPT
+    )
+    helper_note = TenonForm.HELP + "`node next, code[0]`, `node next, inv[0]`. `helper stored` prints the stored graph."
+    helpers = (*Tenon.helpers, "stored")
+    base_title = "The code to change; it is what is stored now, already under the new name"
+
+    def example(self, text):
+        return forms.to_graph(text, "find_byte")
+
+    def first(self, task):
+        prog = forms.apply({}, self.base(task), task.id) if task.base else {}
+        block = prog.setdefault(task.id, {"header": {}, "nodes": {}})
+        block["header"] = {**self.fields(task), **{k: v for k, v in block["header"].items() if k not in ("in", "out", "need")}}
+        return prog
+
+    def start(self, task):
+        return json.dumps({"header": self.fields(task)}, separators=(",", ":")) + "\n"
+
+    def convert(self, task, d):
+        prev = d.parent / str(int(d.name) - 1) / "graph.json" if d.name.isdigit() else None
+        prog = json.loads(prev.read_text()) if prev and prev.exists() else self.first(task)
+        old = json.dumps(prog)
+        try:
+            forms.apply(prog, (d / self.file).read_text(), task.id)
+        except forms.Bad as e:
+            (d / "graph.json").write_text(old)
+            raise forms.Bad(f"{e}. None of the operations of this submission were applied.")
+        (d / "graph.json").write_text(json.dumps(prog))
+        try:
+            return forms.graph_text(prog)
+        except forms.Bad as e:
+            raise forms.Bad(f"{e}. The operations are applied; send what is missing.")
+
+    def helper(self, task, d, args):
+        if args[0] != "stored":
+            return super().helper(task, d, args)
+        dump = lambda name, x: json.dumps(({} if name == task.id else {"block": name}) | x, separators=(",", ":"), ensure_ascii=False)
+        prog = json.loads((d / "graph.json").read_text())
+        return 0, "\n".join(dump(n, x) for n, b in prog.items() for x in [{"header": b["header"]}, *({"node": k} | v for k, v in b["nodes"].items())])
+
+    def base(self, task):
+        return forms.to_graph(LANGS["tenon"].base(task).replace(f"block {task.base}\n", f"block {task.id}\n"), task.id)
 
 
 # ---- Zero
@@ -625,7 +790,9 @@ def rust_values(p, b):
     return f"({body})" if isinstance(p.count, int) else f"({body}).to_vec()"
 
 
-LANGS = {"tenon": Tenon(), "zero": Zero(), "zero-proof": ZeroProof(), "c": C(), "rust": Rust()}
+LANGS = {"tenon": Tenon(), "tenon-json": TenonJson(), "tenon-graph": TenonGraph(), "zero": Zero(), "zero-proof": ZeroProof(), "c": C(), "rust": Rust()}
+for name, lang in LANGS.items():
+    lang.name = name
 
 
 def prompt(lang, task):
@@ -647,12 +814,8 @@ def prompt(lang, task):
     examples = "\n".join(example_text(task, i, skip) for i in range(len(task.examples)))
     return system, (
         f"# Task: {task.id}\n\n{task.text}\n\nExamples (bytes lowest address first; words are little-endian):\n{examples}\n\n"
-        f"Given:\n\n```\n{L.start(task)}```\n" + (f"\nThe code to change:\n\n```\n{base_code(lang, task)}```\n" if task.base else "")
+        f"Given:\n\n```\n{L.start(task)}```\n" + (f"\n{L.base_title}:\n\n```\n{L.base(task)}```\n" if task.base else "")
     )
-
-
-def base_code(lang, task):
-    return next((HERE / "solutions" / lang).glob(task.base + ".*")).read_text()
 
 
 def read_inputs(task, given):

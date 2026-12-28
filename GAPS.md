@@ -35,6 +35,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A move between overlapping ranges was not proven: the solver ran out of its budget in every form, also with one direction only | 5 |
 | A result returned through memory (`at[0]`, `size[0]`) beside a changed buffer was not shown to allow one result | 5: until then, return results in registers |
 | Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof. With bytes it takes 6 s | 5 |
+| A region may be 2^64 - 1 bytes long in a proof, though no memory is that large. A routine that returns an end index, or `MAX` for "not found", is then refused: 12 refusals in the full comparison (D45) | 5: assume that no region is longer than 2^47 bytes, which every x86-64 caller meets, and list it as an assumption. A change to trusted code, with its own review |
+| Copying out of a ring buffer took 19 refusals with `E-UNKNOWN`; the smaller model failed 2 of 3 (D45) | 5: with the ring buffer gap above |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
 | `tenon run` and `tenon list` work on one file; code cannot be called from C yet | 5 |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 5, if real routines hit the limit |
@@ -50,16 +52,18 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 |---|---|
 | All 82 pilot runs were right in every language, also on harder tasks, so success cannot rank the languages (D42, D43) | 4: compare tokens and tries, and add tasks that Tenon was not tuned on |
 | Error reports: 18 refused submissions so far, all fixed within two more tries | 4: more in the full benchmark |
-| Both references were chosen by us, and their length explains most of the token gap with Zero (D43) | 4: Tenon's is cut (D44); Zero's gets the same care before the full comparison |
 | Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 4: exact counts with `bench/run.py` |
 | The tasks leave out what Tenon cannot specify, which favours Tenon (D42) | 4: say so with every result, and count such tasks as failures in the harder set |
-| Zero was measured without its experimental prover (D42) | 4: add it if the comparison is close |
 | The pilot counted tokens as one total per agent, without input, output or price | 4: use `bench/run.py` where the command line can sign in |
 | Planted wrong contracts were short, and we chose the faults | 4: longer contracts, faults chosen by another agent |
 | Pilot agents had a shell and the session's tools. Commands were recorded, not blocked (D41) | 4: `bench/run.py` gives an agent only the benchmark tools |
 | Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 4 |
 | Speed was measured on small blocks on one machine (D10, D31) | 5: under 1 second on real routines |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
+| Zero's prover was tried by agents once per task and model, with a guide by us; we could not prove two of the tasks either (D46) | Accepted for the decision on Zero. Repeat when Zero's prover leaves its experimental state |
+| Tenon's and Zero's references in the full comparison were both written by us, after the pilots showed how much their length matters (D43, D45) | Accepted: both got the same care, and both are in the repository |
+| The four pilot tasks used to shorten Tenon's reference are Tenon's own choice, so it may fit some kinds of task better (D44) | Partly met by eight new tasks (D45) |
+| Agents sometimes call a session tool after they finish: about ten haiku runs, mostly a refused message (D45) | 5: `bench/run.py`, which offers only the benchmark's tools |
 
 ## Closed
 
@@ -69,6 +73,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Proven code in another spelling had to be sent again in full (6 of 13 refusals in the second pilot) | `tenon fmt` (D44). Test: `another_spelling_is_rewritten_not_refused` |
 | A loop fact with a subtraction used up the solver's budget beside facts about memory | D44. Test: `numbers_are_decided_without_memory` |
 | The checker could crash instead of reporting an error, because a stored solver answer lacked its values | Test: `numbers_are_still_checked_beside_memory` |
+| Zero was measured without its experimental prover (D42) | The 16 runs of D46 |
 | Mutation testing missed the weak copy contract | One-result proof (D11), then changed results (D24). Test: `weak_copy_contract_is_refused` |
 | Trusted code and programs could change in one commit (D12) | `tools/check-commits.py` (D30). Test: `tests/check-commits.sh` |
 | One agent could approve its own contract change under a second name (D27) | Signed logs (D33). Test: `a_second_name_does_not_help` |
