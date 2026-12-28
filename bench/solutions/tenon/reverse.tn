@@ -1,0 +1,30 @@
+block reverse
+  in rdi = buf: &mut [u8; n]
+  in rsi = n: u64
+  clobber rax, rcx, rdx, r8, flags
+  stack 0
+  give forall i in 0..n: buf[i] == old buf[n - 1 - i]
+{
+  mov rdx, rsi
+  sub rdx, 1
+  jbe @done
+  xor ecx, ecx
+loop @next
+  inv rcx < rdx
+  inv rdx < n
+  inv rcx == n - 1 - rdx
+  inv forall i in 0..rcx: buf[i] == old buf[n - 1 - i]
+  inv forall i in rcx..rdx + 1: buf[i] == old buf[i]
+  inv forall i in rdx + 1..n: buf[i] == old buf[n - 1 - i]
+  dec rdx
+  movzx eax, byte [rdi + rcx]
+  movzx r8d, byte [rdi + rdx]
+  mov byte [rdi + rcx], r8b
+  mov byte [rdi + rdx], al
+  add rcx, 1
+  sub rdx, 1
+  cmp rcx, rdx
+  jb @next
+@done:
+  ret
+}

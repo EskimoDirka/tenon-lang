@@ -1,0 +1,63 @@
+block quic_varint
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in rdx = out: &mut [u64; 1]
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  def k1 = n >= 1 && buf[0] < 64
+  def k2 = n >= 2 && buf[0] >= 64 && buf[0] < 128
+  def k4 = n >= 4 && buf[0] >= 128 && buf[0] < 192
+  def k8 = n >= 8 && buf[0] >= 192
+  give k1 => r == 1 && out[0] == buf[0]
+  give k2 => r == 2 && out[0] == 256 * (buf[0] - 64) + buf[1]
+  give k4 => r == 4 && out[0] == 0x1000000 * (buf[0] - 128) + 0x10000 * buf[1] + 256 * buf[2] + buf[3]
+  give k8 => r == 8
+  give k8 => out[0] == 0x100000000000000 * (buf[0] - 192) + 0x1000000000000 * buf[1] + 0x10000000000 * buf[2] + 0x100000000 * buf[3] + 0x1000000 * buf[4] + 0x10000 * buf[5] + 256 * buf[6] + buf[7]
+  give !k1 && !k2 && !k4 && !k8 => r == 0 && out[0] == old out[0]
+{
+  test rsi, rsi
+  je @bad
+  movzx eax, byte [rdi]
+  cmp eax, 64
+  jb @one
+  cmp eax, 128
+  jb @two
+  cmp eax, 192
+  jb @four
+  cmp rsi, 8
+  jb @bad
+  mov rcx, qword [rdi]
+  bswap rcx
+  shl rcx, 2
+  shr rcx, 2
+  mov qword [rdx], rcx
+  mov eax, 8
+  ret
+@one:
+  mov qword [rdx], rax
+  mov eax, 1
+  ret
+@two:
+  cmp rsi, 2
+  jb @bad
+  sub eax, 64
+  shl eax, 8
+  movzx ecx, byte [rdi + 1]
+  add rcx, rax
+  mov qword [rdx], rcx
+  mov eax, 2
+  ret
+@four:
+  cmp rsi, 4
+  jb @bad
+  mov ecx, dword [rdi]
+  bswap ecx
+  and ecx, 0x3fffffff
+  mov qword [rdx], rcx
+  mov eax, 4
+  ret
+@bad:
+  xor eax, eax
+  ret
+}

@@ -1,0 +1,36 @@
+block add192
+  in rdi = r: &mut [u64; 3]
+  in rsi = a: &[u64; 3]
+  in rdx = b: &[u64; 3]
+  out rax = c: u64
+  clobber rcx, flags
+  stack 0
+  def c0 = a[0] > MAX - b[0]
+  def c1 = a[1] > MAX - b[1] || c0 && a[1] == MAX - b[1]
+  def c2 = a[2] > MAX - b[2] || c1 && a[2] == MAX - b[2]
+  give c2 => c == 1
+  give !c2 => c == 0
+  give !c0 => r[0] == a[0] + b[0]
+  give c0 => r[0] == a[0] - (MAX - b[0]) - 1
+  give !c0 && !c1 => r[1] == a[1] + b[1]
+  give !c0 && c1 => r[1] == a[1] - (MAX - b[1]) - 1
+  give c0 && !c1 => r[1] == a[1] + b[1] + 1
+  give c0 && c1 => r[1] == a[1] - (MAX - b[1])
+  give !c1 && !c2 => r[2] == a[2] + b[2]
+  give !c1 && c2 => r[2] == a[2] - (MAX - b[2]) - 1
+  give c1 && !c2 => r[2] == a[2] + b[2] + 1
+  give c1 && c2 => r[2] == a[2] - (MAX - b[2])
+{
+  mov rcx, qword [rsi]
+  add rcx, qword [rdx]
+  mov qword [rdi], rcx
+  mov rcx, qword [rsi + 8]
+  adc rcx, qword [rdx + 8]
+  mov qword [rdi + 8], rcx
+  mov rcx, qword [rsi + 16]
+  adc rcx, qword [rdx + 16]
+  mov qword [rdi + 16], rcx
+  mov eax, 0
+  adc rax, 0
+  ret
+}

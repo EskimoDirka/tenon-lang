@@ -1,0 +1,42 @@
+block parse_hhmm
+  in rdi = s: &[u8; 5]
+  out rax = r: u64
+  clobber rcx, rdx, flags
+  stack 0
+  def h = s[0] >= 48 && s[0] <= 50 && s[1] >= 48 && s[1] <= 57 && (s[0] < 50 || s[1] <= 51)
+  def m = s[3] >= 48 && s[3] <= 53 && s[4] >= 48 && s[4] <= 57
+  def ok = h && m && s[2] == 58
+  give ok => r == 600 * (s[0] - 48) + 60 * (s[1] - 48) + 10 * (s[3] - 48) + (s[4] - 48)
+  give !ok => r == MAX
+{
+  cmp byte [rdi + 2], 58
+  jne @bad
+  movzx eax, byte [rdi]
+  sub rax, 48
+  cmp rax, 2
+  ja @bad
+  movzx ecx, byte [rdi + 1]
+  sub rcx, 48
+  cmp rcx, 9
+  ja @bad
+  lea rax, [rax + rax*4]
+  lea rax, [rcx + rax*2]
+  cmp rax, 23
+  ja @bad
+  movzx ecx, byte [rdi + 3]
+  sub rcx, 48
+  cmp rcx, 5
+  ja @bad
+  movzx edx, byte [rdi + 4]
+  sub rdx, 48
+  cmp rdx, 9
+  ja @bad
+  lea rax, [rax + rax*2]
+  lea rax, [rcx + rax*2]
+  lea rax, [rax + rax*4]
+  lea rax, [rdx + rax*2]
+  ret
+@bad:
+  mov rax, -1
+  ret
+}

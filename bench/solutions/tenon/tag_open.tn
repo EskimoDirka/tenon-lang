@@ -1,0 +1,47 @@
+block tag_open
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  in rcx = tag: &[u64; 4]
+  in r8 = want: &[u64; 4]
+  out rax = r: u64
+  clobber rcx, r9, r10, flags
+  stack 0
+  def same = tag[0] == want[0] && tag[1] == want[1] && tag[2] == want[2] && tag[3] == want[3]
+  give same => r == 1
+  give !same => r == 0
+  give same => forall i in 0..n: dst[i] == src[i]
+  give !same => forall i in 0..n: dst[i] == 0
+{
+  mov r9, qword [rcx]
+  xor r9, qword [r8]
+  mov r10, qword [rcx + 8]
+  xor r10, qword [r8 + 8]
+  or r9, r10
+  mov r10, qword [rcx + 16]
+  xor r10, qword [r8 + 16]
+  or r9, r10
+  mov r10, qword [rcx + 24]
+  xor r10, qword [r8 + 24]
+  or r9, r10
+  cmp r9, 1
+  sbb r9, r9
+  mov rax, r9
+  neg rax
+  xor ecx, ecx
+  test rdx, rdx
+  je @done
+loop @next
+  inv rcx < n
+  inv same => forall i in 0..rcx: dst[i] == src[i]
+  inv !same => forall i in 0..rcx: dst[i] == 0
+  dec n - rcx
+  movzx r10d, byte [rsi + rcx]
+  and r10, r9
+  mov byte [rdi + rcx], r10b
+  add rcx, 1
+  cmp rcx, rdx
+  jb @next
+@done:
+  ret
+}

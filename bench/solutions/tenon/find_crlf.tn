@@ -1,0 +1,32 @@
+block find_crlf
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  give r == MAX || n >= 2 && r < n - 1
+  give r != MAX => buf[r] == 13 && buf[r + 1] == 10
+  give r != MAX => forall i in 0..r: buf[i] != 13 || buf[i + 1] != 10
+  give r == MAX && n >= 2 => forall i in 0..n - 1: buf[i] != 13 || buf[i + 1] != 10
+{
+  mov rcx, rsi
+  sub rcx, 1
+  jbe @none
+  xor eax, eax
+loop @next
+  inv rax < n - 1
+  inv forall i in 0..rax: buf[i] != 13 || buf[i + 1] != 10
+  dec n - rax
+  cmp byte [rdi + rax], 13
+  jne @skip
+  cmp byte [rdi + rax + 1], 10
+  je @done
+@skip:
+  add rax, 1
+  cmp rax, rcx
+  jb @next
+@none:
+  mov rax, -1
+@done:
+  ret
+}

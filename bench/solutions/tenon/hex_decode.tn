@@ -1,0 +1,63 @@
+block hex_decode
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; m]
+  in rdx = n: u64
+  in rcx = m: u64
+  out rax = r: u64
+  clobber r8, r9, r10, flags
+  stack 0
+  need n <= m
+  need m - n == n
+  give r == MAX || r < m
+  give r != MAX => (src[r] < 48 || src[r] > 57) && (src[r] < 65 || src[r] > 70)
+  give r != MAX => forall i in 0..r: src[i] >= 48 && src[i] <= 57 || src[i] >= 65 && src[i] <= 70
+  give r == MAX => forall i in 0..m: src[i] >= 48 && src[i] <= 57 || src[i] >= 65 && src[i] <= 70
+  give forall i in 0..n: 2 * i + 1 < r && src[2 * i] <= 57 && src[2 * i + 1] <= 57 => dst[i] == 16 * (src[2 * i] - 48) + (src[2 * i + 1] - 48)
+  give forall i in 0..n: 2 * i + 1 < r && src[2 * i] <= 57 && src[2 * i + 1] > 57 => dst[i] == 16 * (src[2 * i] - 48) + (src[2 * i + 1] - 55)
+  give forall i in 0..n: 2 * i + 1 < r && src[2 * i] > 57 && src[2 * i + 1] <= 57 => dst[i] == 16 * (src[2 * i] - 55) + (src[2 * i + 1] - 48)
+  give forall i in 0..n: 2 * i + 1 < r && src[2 * i] > 57 && src[2 * i + 1] > 57 => dst[i] == 16 * (src[2 * i] - 55) + (src[2 * i + 1] - 55)
+  give forall i in 0..n: 2 * i + 1 >= r => dst[i] == old dst[i]
+{
+  xor r8d, r8d
+  test rdx, rdx
+  je @all
+loop @next
+  inv r8 < n
+  inv forall i in 0..2 * r8: src[i] >= 48 && src[i] <= 57 || src[i] >= 65 && src[i] <= 70
+  inv forall i in 0..r8: src[2 * i] <= 57 && src[2 * i + 1] <= 57 => dst[i] == 16 * (src[2 * i] - 48) + (src[2 * i + 1] - 48)
+  inv forall i in 0..r8: src[2 * i] <= 57 && src[2 * i + 1] > 57 => dst[i] == 16 * (src[2 * i] - 48) + (src[2 * i + 1] - 55)
+  inv forall i in 0..r8: src[2 * i] > 57 && src[2 * i + 1] <= 57 => dst[i] == 16 * (src[2 * i] - 55) + (src[2 * i + 1] - 48)
+  inv forall i in 0..r8: src[2 * i] > 57 && src[2 * i + 1] > 57 => dst[i] == 16 * (src[2 * i] - 55) + (src[2 * i + 1] - 55)
+  inv forall i in r8..n: dst[i] == old dst[i]
+  dec n - r8
+  lea rax, [r8 + r8]
+  movzx r9d, byte [rsi + r8*2]
+  sub r9, 48
+  cmp r9, 9
+  jbe @low
+  sub r9, 17
+  cmp r9, 5
+  ja @bad
+  add r9, 10
+@low:
+  add rax, 1
+  movzx r10d, byte [rsi + r8*2 + 1]
+  sub r10, 48
+  cmp r10, 9
+  jbe @store
+  sub r10, 17
+  cmp r10, 5
+  ja @bad
+  add r10, 10
+@store:
+  shl r9, 4
+  add r9, r10
+  mov byte [rdi + r8], r9b
+  add r8, 1
+  cmp r8, rdx
+  jb @next
+@all:
+  mov rax, -1
+@bad:
+  ret
+}
