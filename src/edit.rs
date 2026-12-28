@@ -56,7 +56,7 @@ pub fn log_path(file: &Path) -> PathBuf {
 
 /// The program and its log as they were at one moment.
 pub fn snapshot(file: &Path) -> Result<(String, Option<State>), Refusal> {
-    let file = &std::fs::canonicalize(file).unwrap_or(file.into());
+    let file = &io(keys::real_path(file), file)?;
     let log = log_path(file);
     match File::open(&log) {
         Ok(mut f) => {
@@ -102,7 +102,7 @@ struct Open {
 impl Open {
     fn new(file: &Path) -> Result<Open, Refusal> {
         // Follow links, so that swapping the file in does not replace the link.
-        let file = std::fs::canonicalize(file).unwrap_or(file.into());
+        let file = io(keys::real_path(file), file)?;
         let at = log_path(&file);
         let mut log_file = io(OpenOptions::new().read(true).append(true).create(true).open(&at), &at)?;
         lock(&log_file, libc::LOCK_EX, &at)?;

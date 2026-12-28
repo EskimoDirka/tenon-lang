@@ -462,6 +462,23 @@ fn a_second_name_does_not_help() {
     assert!(has(&d.tenon("check", "").1, "E-LOG"));
 }
 
+/// A new file reached through a linked folder has the same issuer as once it exists.
+#[test]
+fn linked_folders_have_one_issuer() {
+    let mut real = Dir::signed("linked", "");
+    std::fs::create_dir(real.0.join("programs")).unwrap();
+    let link = std::env::temp_dir().join(format!("tenon-{}-alias", std::process::id()));
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(real.0.join("programs"), &link).unwrap();
+    let d = Dir(link.clone(), real.1.take());
+    let (_, first) = d.tenon("edit copy --as ann --base new --why x", &sample("copy"));
+    let (_, then) = d.tenon("check", "");
+    let log = d.log();
+    std::fs::remove_file(&link).unwrap();
+    assert!(!has(&first, "E-LOG") && !has(&then, "E-LOG"), "{first}{then}");
+    assert!(log.contains("\"sig\""), "{log}");
+}
+
 /// The commands that agents use to get a key.
 #[test]
 fn key_commands() {

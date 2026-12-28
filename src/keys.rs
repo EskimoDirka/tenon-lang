@@ -7,7 +7,7 @@ use crate::json::{self, obj, s, J};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const TRUST_FILE: &str = "tenon.trust";
 
@@ -103,9 +103,22 @@ impl Identity {
     }
 }
 
+/// The program's place with all links followed. A new file goes by its folder, so
+/// that its issuer and log are the same before and after it exists.
+pub fn real_path(program: &Path) -> std::io::Result<PathBuf> {
+    if let Ok(p) = std::fs::canonicalize(program) {
+        return Ok(p);
+    }
+    let full = std::path::absolute(program)?;
+    match (full.parent(), full.file_name()) {
+        (Some(d), Some(n)) => Ok(std::fs::canonicalize(d)?.join(n)),
+        _ => Ok(full),
+    }
+}
+
 /// The issuer for programs in this folder: the nearest `tenon.trust` here or above.
 pub fn issuer_for(program: &Path) -> Result<Option<String>, String> {
-    let full = std::path::absolute(program).map_err(|e| e.to_string())?;
+    let full = real_path(program).map_err(|e| e.to_string())?;
     for d in full.ancestors().skip(1) {
         let f = d.join(TRUST_FILE);
         match std::fs::read_to_string(&f) {

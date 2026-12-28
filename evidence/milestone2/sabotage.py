@@ -24,6 +24,7 @@ BUGS = [
     ("src/log.rs", 'if !good {', 'if false {', "identity: unsigned lines pass in a signed log"),
     ("src/log.rs", 'if w.name != e.by || !keys::cert_ok(issuer, &w.name, &w.public(), &w.cert) {', 'if false {', "identity: uncertified keys may write"),
     ("src/keys.rs", '{issuer}\\n{name}\\n{key}', '{issuer}\\n{key}', "identity: a certificate fits any name"),
+    ("src/keys.rs", 'Ok(std::fs::canonicalize(d)?.join(n))', 'Ok(full.clone())', "identity: a new file in a linked folder misses its issuer"),
     ("src/edit.rs", 'if log.lines > 0 && log.issuer != want {', 'if false {', "identity: the issuer may be swapped"),
     ("src/edit.rs", 'if now != base {', 'if false {', "stale edits are applied"),
     ("src/edit.rs", 'lock(&log_file, libc::LOCK_EX, &at)?;', '', "no lock"),
