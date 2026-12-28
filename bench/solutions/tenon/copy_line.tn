@@ -1,0 +1,61 @@
+block copy_line
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  out rax = r: u64
+  clobber rcx, r8, flags
+  stack 0
+  give r <= n
+  give r > 0 => src[r - 1] != 32 && src[r - 1] != 9
+  give forall i in r..n: src[i] == 32 || src[i] == 9
+  give forall i in 0..r: dst[i] == src[i]
+  give forall i in r..n: dst[i] == 0
+{
+  mov rax, rdx
+  test rax, rax
+  je @end
+loop @cut
+  inv rax > 0
+  inv rax <= n
+  inv forall i in rax..n: src[i] == 32 || src[i] == 9
+  dec rax
+  mov rcx, rax
+  sub rcx, 1
+  movzx r8d, byte [rsi + rcx]
+  cmp r8, 32
+  je @drop
+  cmp r8, 9
+  jne @kept
+@drop:
+  mov rax, rcx
+  test rax, rax
+  jne @cut
+@kept:
+  xor ecx, ecx
+  test rax, rax
+  je @zeros
+loop @copy
+  inv rcx < rax
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec rax - rcx
+  movzx r8d, byte [rsi + rcx]
+  mov byte [rdi + rcx], r8b
+  add rcx, 1
+  cmp rcx, rax
+  jb @copy
+@zeros:
+  cmp rcx, rdx
+  jae @end
+loop @fill
+  inv rcx >= rax
+  inv rcx < n
+  inv forall i in 0..rax: dst[i] == src[i]
+  inv forall i in rax..rcx: dst[i] == 0
+  dec n - rcx
+  mov byte [rdi + rcx], 0
+  add rcx, 1
+  cmp rcx, rdx
+  jb @fill
+@end:
+  ret
+}
