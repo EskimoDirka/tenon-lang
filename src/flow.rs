@@ -1,8 +1,9 @@
 //! Control-flow shape, and what each register holds, without any solver.
 //!
 //! TRUSTED.
+use crate::calls::{regs_written, Callees};
 use crate::contract::{regions, regs_in, Region};
-use crate::model::{Op, RSP};
+use crate::model::{Op, RAX, RDX, RSP};
 use crate::syntax::*;
 use crate::Diag;
 use std::collections::BTreeSet;
@@ -16,21 +17,26 @@ pub enum Know {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Kinds {
     pub regs: [Know; 16],
-    pub flags: bool,
+    /// Flags that are known, as bits.
+    pub flags: u8,
+    /// What `push` has saved, oldest first.
+    pub stack: Vec<Know>,
 }
 impl Kinds {
-    /// What is known on both of two ways in.
-    fn meet(&self, o: &Kinds) -> Kinds {
+    /// What is known on both of two ways in. None if they saved different amounts.
+    fn meet(&self, o: &Kinds) -> Option<Kinds> {
+        let both = |(a, b): (&Know, &Know)| match (*a, *b) {
+            (a, b) if a == b => a,
+            (Know::Int(a), Know::Int(b)) => Know::Int(a.min(b)),
+            _ => Know::Int(0),
+        };
         let mut r = self.clone();
         for i in 0..16 {
-            r.regs[i] = match (self.regs[i], o.regs[i]) {
-                (a, b) if a == b => a,
-                (Know::Int(a), Know::Int(b)) => Know::Int(a.min(b)),
-                _ => Know::Int(0),
-            };
+            r.regs[i] = both((&self.regs[i], &o.regs[i]));
         }
         r.flags &= o.flags;
-        r
+        r.stack = self.stack.iter().zip(&o.stack).map(both).collect();
+        (self.stack.len() == o.stack.len()).then_some(r)
     }
 }
 
@@ -39,11 +45,14 @@ pub struct LoopInfo {
     pub end: usize,
     pub regs: BTreeSet<u8>,
     pub regions: BTreeSet<usize>,
+    /// Positions on the stack that a `push` in the range fills.
+    pub slots: BTreeSet<usize>,
 }
 pub struct Flow {
     /// What is known on arrival at each body item, whichever way it was reached.
     pub at: Vec<Kinds>,
     pub loops: Vec<Option<LoopInfo>>,
+    pub callees: Callees,
 }
 
 pub fn target(b: &Block, name: &str) -> Option<usize> {
@@ -60,8 +69,8 @@ fn shape(b: &Block) -> Result<Vec<Option<usize>>, Diag> {
     if n == 0 {
         return Err(Diag::new("E-FLOW", b.line, "the body is empty"));
     }
-    if b.body[n - 1].kind != Kind::Ret {
-        return bad(n - 1, "the last instruction must be `ret`".into());
+    if !matches!(b.body[n - 1].kind, Kind::Ret | Kind::Jmp(_)) {
+        return bad(n - 1, "the last instruction must be `ret` or `jmp`".into());
     }
     let mut ends = vec![None; n];
     let mut jumps = vec![];
@@ -71,7 +80,7 @@ fn shape(b: &Block) -> Result<Vec<Option<usize>>, Diag> {
             Kind::Label(l) | Kind::Loop { name: l, .. } if target(b, l) != Some(i) => {
                 return bad(i, format!("label `@{l}` is defined twice"));
             }
-            Kind::Jcc(_, l) => {
+            Kind::Jcc(_, l) | Kind::Jmp(l) => {
                 let Some(t) = target(b, l) else { return bad(i, format!("no label `@{l}`")) };
                 if t < i {
                     if !matches!(b.body[t].kind, Kind::Loop { .. }) {
@@ -84,7 +93,7 @@ fn shape(b: &Block) -> Result<Vec<Option<usize>>, Diag> {
             }
             _ => {}
         }
-        if i > 0 && b.body[i - 1].kind == Kind::Ret && !matches!(it.kind, Kind::Label(_) | Kind::Loop { .. }) {
+        if i > 0 && matches!(b.body[i - 1].kind, Kind::Ret | Kind::Jmp(_)) && !matches!(it.kind, Kind::Label(_) | Kind::Loop { .. }) {
             return bad(i, "unreachable code".into());
         }
     }
@@ -108,6 +117,7 @@ fn shape(b: &Block) -> Result<Vec<Option<usize>>, Diag> {
 
 struct Step<'a> {
     rs: &'a [Region],
+    callees: &'a Callees,
     line: usize,
     errs: Vec<Diag>,
 }
@@ -170,9 +180,18 @@ impl Step<'_> {
         let mut result = None; // region, when the result is a pointer
         if i.op == Op::Mov && matches!(i.dst, Opnd::Reg(_)) && ptr(k, &i.src).is_some() {
             result = ptr(k, &i.src);
-        } else if i.op == Op::Add && ptr(k, &i.dst).is_some() {
+        } else if matches!(i.op, Op::Add | Op::Sub) && ptr(k, &i.dst).is_some() {
             result = ptr(k, &i.dst);
             self.read(k, &i.src);
+        } else if let (Op::Lea, Opnd::Mem(m)) = (i.op, &i.src) {
+            let base = Opnd::Reg((m.base, 64));
+            result = ptr(k, &base);
+            if result.is_none() {
+                self.read(k, &base);
+            }
+            if let Some((x, _)) = m.index {
+                self.int(k, (x, 64));
+            }
         } else if !zeroing {
             self.read(k, &i.src);
             if i.op.reads_dst() {
@@ -188,8 +207,14 @@ impl Step<'_> {
                 self.errs.extend(new.into_iter().filter(|d| d.code == "E-WRITE"));
             }
         }
-        if i.op.sets_flags() {
-            k.flags = result.is_none(); // flags of pointer arithmetic depend on the address
+        self.flags(k, i.op.reads_flags());
+        k.flags = match result {
+            Some(_) if i.op.sets_flags() => 0, // they depend on the address
+            _ => i.op.flags_after(k.flags),
+        };
+        if i.op == Op::Mul {
+            (k.regs[RAX as usize], k.regs[RDX as usize]) = (Know::Int(64), Know::Int(64));
+            return;
         }
         if let (Opnd::Reg((r, w)), true) = (i.dst, i.op.writes_dst()) {
             if r == RSP {
@@ -203,12 +228,59 @@ impl Step<'_> {
             };
         }
     }
+    fn flags(&mut self, k: &Kinds, need: u8) {
+        if need & !k.flags != 0 {
+            let names: Vec<&str> = ["cf", "zf", "sf", "of"].into_iter().enumerate().filter(|(i, _)| need & !k.flags & 1 << i != 0).map(|x| x.1).collect();
+            self.bad("E-FLAG", format!("{} unknown here", names.join(", ") + if names.len() == 1 { " is" } else { " are" }));
+        }
+    }
+    fn call(&mut self, k: &mut Kinds, name: &str) {
+        let Some(c) = self.callees.get(name) else {
+            return self.bad("E-CALL", format!("there is no block `{name}` to call"));
+        };
+        for x in &c.b.ins {
+            let r = reg_name(x.reg);
+            match (&x.ty, k.regs[x.reg.0 as usize]) {
+                (Ty::Int(_), _) => self.int(k, x.reg),
+                (Ty::Region { mutable: true, .. }, Know::Ptr(p)) if !self.rs[p].mutable => {
+                    let m = format!("`{name}` writes to `{}`, but `{}` in {r} is read-only", x.name, self.rs[p].name);
+                    self.bad("E-WRITE", m)
+                }
+                (_, Know::Ptr(_)) => {}
+                (_, Know::Int(0)) => self.bad("E-JUNK", format!("{r} holds an unknown value here, but `{name}` takes `{}` in it", x.name)),
+                (_, Know::Int(_)) => self.bad("E-PTR", format!("{r} is a number here, but `{name}` takes the pointer `{}` in it", x.name)),
+            }
+        }
+        for r in &c.b.clobber {
+            k.regs[*r as usize] = Know::Int(0);
+        }
+        for o in &c.b.outs {
+            k.regs[o.reg.0 as usize] = Know::Int(o.reg.1);
+        }
+        k.flags = 0;
+    }
+    /// Anything but a jump or `ret`.
+    fn item(&mut self, k: &mut Kinds, i: &Kind) {
+        match i {
+            Kind::Ins(x) => self.ins(k, x),
+            Kind::Call(n) => self.call(k, n),
+            // Saving a register does not look at it, so any content will do.
+            Kind::Push(r) => k.stack.push(k.regs[*r as usize]),
+            Kind::Pop(r) => match k.stack.pop() {
+                Some(v) => k.regs[*r as usize] = v,
+                None => self.bad("E-STACK", "nothing has been pushed here".into()),
+            },
+            Kind::Loop { .. } => k.flags = 0,
+            Kind::Label(_) | Kind::Jcc(..) | Kind::Jmp(_) | Kind::Ret => {}
+        }
+    }
 }
 
-pub fn analyze(b: &Block) -> Result<Flow, Vec<Diag>> {
+/// `callees` must hold every block that `b` calls.
+pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     let ends = shape(b).map_err(|e| vec![e])?;
     let rs = regions(b);
-    let mut start = Kinds { regs: [Know::Int(0); 16], flags: false };
+    let mut start = Kinds { regs: [Know::Int(0); 16], flags: 0, stack: vec![] };
     let mut nth = 0;
     for x in &b.ins {
         start.regs[x.reg.0 as usize] = match x.ty {
@@ -226,7 +298,13 @@ pub fn analyze(b: &Block) -> Result<Flow, Vec<Diag>> {
     // Knowledge only ever shrinks, so this ends.
     while let Some((i, k)) = todo.pop() {
         let new = match &at[i] {
-            Some(old) => old.meet(&k),
+            Some(old) => match old.meet(&k) {
+                Some(m) => m,
+                None => {
+                    let m = "the ways to this line have pushed different numbers of registers";
+                    return Err(vec![Diag::new("E-STACK", b.body[i].line, m)]);
+                }
+            },
             None => k,
         };
         if at[i].as_ref() == Some(&new) {
@@ -234,13 +312,15 @@ pub fn analyze(b: &Block) -> Result<Flow, Vec<Diag>> {
         }
         at[i] = Some(new.clone());
         let mut k = new;
-        let mut s = Step { rs: &rs, line: 0, errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: 0, errs: vec![] };
+        s.item(&mut k, &b.body[i].kind);
         match &b.body[i].kind {
             Kind::Ret => continue,
-            Kind::Ins(x) => s.ins(&mut k, x),
-            Kind::Loop { .. } => k.flags = false,
-            Kind::Jcc(_, l) => todo.push((target(b, l).unwrap(), k.clone())),
-            Kind::Label(_) => {}
+            Kind::Jcc(_, l) | Kind::Jmp(l) => todo.push((target(b, l).unwrap(), k.clone())),
+            _ => {}
+        }
+        if matches!(b.body[i].kind, Kind::Jmp(_)) {
+            continue;
         }
         todo.push((i + 1, k));
     }
@@ -250,14 +330,21 @@ pub fn analyze(b: &Block) -> Result<Flow, Vec<Diag>> {
     let at: Vec<Kinds> = at.into_iter().flatten().collect();
     // Second pass over the settled facts, so each problem is reported once.
     let mut wrote_flags = false;
+    let mut deepest = 0u64;
     for (it, k) in b.body.iter().zip(&at) {
-        let mut s = Step { rs: &rs, line: it.line, errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: it.line, errs: vec![] };
+        s.item(&mut k.clone(), &it.kind);
+        let saved = 8 * k.stack.len() as u64;
         match &it.kind {
-            Kind::Ins(x) => {
-                wrote_flags |= x.op.sets_flags();
-                s.ins(&mut k.clone(), x)
+            Kind::Ins(x) => wrote_flags |= x.op.sets_flags(),
+            Kind::Push(_) => deepest = deepest.max(saved + 8),
+            Kind::Call(n) => {
+                if let Some(c) = callees.get(n) {
+                    wrote_flags |= c.b.clobber_flags;
+                    deepest = deepest.max(c.b.stack.saturating_add(saved + 8));
+                }
             }
-            Kind::Jcc(..) if !k.flags => s.bad("E-FLAG", "the flags are unknown here".into()),
+            Kind::Jcc(c, _) => s.flags(k, c.reads()),
             Kind::Loop { inv, dec, .. } => {
                 for c in inv.iter().chain([dec]) {
                     s.line = c.line;
@@ -267,6 +354,9 @@ pub fn analyze(b: &Block) -> Result<Flow, Vec<Diag>> {
                 }
             }
             Kind::Ret => {
+                if saved > 0 {
+                    s.bad("E-STACK", format!("{} pushed registers are still on the stack at this `ret`", k.stack.len()));
+                }
                 for o in &b.outs {
                     match k.regs[o.reg.0 as usize] {
                         Know::Ptr(_) => s.bad("E-PTR", format!("`{}` would return a pointer", o.name)),
@@ -281,8 +371,9 @@ pub fn analyze(b: &Block) -> Result<Flow, Vec<Diag>> {
         }
         errs.extend(s.errs);
     }
-    if b.stack != 0 {
-        errs.push(Diag::new("E-STACK", b.stack_line, "this body uses 0 bytes of stack; write `stack 0`"));
+    if b.stack != deepest && !errs.iter().any(|d| ["E-STACK", "E-CALL"].contains(&d.code)) {
+        let m = format!("this body uses {deepest} bytes of stack; the header must say `stack {deepest}`");
+        errs.push(Diag::new("E-STACK", b.stack_line, m));
     }
     if wrote_flags != b.clobber_flags {
         let m = if wrote_flags { "the body changes the flags; add `flags`" } else { "the body never changes the flags" };
@@ -297,29 +388,32 @@ pub fn analyze(b: &Block) -> Result<Flow, Vec<Diag>> {
     if !errs.is_empty() {
         return Err(errs);
     }
-    let loops = ends.iter().enumerate().map(|(h, e)| e.map(|end| writes(b, &at, h, end))).collect();
-    Ok(Flow { at, loops })
+    let loops = ends.iter().enumerate().map(|(h, e)| e.map(|end| writes(b, callees, &at, h, end))).collect();
+    Ok(Flow { at, loops, callees: callees.clone() })
 }
 
 /// Everything a loop's range may write.
-fn writes(b: &Block, at: &[Kinds], h: usize, end: usize) -> LoopInfo {
-    let mut info = LoopInfo { end, regs: BTreeSet::new(), regions: BTreeSet::new() };
+fn writes(b: &Block, callees: &Callees, at: &[Kinds], h: usize, end: usize) -> LoopInfo {
+    let mut info = LoopInfo { end, regs: BTreeSet::new(), regions: BTreeSet::new(), slots: BTreeSet::new() };
     for i in h..=end {
-        if let Kind::Ins(x) = &b.body[i].kind {
-            match x.dst {
-                _ if !x.op.writes_dst() => {}
-                Opnd::Reg((r, _)) => {
-                    info.regs.insert(r);
-                }
-                Opnd::Mem(m) => match at[i].regs[m.base as usize] {
-                    Know::Ptr(p) => {
-                        info.regions.insert(p);
-                    }
-                    k => unreachable!("store through {k:?}"),
-                },
-                Opnd::Imm(_) => unreachable!(),
+        let mut through = |r: u8| match at[i].regs[r as usize] {
+            Know::Ptr(p) => {
+                info.regions.insert(p);
             }
+            k => unreachable!("store through {k:?}"),
+        };
+        match &b.body[i].kind {
+            Kind::Ins(Ins { op, dst: Opnd::Mem(m), .. }) if op.writes_dst() => through(m.base),
+            Kind::Call(n) => {
+                let mutable = |x: &&Bind| matches!(x.ty, Ty::Region { mutable: true, .. });
+                callees[n].b.ins.iter().filter(mutable).for_each(|x| through(x.reg.0));
+            }
+            Kind::Push(_) => {
+                info.slots.insert(at[i].stack.len());
+            }
+            _ => {}
         }
+        info.regs.extend(regs_written(&b.body[i].kind, callees));
     }
     info
 }

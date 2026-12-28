@@ -1,6 +1,6 @@
 # Known gaps
 
-Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 and 2. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
+Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 to 3. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
 
 **Rule:** a change that finds or leaves a gap adds it here in the same pull request. A fix moves its line to "Closed", with the test that shows it. Before a milestone is called done, every gap planned for it is closed or moved, with the reason.
 
@@ -27,9 +27,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| 31 instructions, calls and stack use are missing (D8) | 3 |
-| `E-STALE-DEP` is never raised | 3 |
-| `tenon check` runs blocks one at a time and cannot be limited to some of them (D31) | 3 |
+| A callee's `forall` may not be used at a place the caller needs, mostly when they see the bytes in different sizes (D35). A correct program is then refused | 5, if real routines hit it |
+| No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
+| `tenon run` and `tenon list` work on one file; code cannot be called from C yet | 5 |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 5, if real routines hit the limit |
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
@@ -44,6 +44,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Every test agent succeeded at first try, so we do not know whether error reports help | 4: harder tasks, further from the examples |
 | Planted wrong contracts were short, and we chose the faults | 4: longer contracts, faults chosen by another agent |
 | Test agents were told, not forced, to stay in their folder | 4: run them in separate containers |
+| No fresh agent has written a program with calls, or used `known` or `--trace` (D39) | 4 |
 | Speed was measured on small blocks on one machine (D10, D31) | 5: under 1 second on real routines |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
 
@@ -58,3 +59,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A new program in a linked folder could start with an unsigned log, which was then refused | Test: `linked_folders_have_one_issuer` |
 | A proven block without approval claimed L1 although its tests had not finished | Test: `long_loops_can_still_be_proven` |
 | An approver could not see the first block of a new file | Test: `loose_is_strong_only_with_approval` |
+| 31 instructions, calls and stack use were missing (D8) | Tests: `accepted`, `rejected`, `accepted_mutants_never_misbehave` in `tests/calls.rs`; every form in `tests/hardware.rs` and `tests/encoder.rs` |
+| `E-STALE-DEP` was never raised | Test: `edits_look_at_calls` |
+| `tenon check` ran blocks one at a time and could not be limited to some of them (D31) | D40. Tests: `parallel_checks_repeat`, `a_partial_check_says_so` |

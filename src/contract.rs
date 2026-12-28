@@ -260,6 +260,18 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
     Ok(())
 }
 
+/// Does the line read memory, directly or through a `def`?
+pub fn reads_region(b: &Block, e: &Expr) -> bool {
+    match e {
+        Expr::Elem { .. } => true,
+        Expr::Num(_) | Expr::Max | Expr::Reg(_) => false,
+        Expr::Name(n) => b.defs.iter().any(|d| d.0 == *n && reads_region(b, &d.1.e)),
+        Expr::Not(a) => reads_region(b, a),
+        Expr::Bin(_, a, c) | Expr::Implies(a, c) => reads_region(b, a) || reads_region(b, c),
+        Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().any(|x| reads_region(b, x)),
+    }
+}
+
 /// Registers a contract line names.
 pub fn regs_in(e: &Expr, out: &mut Vec<Reg>) {
     match e {
@@ -288,6 +300,34 @@ pub struct Cx<'a> {
     pub reg: &'a dyn Fn(Reg) -> T,
     pub now: &'a [T],
     pub entry: &'a [T],
+    /// For a callee's contract: where each of its regions starts in the
+    /// caller's region, in bytes, and the caller's element size. Else empty.
+    pub view: &'a [View],
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct View {
+    pub off: T,
+    pub outer: u8,
+    pub inner: u8,
+}
+impl View {
+    fn plain(&self) -> bool {
+        as_const(self.off) == Some(0) && self.outer == self.inner
+    }
+    /// The caller's index of the callee's element `i`.
+    pub fn outward(&self, i: T) -> T {
+        if self.plain() {
+            return i;
+        }
+        shr(add(self.off, elem_off(i, self.inner)), self.outer.trailing_zeros() as u8)
+    }
+    /// The callee's index of the caller's element `i`.
+    pub fn inward(&self, i: T) -> T {
+        if self.plain() {
+            return i;
+        }
+        shr(sub(elem_off(i, self.outer), self.off), self.inner.trailing_zeros() as u8)
+    }
 }
 #[derive(Default)]
 struct St {
@@ -376,10 +416,12 @@ impl Cx<'_> {
                 let i = self.val(ix, s);
                 let k = self.regions.iter().position(|r| r.name == *region).unwrap();
                 let r = &self.regions[k];
-                s.idx.push(i);
+                let view = self.view.get(k);
+                s.idx.push(view.map_or(i, |v| v.outward(i)));
                 self.need(s, ult(i, len_term(&r.len, self.names)));
                 let m = if *old || s.in_def { self.entry[k] } else { self.now[k] };
-                zx(64, load(m, elem_off(i, r.elem), r.elem))
+                let at = elem_off(i, r.elem);
+                zx(64, load(m, view.map_or(at, |v| add(v.off, at)), r.elem))
             }
             Expr::Not(a) => not(self.val(a, s)),
             Expr::Implies(..) | Expr::Forall { .. } => self.top(e, s),

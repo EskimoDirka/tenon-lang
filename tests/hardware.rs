@@ -4,7 +4,7 @@ mod common;
 use common::*;
 use tenon::encode::encode;
 use tenon::interp::{Machine, Rng, V};
-use tenon::model::{Flags, Op, RSP};
+use tenon::model::{Flags, Op, ALL_FLAGS, RSP};
 use tenon::native::{call, Map, Regs};
 use tenon::syntax::*;
 use tenon::term;
@@ -36,7 +36,7 @@ fn value(r: &mut Rng) -> u64 {
     }
 }
 fn flags(bits: u64) -> Flags {
-    let f = |i: usize| term::bool(bits & FLAGS[i].1 != 0);
+    let f = |i: usize| Some(term::bool(bits & FLAGS[i].1 != 0));
     Flags { cf: f(0), zf: f(1), sf: f(2), of: f(3) }
 }
 
@@ -59,7 +59,7 @@ fn batch(forms: &[Ins]) -> Batch {
 fn compare(i: &Ins, code: *const u8, regs: [u64; 16], fl: u64, base: Option<(u8, u64)>, mem: &[u8]) {
     let mut real_mem = mem.to_vec();
     let start = real_mem.as_mut_ptr() as u64;
-    let mut m = Machine { regs: regs.map(V::Int), mem: vec![mem.to_vec()], flags: Some(flags(fl)) };
+    let mut m = Machine { regs: regs.map(V::Int), mem: vec![mem.to_vec()], flags: flags(fl), stack: vec![] };
     let mut real = Regs { r: regs, flags: 0x202 | fl };
     if let Some((b, off)) = base {
         m.regs[b as usize] = V::Ptr(0, off);
@@ -77,11 +77,15 @@ fn compare(i: &Ins, code: *const u8, regs: [u64; 16], fl: u64, base: Option<(u8,
         assert_eq!(real.r[r], want, "{} in {}", tenon::model::REGS[r], say());
     }
     assert!(real_mem == m.mem[0], "memory in {}", say());
-    if let Some(f) = m.flags {
-        for ((n, bit), t) in FLAGS.iter().zip([f.cf, f.zf, f.sf, f.of]) {
+    let f = m.flags;
+    for ((n, bit), t) in FLAGS.iter().zip([f.cf, f.zf, f.sf, f.of]) {
+        if let Some(t) = t {
             assert_eq!(real.flags & bit != 0, term::as_bool(t).unwrap(), "{n} in {}", say());
         }
     }
+    // What the flow analysis calls known is what the model computes.
+    let pointer = i.op.sets_flags() && matches!(i.dst, Opnd::Reg((d, _)) if base.is_some_and(|b| b.0 == d));
+    assert_eq!(f.known(), if pointer { 0 } else { i.op.flags_after(ALL_FLAGS) }, "{}", say());
 }
 
 fn random_flags(r: &mut Rng) -> u64 {
@@ -106,15 +110,48 @@ fn register_forms() {
 
 #[test]
 fn every_pair_of_bytes() {
-    let ops = [Op::Add, Op::Xor, Op::Cmp, Op::Test];
-    let forms = ops.map(|op| Ins { op, dst: Opnd::Reg((0, 8)), src: Opnd::Reg((1, 8)) });
+    let forms: Vec<Ins> = ALU.iter().map(|op| Ins { op: *op, dst: Opnd::Reg((0, 8)), src: Opnd::Reg((1, 8)) }).collect();
     let b = batch(&forms);
     for (i, at) in forms.iter().zip(&b.at) {
         for x in 0..65536u64 {
             let mut regs = [0; 16];
             (regs[0], regs[1]) = (x & 255, x >> 8);
-            compare(i, unsafe { b.map.ptr().add(*at) }, regs, 0, None, &[]);
+            compare(i, unsafe { b.map.ptr().add(*at) }, regs, x & 1, None, &[]);
+            compare(i, unsafe { b.map.ptr().add(*at) }, regs, !x & 1, None, &[]);
         }
+    }
+}
+
+/// Every byte value and every count.
+#[test]
+fn every_byte_and_count() {
+    let r = Opnd::Reg((6, 8));
+    let mut forms: Vec<Ins> = [Op::Neg, Op::Not].map(|op| Ins { op, dst: r, src: r }).to_vec();
+    for op in SHIFTS {
+        forms.extend((1..8).map(|k| Ins { op, dst: r, src: Opnd::Imm(k) }));
+    }
+    let b = batch(&forms);
+    for (i, at) in forms.iter().zip(&b.at) {
+        for x in 0..256u64 {
+            for fl in [0, FLAGS.iter().map(|f| f.1).sum()] {
+                let mut regs = [0; 16];
+                regs[6] = 0x1100 | x;
+                compare(i, unsafe { b.map.ptr().add(*at) }, regs, fl, None, &[]);
+            }
+        }
+    }
+}
+
+/// `lea` on plain numbers.
+#[test]
+fn address_arithmetic() {
+    let mut r = Rng(14);
+    for (k, (base, index, disp)) in addresses().into_iter().enumerate() {
+        let src = Opnd::Mem(Mem { size: 8, base, index, disp });
+        let i = Ins { op: Op::Lea, dst: Opnd::Reg(([0, 5, 9, 12][k % 4], 64)), src };
+        let b = batch(&[i]);
+        let regs = [0; 16].map(|_: u64| value(&mut r));
+        compare(&i, b.map.ptr(), regs, random_flags(&mut r), None, &[]);
     }
 }
 
@@ -170,22 +207,26 @@ fn pointer_moves() {
 /// Each condition, every flag combination, short and long jumps.
 #[test]
 fn jumps() {
-    for c in ["je", "jb", "jbe"] {
+    for c in ["je", "jne", "jb", "jae", "jbe", "ja", "jl", "jge", "jle", "jg", "jmp"] {
         for pad in [0, 40] {
+            // Code after `jmp` needs another way in.
+            let (first, extra) = if c == "jmp" { ("  je @on\n", "@on:\n") } else { ("", "") };
             let filler = "  mov edx, 5\n".repeat(pad);
             let src = format!(
-                "block j\n  clobber rcx, rdx\n  stack 0\n  give 0 == 0\n{{\n  {c} @yes\n  mov ecx, 1\n{filler}@yes:\n  ret\n}}\n"
+                "block j\n  clobber rcx, rdx\n  stack 0\n  give 0 == 0\n{{\n{first}  {c} @yes\n{extra}  mov ecx, 1\n{filler}@yes:\n  ret\n}}\n"
             );
             let b = parse(&src).unwrap().remove(0);
             let bytes = tenon::encode::assemble(&b);
-            assert_eq!(bytes[0].len(), if pad == 0 { 2 } else { 6 });
+            let at = (c == "jmp") as usize;
+            assert_eq!(bytes[at].len(), if pad == 0 { 2 } else { 6 - at });
             let map = Map::code(&bytes.concat());
             for k in 0..16u64 {
                 let fl = FLAGS.iter().enumerate().map(|(i, f)| f.1 * (k >> i & 1)).sum::<u64>();
                 let mut regs = Regs { flags: 0x202 | fl, ..Default::default() };
                 unsafe { call(&mut regs, map.ptr()) };
                 let Kind::Jcc(cond, _) = b.body[0].kind else { unreachable!() };
-                let want = term::as_bool(tenon::model::taken(cond, &flags(fl))).unwrap();
+                // With `jmp`, the leading `je` skips over it.
+                let want = term::as_bool(tenon::model::taken(cond, &flags(fl))).unwrap() != (c == "jmp");
                 assert_eq!(regs.r[1] == 0, want, "{c} with flags {fl:x}");
             }
         }

@@ -1,6 +1,6 @@
 # Tenon
 
-A typed, verified x86-64 assembly language written by agents, for agents. Status: milestone 2 of the v0.1 plan; ten instructions, no calls yet.
+A typed, verified x86-64 assembly language written by agents, for agents. Status: milestone 3 of the v0.1 plan; 41 instructions, calls and stack use.
 
 - [SPEC.md](SPEC.md): the language reference and source of truth
 - [DECISIONS.md](DECISIONS.md): what was chosen, why, and what is trusted

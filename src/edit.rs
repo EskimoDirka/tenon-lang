@@ -4,6 +4,7 @@
 //! the file and its log, apply the rules, write the log, then swap in the new
 //! file. A crash in between leaves a log that the file does not match, which
 //! `check` refuses.
+use crate::calls::callers;
 use crate::json::{obj, s, J};
 use crate::keys::{self, Identity};
 use crate::log::{Act, Entry, State, BEFORE};
@@ -32,6 +33,9 @@ fn io<X>(r: std::io::Result<X>, what: &Path) -> Result<X, Refusal> {
 
 pub fn rev(b: &Block) -> String {
     crate::log::sha(&print_block(b))[..16].into()
+}
+pub fn crev(b: &Block) -> String {
+    crate::log::sha(&print_header(b))[..16].into()
 }
 /// Who makes a change: a claimed name, or a key with a certificate.
 #[derive(Clone, Copy)]
@@ -185,6 +189,37 @@ pub struct Done {
     pub kv: Vec<(&'static str, J)>,
     pub text: Option<String>,
     pub log: State,
+    /// The file with the change in place, also when the change still waits for approval.
+    pub all: Vec<Block>,
+    /// The header differs from the one that callers were checked against.
+    pub new_header: bool,
+}
+fn put(blocks: &mut Vec<Block>, new: Block) {
+    match blocks.iter_mut().find(|b| b.name == new.name) {
+        Some(b) => *b = new,
+        None => blocks.push(new),
+    }
+}
+/// A block that others call cannot go.
+fn unused(id: &str, blocks: &[Block]) -> Result<(), Refusal> {
+    let who: Vec<&str> = callers(id, blocks).into_iter().map(|b| b.name.as_str()).collect();
+    if who.is_empty() {
+        return Ok(());
+    }
+    no("E-CALL", format!("`{id}` is still called by {}", who.join(", ")))
+}
+/// `uses` lists the callee headers that the new text was written against: NAME=CREV, comma-separated.
+fn check_uses(uses: &str, blocks: &[Block]) -> Result<(), Refusal> {
+    for u in uses.split(',').filter(|u| !u.is_empty()) {
+        let Some((n, c)) = u.split_once('=') else { return no("E-PARSE", format!("`{u}` is not NAME=CREV")) };
+        let now = blocks.iter().find(|b| b.name == n);
+        if now.map(crev).as_deref() != Some(c) {
+            let d = Diag::new("E-STALE-DEP", 1, format!("the header of `{n}` is not the one you read; redo your change against this one"));
+            let current = now.map_or(J::Null, |b| s(print_header(b)));
+            return Err(Refusal { d, more: vec![("crev", now.map_or(J::Null, |b| s(crev(b)))), ("current", current)] });
+        }
+    }
+    Ok(())
 }
 
 fn waiting(log: &State) -> Vec<(&'static str, J)> {
@@ -209,7 +244,7 @@ fn one_block(id: &str, text: &str) -> Result<Block, Refusal> {
 }
 
 /// Replace a block, or add one when `base` is `new`.
-pub fn edit(file: &Path, id: &str, base: &str, by: Who, why: &str, text: &str) -> Result<Done, Refusal> {
+pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, text: &str) -> Result<Done, Refusal> {
     let new = one_block(id, text)?;
     let mut o = Open::new(file)?;
     let at = match base {
@@ -219,7 +254,9 @@ pub fn edit(file: &Path, id: &str, base: &str, by: Who, why: &str, text: &str) -
         "new" => None,
         _ => Some(o.find(id, base)?),
     };
+    check_uses(uses, &o.blocks)?;
     let header = print_header(&new);
+    let new_header = at.is_none_or(|i| print_header(&o.blocks[i]) != header);
     if o.log.needs_approval(id, &header) {
         if why.trim().is_empty() {
             return no("E-APPROVAL", "this changes the header; keep it as it was, or give a reason with --why to propose the change");
@@ -228,18 +265,16 @@ pub fn edit(file: &Path, id: &str, base: &str, by: Who, why: &str, text: &str) -
         o.note(by, why, act)?;
         o.save_log()?;
         let kv = waiting(&o.log);
-        return Ok(Done { kv, text: Some(text.into()), log: o.log.clone() });
+        put(&mut o.blocks, new);
+        return Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, new_header });
     }
     match o.log.header(id) {
         None => o.note(by, why, Act::Add { id: id.into(), header })?,
         Some(_) => o.note(by, why, Act::Edit { id: id.into(), rev: rev(&new) })?,
     }
-    match at {
-        Some(i) => o.blocks[i] = new,
-        None => o.blocks.push(new),
-    }
+    put(&mut o.blocks, new);
     o.save()?;
-    Ok(Done { kv: vec![("applied", J::Bool(true))], text: Some(text.into()), log: o.log.clone() })
+    Ok(Done { kv: vec![("applied", J::Bool(true))], text: Some(text.into()), log: o.log, all: o.blocks, new_header })
 }
 
 /// Propose to take a block out.
@@ -249,10 +284,11 @@ pub fn remove(file: &Path, id: &str, base: &str, by: Who, why: &str) -> Result<D
     if o.blocks.iter().any(|b| b.name == id) || o.log.header(id).is_none() {
         o.find(id, base)?;
     }
+    unused(id, &o.blocks)?;
     let act = Act::Propose { id: id.into(), base: base.into(), header: String::new(), text: String::new() };
     o.note(by, why, act)?;
     o.save_log()?;
-    Ok(Done { kv: waiting(&o.log), text: None, log: o.log.clone() })
+    Ok(Done { kv: waiting(&o.log), text: None, log: o.log, all: o.blocks, new_header: false })
 }
 
 /// Approve or reject a proposal.
@@ -262,12 +298,17 @@ pub fn decide(file: &Path, n: u64, yes: bool, by: Who, why: &str) -> Result<Done
     if !yes {
         o.note(by, why, Act::Reject { of: n })?;
         o.save_log()?;
-        return Ok(Done { kv: vec![("applied", J::Bool(false)), ("rejected", J::Num(n))], text: None, log: o.log.clone() });
+        let kv = vec![("applied", J::Bool(false)), ("rejected", J::Num(n))];
+        return Ok(Done { kv, text: None, log: o.log, all: o.blocks, new_header: false });
     }
     let at = match o.blocks.iter().position(|b| b.name == p.id) {
         None if p.base == "new" || p.text.is_empty() => None,
         _ => Some(o.find(&p.id, &p.base)?),
     };
+    if p.text.is_empty() {
+        unused(&p.id, &o.blocks)?;
+    }
+    let new_header = at.is_none_or(|i| print_header(&o.blocks[i]) != p.header);
     o.note(by, why, Act::Approve { of: n })?;
     let text = (!p.text.is_empty()).then(|| p.text.clone());
     match (at, &text) {
@@ -282,7 +323,7 @@ pub fn decide(file: &Path, n: u64, yes: bool, by: Who, why: &str) -> Result<Done
         (None, None) => {}
     }
     o.save()?;
-    Ok(Done { kv: vec![("applied", J::Bool(true))], text, log: o.log.clone() })
+    Ok(Done { kv: vec![("applied", J::Bool(true))], text, log: o.log, all: o.blocks, new_header })
 }
 
 /// Record a confirmed attack on the header that `b` had when it was confirmed.

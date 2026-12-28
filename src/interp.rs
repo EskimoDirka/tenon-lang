@@ -1,8 +1,9 @@
 //! Runs a block on concrete inputs, checking every contract line as it goes.
 //! Used to confirm counterexamples and to cross-check accepted blocks.
+use crate::calls::regs_written;
 use crate::contract::*;
 use crate::flow::{target, Flow};
-use crate::model;
+use crate::model::{self, Flags, Op};
 use crate::syntax::*;
 use crate::term::{as_bool, as_const, b64, bv, zx};
 
@@ -25,6 +26,20 @@ pub struct Fail {
     pub regs: [V; 16],
     /// Region, offset and size of a bad access.
     pub access: Option<(usize, u64, u8)>,
+    /// The broken rule is part of L0.
+    pub l0: bool,
+    /// The rule was broken inside this block, called from `line`. The code is then empty.
+    pub callee: Option<(String, Box<Fail>)>,
+}
+/// One instruction of a traced run, with what it changed.
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub line: usize,
+    pub text: String,
+    pub regs: Vec<(u8, V)>,
+    pub flags: Option<Flags>,
+    /// Region, offset and new bytes.
+    pub mem: Vec<(usize, usize, Vec<u8>)>,
 }
 #[derive(Clone, Debug)]
 pub struct Done {
@@ -172,7 +187,10 @@ pub fn run(b: &Block, flow: &Flow, input: &Input) -> Option<Result<Done, Box<Fai
 
 /// Without `proofs`, `inv` and `dec` lines are skipped: they help the proof and promise nothing to a caller.
 pub fn run_with(b: &Block, flow: &Flow, input: &Input, proofs: bool) -> Option<Result<Done, Box<Fail>>> {
-    let rs = regions(b);
+    run_traced(b, flow, input, proofs, None)
+}
+
+pub fn run_traced(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Option<&mut Vec<Step>>) -> Option<Result<Done, Box<Fail>>> {
     let mut rng = Rng(input.mem.iter().map(|m| m.len() as u64).sum());
     let mut start = [V::Int(0); 16].map(|_| V::Int(rng.next()));
     let (mut p, mut n) = (0, 0);
@@ -189,28 +207,54 @@ pub fn run_with(b: &Block, flow: &Flow, input: &Input, proofs: bool) -> Option<R
             }
         }
     }
-    let mut m = Machine { regs: start, mem: input.mem.clone(), flags: None };
+    let mut fuel = 20_000 + 64 * input.mem.iter().map(|m| m.len()).sum::<usize>();
+    enter(b, flow, input, start, proofs, &mut fuel, trace)
+}
+
+/// Run `b` from these registers. Calls share the step budget of their caller.
+fn enter(
+    b: &Block,
+    flow: &Flow,
+    input: &Input,
+    start: [V; 16],
+    proofs: bool,
+    fuel: &mut usize,
+    mut trace: Option<&mut Vec<Step>>,
+) -> Option<Result<Done, Box<Fail>>> {
+    let rs = regions(b);
+    let mut m = Machine { regs: start, mem: input.mem.clone(), flags: Flags::default(), stack: vec![] };
     let mut active: Vec<(usize, u64)> = vec![];
     let mut i = 0;
-    let fail = |m: &Machine, code, line, access| Some(Err(Box::new(Fail { code, line, regs: m.regs, access })));
-    let steps = 20_000 + 64 * input.mem.iter().map(|m| m.len()).sum::<usize>();
-    for _ in 0..steps {
+    let fail = |m: &Machine, code: &'static str, line, access| {
+        let l0 = ["E-BOUNDS", "E-CLOBBER"].contains(&code);
+        Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, callee: None })))
+    };
+    while *fuel > 0 {
+        *fuel -= 1;
         let line = b.body[i].line;
         active.retain(|a| a.0 <= i && i <= flow.loops[a.0].as_ref().unwrap().end);
+        let was = trace.is_some().then(|| (m.regs, m.flags, m.mem.clone()));
+        let mut next = i + 1;
         match &b.body[i].kind {
             Kind::Label(_) => {}
+            Kind::Jmp(l) => next = target(b, l)?,
             Kind::Jcc(c, l) => {
-                if as_bool(model::taken(*c, m.flags.as_ref()?))? {
-                    i = target(b, l)?;
-                    continue;
+                if as_bool(model::taken(*c, &m.flags))? {
+                    next = target(b, l)?;
                 }
             }
+            Kind::Push(r) => m.stack.push(m.regs[*r as usize]),
+            Kind::Pop(r) => m.regs[*r as usize] = m.stack.pop()?,
+            Kind::Call(n) => match m.call(n, flow, fuel)? {
+                Ok(()) => {}
+                Err(f) => return Some(Err(Box::new(Fail { line, regs: m.regs, ..*f }))),
+            },
             Kind::Ins(x) => {
                 if let Err(a) = m.step(x) {
                     return fail(&m, "E-BOUNDS", line, Some(a));
                 }
             }
-            Kind::Loop { .. } if !proofs => m.flags = None,
+            Kind::Loop { .. } if !proofs => m.flags = Flags::default(),
             Kind::Loop { inv, dec, .. } => {
                 let ints = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
                 let reg = |r: Reg| m.int(r);
@@ -228,16 +272,13 @@ pub fn run_with(b: &Block, flow: &Flow, input: &Input, proofs: bool) -> Option<R
                     Some(a) => a.1 = d,
                     None => active.push((i, d)),
                 }
-                m.flags = None;
+                m.flags = Flags::default();
             }
             Kind::Ret => {
                 for r in LISTED {
                     let out = b.outs.iter().any(|o| o.reg.0 == r);
                     if !out && !b.clobber.contains(&r) && m.regs[r as usize] != start[r as usize] {
-                        let first = b.body.iter().find(|i| match &i.kind {
-                            Kind::Ins(x) => x.op.writes_dst() && matches!(x.dst, Opnd::Reg((d, _)) if d == r),
-                            _ => false,
-                        });
+                        let first = b.body.iter().find(|i| regs_written(&i.kind, &flow.callees).contains(&r));
                         return fail(&m, "E-CLOBBER", first?.line, None);
                     }
                 }
@@ -255,18 +296,44 @@ pub fn run_with(b: &Block, flow: &Flow, input: &Input, proofs: bool) -> Option<R
                 return Some(Ok(Done { regs: m.regs, outs, mem: m.mem }));
             }
         }
-        i += 1;
+        if let (Some(t), Some((regs, flags, mem))) = (trace.as_mut(), was) {
+            if !matches!(b.body[i].kind, Kind::Label(_) | Kind::Loop { .. }) {
+                t.push(Step {
+                    line,
+                    text: print_kind(&b.body[i].kind),
+                    regs: LISTED.into_iter().filter(|r| m.regs[*r as usize] != regs[*r as usize]).map(|r| (r, m.regs[r as usize])).collect(),
+                    flags: (m.flags != flags).then_some(m.flags),
+                    mem: changes(&mem, &m.mem),
+                });
+            }
+        }
+        i = next;
     }
     None
 }
 
-/// Registers, flags and region bytes. `step` applies the instruction model.
+/// The span of changed bytes in each region.
+fn changes(old: &[Vec<u8>], new: &[Vec<u8>]) -> Vec<(usize, usize, Vec<u8>)> {
+    let mut out = vec![];
+    for (k, (a, b)) in old.iter().zip(new).enumerate() {
+        let differs = |i: &usize| a[*i] != b[*i];
+        if let (Some(lo), Some(hi)) = ((0..a.len()).find(differs), (0..a.len()).rev().find(differs)) {
+            out.push((k, lo, b[lo..=hi].to_vec()));
+        }
+    }
+    out
+}
+
+/// Registers, flags, region bytes and saved registers. `step` applies the instruction model.
 pub struct Machine {
     pub regs: [V; 16],
     pub mem: Vec<Vec<u8>>,
-    pub flags: Option<model::Flags>,
+    pub flags: Flags,
+    pub stack: Vec<V>,
 }
 type Bad = (usize, u64, u8);
+/// What stands for the bits of an address when code is allowed to hold them but not to use them.
+const JUNK: u64 = 0x5a5a_5a5a_5a5a_5a5a;
 
 impl Machine {
     pub fn int(&self, r: Reg) -> Option<u64> {
@@ -278,10 +345,12 @@ impl Machine {
     fn num(&self, r: Reg) -> u64 {
         self.int(r).expect("flow analysis let a pointer be read as a number")
     }
+    fn index(&self, m: &Mem) -> Option<(crate::term::T, u8)> {
+        m.index.map(|(i, s)| (b64(self.num((i, 64))), s))
+    }
     fn place(&self, m: &Mem) -> Result<(usize, usize), Bad> {
         let V::Ptr(r, base) = self.regs[m.base as usize] else { panic!("flow analysis let a number be an address") };
-        let index = m.index.map(|(i, s)| (b64(self.num((i, 64))), s));
-        let off = as_const(model::address(b64(base), index, m.disp)).unwrap();
+        let off = as_const(model::address(b64(base), self.index(m), m.disp)).unwrap();
         let bytes = b64(self.mem[r].len() as u64);
         if as_bool(model::in_bounds(b64(off), m.size, bytes)) != Some(true) {
             return Err((r, off, m.size));
@@ -299,23 +368,107 @@ impl Machine {
             Opnd::Mem(m) => self.load(m),
         }
     }
+
+    /// Check the callee's header on the values at hand, run its body on its own
+    /// part of memory, and take the results. The line in a failure is not set.
+    fn call(&mut self, name: &str, flow: &Flow, fuel: &mut usize) -> Option<Result<(), Box<Fail>>> {
+        let callee = &flow.callees[name];
+        let (c, rs) = (&callee.b, regions(&callee.b));
+        let fail = |l0| Some(Err(Box::new(Fail { code: "E-CALL", line: 0, regs: self.regs, access: None, l0, callee: None })));
+        let mut ints = vec![];
+        let mut at = vec![];
+        for x in &c.ins {
+            match self.regs[x.reg.0 as usize] {
+                V::Ptr(r, off) if matches!(x.ty, Ty::Region { .. }) => at.push((r, off)),
+                _ => ints.push((x.name.clone(), self.int(x.reg)?)),
+            }
+        }
+        let mut parts = vec![];
+        for (r, (p, off)) in rs.iter().zip(&at) {
+            let n = match &r.len {
+                Len::Num(n) => *n,
+                Len::Name(l) => ints.iter().find(|x| x.0 == *l)?.1,
+            };
+            let end = n.checked_mul(r.elem as u64).and_then(|len| Some((len, off.checked_add(len)?)));
+            parts.push(match end {
+                Some((0, _)) => 0..0,
+                Some((_, end)) if end <= self.mem[*p].len() as u64 => *off as usize..end as usize,
+                _ => return fail(true),
+            });
+        }
+        for i in 0..rs.len() {
+            for j in 0..i {
+                let (a, b) = (&parts[i], &parts[j]);
+                let shared = at[i].0 == at[j].0 && a.start.max(b.start) < a.end.min(b.end);
+                if shared && (rs[i].mutable || rs[j].mutable) {
+                    return fail(true);
+                }
+            }
+        }
+        let mem: Vec<Vec<u8>> = at.iter().zip(&parts).map(|((p, _), r)| self.mem[*p][r.clone()].to_vec()).collect();
+        let input = Input { ints, mem };
+        let get = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
+        let w = World { b: c, regions: &rs, ints: &get, reg: &|_| None, now: &input.mem, entry: &input.mem };
+        for l in &c.need {
+            if w.truth(&l.e) != Some(true) {
+                return fail(!reads_region(c, &l.e));
+            }
+        }
+        // The callee sees its own regions, and nothing of our other pointers.
+        let mut start = self.regs.map(|v| if let V::Int(_) = v { v } else { V::Int(JUNK) });
+        let pointers = c.ins.iter().filter(|x| matches!(x.ty, Ty::Region { .. }));
+        pointers.enumerate().for_each(|(k, x)| start[x.reg.0 as usize] = V::Ptr(k, 0));
+        let inner = |f: Box<Fail>| {
+            let callee = Some((name.to_string(), f));
+            Some(Err(Box::new(Fail { code: "", line: 0, regs: self.regs, access: None, l0: false, callee })))
+        };
+        let d = match enter(c, callee.flow.as_ref()?, &input, start, false, fuel, None)? {
+            Ok(d) => d,
+            Err(f) => return inner(f),
+        };
+        for (k, _) in rs.iter().enumerate().filter(|(_, r)| r.mutable) {
+            self.mem[at[k].0][parts[k].clone()].copy_from_slice(&d.mem[k]);
+        }
+        for r in c.clobber.iter().copied().chain(c.outs.iter().map(|o| o.reg.0)) {
+            self.regs[r as usize] = match d.regs[r as usize] {
+                V::Int(v) => V::Int(v),
+                V::Ptr(..) => V::Int(JUNK),
+            };
+        }
+        self.flags = Flags::default();
+        Some(Ok(()))
+    }
+
     pub fn step(&mut self, x: &Ins) -> Result<(), Bad> {
         let w = x.width();
         if let (Opnd::Reg((d, 64)), true) = (x.dst, x.op.writes_dst()) {
-            if let (model::Op::Mov, Opnd::Reg((s, 64))) = (x.op, x.src) {
-                self.regs[d as usize] = self.regs[s as usize];
-                return Ok(());
-            }
-            if let (model::Op::Add, V::Ptr(r, off)) = (x.op, self.regs[d as usize]) {
-                self.regs[d as usize] = V::Ptr(r, off.wrapping_add(self.read(&x.src)?));
-                self.flags = None;
-                return Ok(());
+            let d = d as usize;
+            match (x.op, x.src, self.regs[d]) {
+                (Op::Mov, Opnd::Reg((s, 64)), _) => {
+                    self.regs[d] = self.regs[s as usize];
+                    return Ok(());
+                }
+                (Op::Add | Op::Sub, _, V::Ptr(r, off)) => {
+                    let v = self.read(&x.src)?;
+                    self.regs[d] = V::Ptr(r, if x.op == Op::Add { off.wrapping_add(v) } else { off.wrapping_sub(v) });
+                    self.flags = Flags::default();
+                    return Ok(());
+                }
+                (Op::Lea, Opnd::Mem(m), _) => {
+                    let at = |base| as_const(model::address(b64(base), self.index(&m), m.disp)).unwrap();
+                    self.regs[d] = match self.regs[m.base as usize] {
+                        V::Ptr(r, off) => V::Ptr(r, at(off)),
+                        V::Int(v) => V::Int(at(v)),
+                    };
+                    return Ok(());
+                }
+                _ => {}
             }
         }
-        let zeroing = x.op == model::Op::Xor && x.dst == x.src;
+        let zeroing = x.op == Op::Xor && x.dst == x.src;
         let sw = x.src.width().unwrap_or(w);
         let mut b = bv(sw, if zeroing { 0 } else { self.read(&x.src)? });
-        if x.op == model::Op::Movzx {
+        if x.op == Op::Movzx {
             b = zx(32, b);
         }
         let a = match x.op.reads_dst() {
@@ -323,16 +476,17 @@ impl Machine {
             true => Some(bv(w, self.read(&x.dst)?)),
             false => None,
         };
-        let (result, flags) = model::exec(x.op, a, b);
-        if flags.is_some() {
-            self.flags = flags;
+        let out = model::exec(x.op, a, b, &self.flags);
+        self.flags = out.flags;
+        if let Some(h) = out.high {
+            self.regs[model::RDX as usize] = V::Int(as_const(h).unwrap());
         }
-        let Some(v) = result else { return Ok(()) };
+        let Some(v) = out.val else { return Ok(()) };
         match x.dst {
             Opnd::Reg((r, _)) => {
                 let old = match self.regs[r as usize] {
                     V::Int(o) => o,
-                    V::Ptr(..) => 0x5a5a_5a5a_5a5a_5a5a,
+                    V::Ptr(..) => JUNK,
                 };
                 self.regs[r as usize] = V::Int(as_const(model::write_reg(b64(old), v)).unwrap());
             }

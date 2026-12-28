@@ -3,7 +3,8 @@
 //!
 //! TRUSTED when its results are used as evidence.
 use crate::contract::regions;
-use crate::encode::assemble;
+use crate::calls::Callees;
+use crate::encode::{image, link};
 use crate::interp::Input;
 use crate::syntax::*;
 use std::ptr::null_mut;
@@ -130,8 +131,8 @@ pub enum Outcome {
     Signal(i32),
 }
 
-pub fn run(b: &Block, input: &Input, end: bool) -> Outcome {
-    let code = Map::code(&assemble(b).concat());
+pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
+    let code = Map::code(&image(&link(b, callees)));
     let rs = regions(b);
     let mem: Vec<Guarded> = input.mem.iter().map(|m| Guarded::new(m, end)).collect();
     let mut rng = crate::interp::Rng(7);

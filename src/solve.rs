@@ -41,6 +41,8 @@ pub struct Solver {
     seen: HashMap<String, Verdict>,
     pub queries: usize,
     pub time: Duration,
+    /// Changes the solver's choices, not what counts as a proof. For tests of how steady proofs are.
+    pub seed: Option<u32>,
 }
 
 fn find_z3() -> String {
@@ -63,7 +65,17 @@ impl Solver {
         if v.split_whitespace().nth(2) != Some(Z3_VERSION) {
             return Err(format!("need Z3 {Z3_VERSION}, found `{}`; run tools/get-z3.sh", v.trim()));
         }
-        Ok(Solver { path, proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO })
+        Ok(Solver { path, proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed: None })
+    }
+    /// A solver process of its own, so that one block's questions cannot affect another's answers.
+    pub fn fresh(&self) -> Solver {
+        let seed = self.seed;
+        Solver { path: self.path.clone(), proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed }
+    }
+
+    /// End the solver process. The next question starts another.
+    pub fn stop(&mut self) {
+        self.proc = None;
     }
 
     fn start(&mut self) -> Result<&mut Proc, String> {
@@ -116,7 +128,11 @@ impl Solver {
         if asserts.iter().any(|a| as_bool(*a) == Some(false)) {
             return Verdict::Proved;
         }
-        let (text, names) = smt(asserts, show);
+        let (mut text, names) = smt(asserts, show);
+        if let Some(n) = self.seed {
+            let set = format!("(reset)\n(set-option :smt.random_seed {n})\n(set-option :sat.random_seed {n})\n");
+            text = text.replacen("(reset)\n", &set, 1);
+        }
         if let Some(v) = self.seen.get(&text) {
             return v.clone();
         }
@@ -165,20 +181,41 @@ impl Solver {
         if as_bool(g.m) == Some(true) {
             return Verdict::Proved;
         }
-        let facts: Vec<&Formula> = facts.iter().filter(|f| !(l0 && f.mem)).map(|f| &f.f).collect();
+        let facts: Vec<&Fact> = facts.iter().filter(|f| !(l0 && f.mem)).collect();
         let mut at: Vec<T> = vec![];
-        let ground = facts.iter().filter(|f| f.vars.is_empty()).flat_map(|f| &f.idx);
+        let ground = facts.iter().filter(|f| f.f.vars.is_empty()).flat_map(|f| &f.f.idx);
         for t in fresh.iter().chain(&g.idx).chain(cands).chain(ground) {
             if !at.contains(t) {
                 at.push(*t);
             }
         }
+        // A promise from a callee can lead to elements that only another promise
+        // describes, so those are followed a few steps.
+        let rounds = if facts.iter().any(|f| !f.views.is_empty() && !f.f.vars.is_empty()) { 3 } else { 1 };
         let mut asserts = vec![];
-        for f in facts {
-            for p in tuples(&at, f.vars.len()) {
-                let m = f.at(&p).m;
-                if as_bool(m) != Some(true) && !asserts.contains(&m) {
-                    asserts.push(m);
+        for _ in 0..rounds {
+            let mut met = vec![];
+            for f in &facts {
+                let mut here = at.clone();
+                for t in f.views.iter().flat_map(|v| at.iter().map(|t| v.inward(*t))) {
+                    if !here.contains(&t) {
+                        here.push(t);
+                    }
+                }
+                for p in tuples(&here, f.f.vars.len()) {
+                    let x = f.f.at(&p);
+                    if as_bool(x.m) != Some(true) && !asserts.contains(&x.m) {
+                        asserts.push(x.m);
+                    }
+                    if !f.views.is_empty() {
+                        met.extend(x.idx);
+                    }
+                }
+            }
+            met.retain(|t| !at.contains(t));
+            for t in met {
+                if at.len() < 48 && !at.contains(&t) {
+                    at.push(t);
                 }
             }
         }
@@ -224,8 +261,10 @@ impl Printer {
                     N::Sub(..) => "bvsub".into(),
                     N::Mul(..) => "bvmul".into(),
                     N::And(..) => "bvand".into(),
+                    N::Or(..) => "bvor".into(),
                     N::Xor(..) => "bvxor".into(),
                     N::MulOk(..) => "bvumulo".into(),
+                    N::SmulOk(..) => "bvsmulo".into(),
                     N::Eq(..) => "=".into(),
                     N::Ult(..) => "bvult".into(),
                     N::Not(_) => "not".into(),
@@ -234,15 +273,23 @@ impl Printer {
                     N::Ext(h, l, _) => format!("(_ extract {h} {l})"),
                     N::Cat(..) => "concat".into(),
                     N::Zx(w, a) => format!("(_ zero_extend {})", w - width(a)),
+                    N::Sx(w, a) => format!("(_ sign_extend {})", w - width(a)),
+                    N::Ite(..) => "ite".into(),
                     N::Store(..) => "store".into(),
                     N::Sel(..) => "select".into(),
+                    N::MulHigh(..) => String::new(),
                     _ => unreachable!(),
                 };
-                let e = format!("({op} {args})");
-                let e = if matches!(n, N::MulOk(..)) { format!("(not {e})") } else { e };
+                let wide = |x: &String| format!("((_ zero_extend 64) {x})");
+                let e = match n {
+                    N::MulOk(..) | N::SmulOk(..) => format!("(not ({op} {args}))"),
+                    N::MulHigh(..) => format!("((_ extract 127 64) (bvmul {} {}))", wide(&k[0]), wide(&k[1])),
+                    _ => format!("({op} {args})"),
+                };
                 let sort = match n {
                     N::Store(..) => ARR.into(),
-                    N::MulOk(..) | N::Eq(..) | N::Ult(..) | N::Not(_) | N::Conj(..) | N::Disj(..) => "Bool".into(),
+                    N::MulOk(..) | N::SmulOk(..) | N::Eq(..) | N::Ult(..) => "Bool".into(),
+                    N::Not(_) | N::Conj(..) | N::Disj(..) => "Bool".into(),
                     _ => format!("(_ BitVec {})", width(t)),
                 };
                 (sort, Some(e))

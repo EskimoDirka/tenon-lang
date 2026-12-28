@@ -18,7 +18,7 @@ fn build(r: &mut Rng, leaves: &[T], depth: u32) -> T {
     let hi = (r.next() % 64) as u8;
     let lo = (r.next() % (hi as u64 + 1)) as u8;
     let one = |t: T| zx(64, cat(bv(7, 0), ext(0, 0, t)));
-    match r.next() % 12 {
+    match r.next() % 17 {
         0 => add(a, b),
         1 => sub(a, b),
         2 => mul(a, b),
@@ -28,20 +28,30 @@ fn build(r: &mut Rng, leaves: &[T], depth: u32) -> T {
         6 if hi < 63 => cat(ext(63 - hi - 1, 0, a), ext(hi, 0, b)),
         7 => shl(a, hi % 4),
         8 => shr(a, hi % 4),
-        9 => {
+        9 => or(a, b),
+        10 => sub(b, a),
+        11 => sx(64, ext(hi, lo, a)),
+        12 => ite(ult(a, b), a, ite(smul_ok(a, b), b, b64(1))),
+        13 => {
+            // Part of one array laid over another.
+            let (old, new) = ARR.with(|x| *x);
+            let m = store_n(splice(store_n(old, a, b), a, b64(r.next() % 9), new), add(a, b64(r.next() % 9)), ext(15, 0, b));
+            load(m, add(a, b64(r.next() % 9)), 8)
+        }
+        14 => {
             // A truth value turned into a number, so conditions are covered too.
             let c = disj(conj(ult(a, b), not(eq(a, one(b)))), eq(sub(a, b), b64(0)));
-            let m = store_n(ARR.with(|x| *x), b64(0), a);
+            let m = store_n(ARR.with(|x| x.0), b64(0), a);
             let _ = implies(c, mul_ok(a, b));
             load(m, b64(0), 8)
         }
         _ => {
-            let m = store_n(ARR.with(|x| *x), a, ext(31, 0, b));
+            let m = store_n(ARR.with(|x| x.0), a, ext(31, 0, b));
             zx(64, load(m, add(a, b64(r.next() % 4)), 1))
         }
     }
 }
-thread_local!(static ARR: T = arr_var());
+thread_local!(static ARR: (T, T) = (arr_var(), arr_var()));
 
 /// Rebuilding with constants for the leaves gives the same value as Z3 does.
 #[test]
@@ -78,12 +88,17 @@ fn conditions_match_z3() {
             (ule(x, y), ule(b64(a), b64(b)), a <= b),
             (eq(sub(x, y), b64(0)), eq(sub(b64(a), b64(b)), b64(0)), a == b),
             (mul_ok(x, y), mul_ok(b64(a), b64(b)), a.checked_mul(b).is_some()),
+            (smul_ok(x, y), smul_ok(b64(a), b64(b)), (a as i64).checked_mul(b as i64).is_some()),
             (implies(ult(x, y), eq(x, y)), implies(ult(b64(a), b64(b)), eq(b64(a), b64(b))), a >= b),
         ] {
             assert_eq!(as_bool(con), Some(native));
             let bad = if native { not(sym) } else { sym };
             assert_eq!(sv.sat(&[eq(x, b64(a)), eq(y, b64(b)), bad], &[]), Verdict::Proved);
         }
+        // On its own, because products inside products take the solver too long.
+        let (a, b) = (r.next() >> (r.next() % 60), r.next() >> (r.next() % 60));
+        let bad = not(eq(mul_high(x, y), mul_high(b64(a), b64(b))));
+        assert_eq!(sv.sat(&[eq(x, b64(a)), eq(y, b64(b)), bad], &[]), Verdict::Proved);
     }
 }
 
@@ -103,7 +118,11 @@ fn only_unsat_is_a_proof() {
 fn shortcuts_match_plain_arithmetic() {
     type Case = (&'static str, fn(T, T) -> T, fn(u64, u64) -> u64);
     let flag = |t: T| as_bool(t).map(|b| b as u64).or(as_const(t)).expect("constant");
-    let cases: [Case; 10] = [
+    let cases: [Case; 14] = [
+        ("or", or, |a, b| a | b),
+        ("mul_high", mul_high, |a, b| (a as u128 * b as u128 >> 64) as u64),
+        ("there and back", |a, b| add(sub(a, b), b), |a, _| a),
+        ("back and there", |a, b| add(b, sub(a, b)), |a, _| a),
         ("add", add, |a, b| a.wrapping_add(b)),
         ("sub", sub, |a, b| a.wrapping_sub(b)),
         ("mul", mul, |a, b| a.wrapping_mul(b)),

@@ -2,9 +2,11 @@ use std::io::Read;
 use std::path::Path;
 use std::process::exit;
 use tenon::challenge::{read_input, Attack};
-use tenon::check::{check_logged, Checked, Level, Logged, Opts};
+use tenon::calls::{called, callers, flow_of};
+use tenon::check::{check_part, in_parallel, Checked, Level, Logged, Opts, Scope};
 use tenon::contract::regions;
 use tenon::edit::{self, Refusal, Who};
+use tenon::flow::Flow;
 use tenon::interp;
 use tenon::json::{obj, s, J};
 use tenon::keys::Identity;
@@ -12,14 +14,16 @@ use tenon::log::State;
 use tenon::native::{self, Outcome};
 use tenon::solve::Solver;
 use tenon::syntax::*;
-use tenon::{encode, flow};
+use tenon::{encode, known};
 
 const USAGE: &str = "usage:
-  tenon check FILE [--seed N] [--stats]      check every block, print one JSON report
+  tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
   tenon run FILE BLOCK [NAME=VALUE...]       run a checked block on this CPU
+  tenon run FILE BLOCK --trace [NAME=VALUE...]   step through any block on the model, checked or not
+  tenon known FILE LINE                      what the checker knows on arrival at this line
   tenon list FILE BLOCK                      show the exact bytes of each instruction
   tenon read FILE [BLOCK [--header]]         text and fingerprints, without checking
-  tenon edit FILE BLOCK WHO --base REV|new [--why TEXT]   new text on standard input
+  tenon edit FILE BLOCK WHO --base REV|new [--uses NAME=CREV,...] [--why TEXT]   new text on standard input
   tenon remove FILE BLOCK WHO --base REV --why TEXT
   tenon review FILE                          open proposals and challenges
   tenon approve|reject|dismiss FILE N --id KEYFILE --why TEXT
@@ -42,6 +46,11 @@ fn main() {
     let a: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
     match a[..] {
         ["check", file, ..] => check(file, &a[2..]),
+        ["run", file, block, ..] if a[3..].contains(&"--trace") => {
+            let values: Vec<&str> = a[3..].iter().copied().filter(|x| *x != "--trace").collect();
+            trace(file, block, &values)
+        }
+        ["known", file, line] => what_is_known(file, line),
         ["run", file, block, ..] => run(file, block, &a[3..]),
         ["list", file, block] => list(file, block),
         ["read", file] => show(file, None, false),
@@ -49,13 +58,13 @@ fn main() {
         ["read", file, block, "--header"] => show(file, Some(block), true),
         ["review", file] => review(file),
         ["edit", file, block, ..] => {
-            let o = options(&a[3..], &["--as", "--id", "--base", "--why"]);
+            let o = options(&a[3..], &["--as", "--id", "--base", "--uses", "--why"]);
             let key = o.key();
             let mut text = String::new();
             if std::io::stdin().read_to_string(&mut text).is_err() {
                 die("the block text on standard input is not UTF-8");
             }
-            finish(edit::edit(Path::new(file), block, o.need("--base"), o.who(&key), o.get("--why"), &text))
+            finish(edit::edit(Path::new(file), block, o.need("--base"), o.get("--uses"), o.who(&key), o.get("--why"), &text))
         }
         ["remove", file, block, ..] => {
             let o = options(&a[3..], &["--as", "--id", "--base", "--why"]);
@@ -188,9 +197,26 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
     let applied = kv.contains(&("applied", J::Bool(true)));
     let waits = kv.iter().any(|x| x.0 == "proposal");
     let Some(text) = d.text else { answer(!waits, kv) };
-    let c = check_logged(&text, Some(&Logged { log: &d.log, whole: false }), &Opts::default(), &mut solver());
-    kv.push(("block", c.json.get("blocks").and_then(|b| b.first()).cloned().unwrap_or(J::Null)));
-    answer(applied && c.ok, kv)
+    // Each block's own text, so that line numbers count from its first line.
+    let mut texts = vec![text];
+    let id = parsed(&texts[0])[0].name.clone();
+    if d.new_header {
+        // A caller was checked against the old header.
+        texts.extend(callers(&id, &d.all).into_iter().map(print_block));
+    }
+    let done = in_parallel(texts.len(), |i| {
+        let scope = Scope { only: None, rest: &d.all };
+        let logged = Logged { log: &d.log, whole: false };
+        let c = check_part(&texts[i], &scope, Some(&logged), &Opts::default(), &mut solver());
+        (c.ok, c.json.get("blocks").and_then(|b| b.first()).cloned().unwrap_or(J::Null))
+    });
+    let ok = done.iter().all(|x| x.0);
+    let mut reports = done.into_iter().map(|x| x.1);
+    kv.push(("block", reports.next().unwrap()));
+    if texts.len() > 1 {
+        kv.push(("callers", J::Arr(reports.collect())));
+    }
+    answer(applied && ok, kv)
 }
 
 fn show(file: &str, block: Option<&str>, header: bool) {
@@ -201,6 +227,20 @@ fn show(file: &str, block: Option<&str>, header: bool) {
     }
     let one = |b: &Block| {
         let mut kv = vec![("id", s(&b.name)), ("rev", s(edit::rev(b)))];
+        let calls = called(b);
+        let who: Vec<J> = callers(&b.name, &blocks).into_iter().map(|c| s(&c.name)).collect();
+        if !calls.is_empty() {
+            // For one block, everything that its text relies on.
+            let full = |n: &&str| match blocks.iter().find(|c| c.name == **n) {
+                Some(c) => obj(vec![("id", s(*n)), ("crev", s(edit::crev(c))), ("header", s(print_header(c)))]),
+                None => obj(vec![("id", s(*n)), ("missing", J::Bool(true))]),
+            };
+            let list = if block.is_some() { calls.iter().map(full).collect() } else { calls.iter().map(|n| s(*n)).collect() };
+            kv.push(("calls", J::Arr(list)));
+        }
+        if !who.is_empty() {
+            kv.push(("called_by", J::Arr(who)));
+        }
         if block.is_some() {
             kv.push(("text", s(if header { print_header(b) } else { print_block(b) })));
         }
@@ -236,7 +276,7 @@ fn challenge(file: &str, block: &str, args: &[&str]) {
     };
     let blocks = parsed(&load(file).0);
     let b = pick(&blocks, block);
-    match tenon::challenge::confirm(b, &o.rest, &attack, &mut solver()) {
+    match tenon::challenge::confirm(b, &blocks, &o.rest, &attack, &mut solver()) {
         Err(m) => die(&m),
         Ok(Err(m)) => answer(false, vec![("stands", J::Bool(false)), ("message", s(m))]),
         Ok(Ok(claim)) => match edit::challenge(Path::new(file), b, claim.clone(), by, why) {
@@ -253,27 +293,36 @@ fn solver() -> Solver {
     Solver::new().unwrap_or_else(|e| die(&e))
 }
 
-fn check_file(src: &str, log: &Option<State>, opts: &Opts, sv: &mut Solver) -> Checked {
+fn check_file(src: &str, log: &Option<State>, only: Option<&[&str]>, opts: &Opts, sv: &mut Solver) -> Checked {
     let logged = log.as_ref().map(|log| Logged { log, whole: true });
-    check_logged(src, logged.as_ref(), opts, sv)
+    check_part(src, &Scope { only, rest: &[] }, logged.as_ref(), opts, sv)
 }
 
 fn check(file: &str, args: &[&str]) {
     let mut opts = Opts::default();
     let mut stats = false;
-    match args {
-        [] => {}
-        ["--stats"] => stats = true,
-        ["--seed", n] | ["--seed", n, "--stats"] => {
-            opts.seed = n.parse().unwrap_or_else(|_| die(&format!("`{n}` is not a seed")));
-            stats = args.len() == 3;
+    let mut only: Vec<&str> = vec![];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match *a {
+            "--stats" => stats = true,
+            "--seed" => {
+                let n = it.next().unwrap_or_else(|| die("`--seed` needs a value"));
+                opts.seed = n.parse().unwrap_or_else(|_| die(&format!("`{n}` is not a seed")));
+            }
+            _ if a.starts_with("--") => die("check takes [BLOCK...] [--seed N] [--stats]"),
+            _ => only.push(a),
         }
-        _ => die("check takes [--seed N] [--stats]"),
     }
     let (src, log) = load(file);
     let mut sv = solver();
     let t = std::time::Instant::now();
-    let c = check_file(&src, &log, &opts, &mut sv);
+    if let (false, Ok(blocks)) = (only.is_empty(), parse(&src)) {
+        for n in &only {
+            pick(&blocks, n);
+        }
+    }
+    let c = check_file(&src, &log, (!only.is_empty()).then_some(&only), &opts, &mut sv);
     let mut j = c.json;
     if let (true, J::Obj(kv)) = (stats, &mut j) {
         let st = vec![
@@ -287,22 +336,30 @@ fn check(file: &str, args: &[&str]) {
     exit(!c.ok as i32)
 }
 
-/// Only checked code can be listed or run.
-fn accepted(file: &str, block: &str) -> Block {
+/// Only checked code can be listed or run. Checks the block and everything it calls.
+fn accepted(file: &str, block: &str) -> (Block, Flow) {
     let (src, log) = load(file);
-    let c = check_file(&src, &log, &Opts::default(), &mut solver());
-    let Some(i) = c.blocks.iter().position(|b| b.name == block) else {
-        if c.blocks.is_empty() {
-            println!("{}", c.json);
-            exit(1)
+    let mut only = vec![block.to_string()];
+    if let Ok(blocks) = parse(&src) {
+        pick(&blocks, block);
+        let mut k = 0;
+        while k < only.len() {
+            let more = blocks.iter().filter(|b| b.name == only[k]).flat_map(|b| called(b));
+            let more: Vec<String> = more.map(String::from).filter(|n| !only.contains(n)).collect();
+            only.extend(more);
+            k += 1;
         }
-        die(&format!("no block `{block}`"))
-    };
-    if c.reports[i].level == Level::None || print(&c.blocks) != src {
+    }
+    let names: Vec<&str> = only.iter().map(|n| n.as_str()).collect();
+    let c = check_file(&src, &log, Some(&names), &Opts::default(), &mut solver());
+    let level = c.reports.iter().find(|r| r.id == block).map_or(Level::None, |r| r.level);
+    if level == Level::None || print(&c.blocks) != src {
         println!("{}", c.json);
         exit(1)
     }
-    c.blocks[i].clone()
+    let b = pick(&c.blocks, block).clone();
+    let f = flow_of(&b, &c.blocks).ok().unwrap();
+    (b, f)
 }
 
 fn hex(b: &[u8]) -> String {
@@ -310,29 +367,36 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn list(file: &str, block: &str) {
-    let b = accepted(file, block);
+    let (b, f) = accepted(file, block);
+    let parts = encode::link(&b, &f.callees);
     let mut at = 0;
     let mut out = vec![];
-    for (it, bytes) in b.body.iter().zip(encode::assemble(&b)) {
+    for (it, bytes) in b.body.iter().zip(&parts[0].items) {
         if bytes.is_empty() {
             continue;
         }
-        let kv = vec![("at", J::Num(at)), ("bytes", s(hex(&bytes))), ("text", s(print_kind(&it.kind)))];
+        let kv = vec![("at", J::Num(at)), ("bytes", s(hex(bytes))), ("text", s(print_kind(&it.kind)))];
         out.push(obj(kv));
         at += bytes.len() as u64;
     }
-    println!("{}", obj(vec![("v", J::Num(1)), ("id", s(b.name)), ("size", J::Num(at)), ("code", J::Arr(out))]));
+    let mut kv = vec![("v", J::Num(1)), ("id", s(b.name)), ("size", J::Num(at)), ("code", J::Arr(out))];
+    if parts.len() > 1 {
+        // The bytes of `call` depend on where the called blocks are.
+        let place = |p: &encode::Placed| obj(vec![("id", s(&p.id)), ("at", J::Num(p.at as u64))]);
+        kv.push(("then", J::Arr(parts[1..].iter().map(place).collect())));
+    }
+    println!("{}", obj(kv));
 }
 
 fn run(file: &str, block: &str, args: &[&str]) {
-    let b = accepted(file, block);
+    let (b, f) = accepted(file, block);
     let rs = regions(&b);
     let input = read_input(&b, args).unwrap_or_else(|m| die(&m));
     if interp::allowed(&b, &rs, &input).is_none() {
         die("these inputs do not satisfy every `need` line");
     }
     let mut kv = vec![("v", J::Num(1)), ("id", s(b.name.clone()))];
-    let ok = match native::run(&b, &input, true) {
+    let ok = match native::run(&b, &f.callees, &input, true) {
         Outcome::Signal(n) => {
             kv.push(("signal", J::Num(n as u64)));
             false
@@ -345,7 +409,6 @@ fn run(file: &str, block: &str, args: &[&str]) {
             let m = rs.iter().zip(&mem).filter(|x| x.0.mutable).map(|(r, m)| (r.name.clone(), s(hex(m))));
             kv.push(("mem", J::Obj(m.collect())));
             // Compare with the interpreter, which also evaluates the contract.
-            let f = flow::analyze(&b).ok().unwrap();
             let modelled = if interp::cheap(&input) { interp::run(&b, &f, &input) } else { None };
             let same = match modelled {
                 Some(Ok(d)) => {
@@ -369,4 +432,38 @@ fn run(file: &str, block: &str, args: &[&str]) {
     kv.insert(1, ("ok", J::Bool(ok)));
     println!("{}", obj(kv));
     exit(!ok as i32)
+}
+
+fn flow_or_refuse(b: &Block, all: &[Block]) -> Flow {
+    if let Err(d) = tenon::contract::resolve(b) {
+        refuse(d.into());
+    }
+    flow_of(b, all).unwrap_or_else(|mut d| refuse(d.remove(0).into()))
+}
+
+/// Uses the instruction model only, never the CPU, so the block need not be accepted.
+fn trace(file: &str, block: &str, args: &[&str]) {
+    let blocks = parsed(&load(file).0);
+    let b = pick(&blocks, block);
+    let f = flow_or_refuse(b, &blocks);
+    let input = read_input(b, args).unwrap_or_else(|m| die(&m));
+    if !interp::cheap(&input) {
+        die("use regions of at most 2048 bytes in total");
+    }
+    if interp::allowed(b, &regions(b), &input).is_none() {
+        die("these inputs do not satisfy every `need` line");
+    }
+    let (ok, kv) = known::trace(b, &f, &input);
+    answer(ok, kv)
+}
+
+fn what_is_known(file: &str, line: &str) {
+    let blocks = parsed(&load(file).0);
+    let n: usize = line.parse().unwrap_or_else(|_| die(&format!("`{line}` is not a line number")));
+    let Some(b) = blocks.iter().rfind(|b| b.line <= n) else { die("no block at this line") };
+    let f = flow_or_refuse(b, &blocks);
+    match known::at_line(b, &f, n) {
+        Ok(kv) => answer(true, kv),
+        Err(d) => refuse(d.into()),
+    }
 }

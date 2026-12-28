@@ -1,9 +1,16 @@
 #![allow(dead_code)]
-use tenon::model::{Op, RSP};
+use tenon::model::{Cond, Op, RAX, RSP};
 use tenon::syntax::*;
 
 pub const WIDTHS: [u8; 4] = [8, 16, 32, 64];
-pub const ALU: [Op; 5] = [Op::Add, Op::Xor, Op::Cmp, Op::Test, Op::Mov];
+pub const ALU: [Op; 10] =
+    [Op::Add, Op::Sub, Op::Adc, Op::Sbb, Op::And, Op::Or, Op::Xor, Op::Cmp, Op::Test, Op::Mov];
+pub const CMOVS: [Op; 4] = [Op::Cmov(Cond::E), Op::Cmov(Cond::Ne), Op::Cmov(Cond::B), Op::Cmov(Cond::Ae)];
+pub const SHIFTS: [Op; 5] = [Op::Shl, Op::Shr, Op::Sar, Op::Rol, Op::Ror];
+/// `adc` and `sbb` have no form that writes memory.
+pub fn to_memory(op: Op) -> bool {
+    !matches!(op, Op::Adc | Op::Sbb)
+}
 
 pub fn regs() -> impl Iterator<Item = u8> + Clone {
     (0..16u8).filter(|r| *r != RSP)
@@ -21,6 +28,25 @@ pub fn reg_forms() -> Vec<Ins> {
                 v.extend(regs().map(|s| ins(op, Opnd::Reg((d, w)), Opnd::Reg((s, w)))));
                 v.extend(imms(op, w, true).into_iter().map(|i| ins(op, Opnd::Reg((d, w)), Opnd::Imm(i))));
             }
+        }
+    }
+    for d in regs() {
+        for w in WIDTHS {
+            let r = Opnd::Reg((d, w));
+            v.extend([Op::Neg, Op::Not].map(|op| ins(op, r, r)));
+            for op in SHIFTS {
+                let mut counts = vec![1, 2, 7, w / 2, w - 1];
+                counts.sort();
+                counts.dedup();
+                v.extend(counts.into_iter().map(|k| ins(op, r, Opnd::Imm(k as u64))));
+            }
+        }
+        v.extend([32, 64].map(|w| ins(Op::Bswap, Opnd::Reg((d, w)), Opnd::Reg((d, w)))));
+        v.push(ins(Op::Mul, Opnd::Reg((RAX, 64)), Opnd::Reg((d, 64))));
+        for s in regs() {
+            let (d, s) = (Opnd::Reg((d, 64)), Opnd::Reg((s, 64)));
+            v.push(ins(Op::Imul, d, s));
+            v.extend(CMOVS.map(|op| ins(op, d, s)));
         }
     }
     for w in [8, 16] {
@@ -52,12 +78,20 @@ pub fn mem_forms(base: u8, index: Option<(u8, u8)>, disp: u32, data: impl Iterat
         let m = Opnd::Mem(Mem { size: w / 8, base, index, disp });
         for op in ALU {
             for r in data.clone() {
-                v.push(ins(op, m, Opnd::Reg((r, w))));
+                if to_memory(op) {
+                    v.push(ins(op, m, Opnd::Reg((r, w))));
+                }
                 if op != Op::Test {
                     v.push(ins(op, Opnd::Reg((r, w)), m));
                 }
             }
-            v.extend(imms(op, w, false).into_iter().map(|i| ins(op, m, Opnd::Imm(i))));
+            if to_memory(op) {
+                v.extend(imms(op, w, false).into_iter().map(|i| ins(op, m, Opnd::Imm(i))));
+            }
+        }
+        if w == 64 {
+            v.extend(data.clone().map(|r| ins(Op::Lea, Opnd::Reg((r, 64)), m)));
+            v.extend(data.clone().map(|r| ins(Op::Imul, Opnd::Reg((r, 64)), m)));
         }
         if w <= 16 {
             v.extend(data.clone().map(|r| ins(Op::Movzx, Opnd::Reg((r, 32)), m)));

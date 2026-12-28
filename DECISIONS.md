@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23) and 2 (D24 to D30) are built. Known gaps are in GAPS.md. D31 and D32 plan what comes next. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built. Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -318,11 +318,65 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 
 - `GAPS.md` lists every known gap with the milestone that fixes it or the reason it is accepted. Limits noted in single decisions were easy to forget: the agent-name gap was written down in D27 without a plan.
 
+## D35. A call changes memory only through one cut-out piece
+
+- **Options:** (a) after a call, add "every other byte is unchanged" as a `forall` fact; (b) keep the whole region but replace the passed range by a fresh piece, and resolve each read by comparing its index with the range; (c) forget the whole region and make the callee's contract say more.
+- **Choice:** (b), a `Splice(old, offset, length, new)` term.
+- **Why:** the solver never sees a `forall` about unchanged memory, which is slow and needs a guess at useful indices. (c) would make every callee talk about memory it was never given.
+- **Rules:** only the callee's header is used. Every region passed must fit inside the caller's, and a `&mut` one may share no byte with another. Sizes are compared in bytes, so bytes may be passed as words. An empty region may point anywhere, because the callee cannot touch it.
+- **`forall` lines of the callee** are used at the places the caller asks about, with the index shifted by where the region starts. This repeats at most 3 times, for a copy of a copy.
+- **Limit:** a needed place can be missed, mostly when caller and callee see the bytes in different sizes. That rejects a correct program; it never accepts a wrong one.
+
+## D36. A block is never better than what it calls
+
+- **Options:** (a) report each block alone and leave the rest to the reader; (b) cap a block's level at that of its callees; (c) refuse to check a caller until its callees are L2.
+- **Choice:** (b).
+- **Why:** with (a), an agent could read L2 on a block whose callee breaks its promise. (c) stops agents from working on both at once.
+- **Safety that rests on a promise:** L0 is first tried without the callee's `give` lines. If they are needed, the callee must be L2, else the caller gets no level. If the callee has a `need` about memory, its `give` lines never count for L0, because L0 does not check that `need`. Our first version missed this and called an unsafe block L0; we found it by rereading the code, not through a test (`a_need_about_memory_carries_no_safety` now covers it). A false promise can contradict other facts and so "prove" anything; `impossible_promises_prove_nothing` tests that this does not get through.
+- **No recursion.** It would need a measure that shrinks across calls, as `dec` does for loops, and a limit on stack use. Neither helps the first uses.
+
+## D37. The stack is not memory in Tenon
+
+- **Options:** (a) a stack region that code can address; (b) `push` and `pop` only, tracked as a list of saved values.
+- **Choice:** (b). Each pushed value comes back exactly, whatever it was, so saving an unknown register needs no proof.
+- **Rules:** the number of saved values is fixed at every line, whichever way it was reached. `stack N` must be exact, as `clobber` is, so callers can add it up.
+- **Cost:** no local arrays and no arguments on the stack. Blocks that need scratch space get it as a `&mut` region.
+- **Assumed:** that enough stack exists. Each report says `stack-available`.
+
+## D38. Each flag is known or unknown by itself
+
+- **Options:** (a) all flags known or none; (b) one by one.
+- **Choice:** (b). The Intel manual leaves some flags undefined after shifts, rotates and multiplications, and the conditions read different ones. With (a), `imul` followed by `jb` to catch overflow, or a shift followed by `je`, would be refused.
+- **Tested:** the hardware tests compare every flag that the model calls known, on every form.
+
+## D39. Traces and known facts come from the checker itself
+
+- **Options:** (a) run `--trace` on the CPU with single steps; (b) on the instruction model. For `known`: (a) a separate summary; (b) the state that the proofs really use.
+- **Choice:** (b) both times. A trace then works on a rejected block, which is when an agent needs it, and it names the rule that broke. `known` shows what the prover has, so a missing fact is visibly missing.
+- **Assumed** to help agents until milestone 4 measures it.
+
+## D40. One fresh solver for each block
+
+- **Options:** (a) one solver process for the whole file; (b) a pool of processes; (c) a new process for each block, blocks in parallel.
+- **Choice:** (c).
+- **Why:** a solver remembers earlier questions, so with (a) or (b) an answer could depend on which blocks came before or how threads were scheduled. With (c) it depends only on the block and the headers it uses. Starting a process costs about 0.01 s.
+- **`--uses` is optional on an edit.** Without it, an edit made against an old callee header is still checked against the new one, so nothing wrong gets through; `E-STALE-DEP` only tells the agent sooner and more clearly.
+
+## Milestone 3 result (tested, 2026-12-28)
+
+- **Goal met:** `read_msg` is proved (L2) and runs; `read_msg_trusting` is refused with the smallest input. Every instruction form agrees with this CPU, and `iced-x86` and `objdump` decode each one as intended.
+- **Calls and stack:** 35 programs that must pass do, and each also ran on the CPU beside unmapped pages with the result the model gives. 59 that must fail do, each with the expected code.
+- **Random changes:** callers with random edits were checked, and every one that was still accepted ran on the CPU without breaking a rule.
+- **Would the tests notice a bug?** We broke the new code in 26 ways (`evidence/milestone3/sabotage.py`). The first round caught 20 of 25. The 5 misses were gaps in the tests, not bugs in Tenon; new programs now catch all of them, and the 26th is the L0 bug described in D36. The scripts of milestones 1 and 2 still catch all of theirs.
+- **Solver seeds:** the sample proofs hold for every seed tried, so none of them depends on luck.
+- **Speed:** `read_msg` with `copy` checks in 0.35 s, `read_msg` alone in 0.17 s. With 4 cores, a whole file of 40 small blocks now takes 2.4 s instead of 9.2 s, and a one-block edit about 0.23 s (`evidence/focus/`). One machine.
+- **What this does not show:** no fresh agent has written a program with calls yet. One CPU type. The programs are short.
+
 ## Trusted base
 
 | Part | Where |
 |---|---|
-| Parser, control-flow and register checks | `src/syntax.rs`, `src/flow.rs` |
+| Parser, control-flow, register, stack and call-graph checks | `src/syntax.rs`, `src/flow.rs`, `src/calls.rs` |
 | Contract meaning and obligations | `src/contract.rs`, `src/symex.rs` |
 | Verdicts | `src/check.rs` (levels and contract checks) |
 | Approvals, for who may change a header | `src/log.rs`, `src/edit.rs`, `src/keys.rs`, the `ed25519-dalek` crate, the issuer named in `tenon.trust` |

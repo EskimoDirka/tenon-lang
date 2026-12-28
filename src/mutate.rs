@@ -1,6 +1,6 @@
 //! Breaks a block in small ways and sees whether its contract notices (SPEC section 7, check 4).
 use crate::contract::*;
-use crate::flow::{self, Know};
+use crate::flow::{self, Flow, Know};
 use crate::interp::{self, Done, Input};
 use crate::json::{obj, s, J};
 use crate::model::{Cond, Op};
@@ -65,7 +65,7 @@ struct Mutant {
 }
 
 /// Every mutant is a program that an agent could have written.
-fn mutants(b: &Block) -> Vec<Mutant> {
+fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
     let mut out: Vec<Mutant> = vec![];
     let mut put = |i: usize, new: Vec<Kind>| {
         let it = &b.body[i];
@@ -77,14 +77,13 @@ fn mutants(b: &Block) -> Vec<Mutant> {
             out.push(Mutant { line: it.line, from: print_kind(&it.kind), to, b: n });
         }
     };
-    let flow = flow::analyze(b).ok();
     let rs = regions(b);
     for (i, it) in b.body.iter().enumerate() {
         match &it.kind {
             Kind::Jcc(c, l) => {
                 put(i, vec![]);
-                for d in [Cond::E, Cond::B, Cond::Be].into_iter().filter(|d| d != c) {
-                    put(i, vec![Kind::Jcc(d, l.clone())]);
+                for d in c.near() {
+                    put(i, vec![Kind::Jcc(*d, l.clone())]);
                 }
             }
             Kind::Ins(x) => {
@@ -94,15 +93,29 @@ fn mutants(b: &Block) -> Vec<Mutant> {
                         put(i, vec![Kind::Ins(Ins { src: Opnd::Imm(v.wrapping_add(d) & mask(x.width())), ..*x })]);
                     }
                 }
-                let swap = match x.op {
-                    Op::Add => Some(Op::Xor),
-                    Op::Xor => Some(Op::Add),
-                    Op::Test => Some(Op::Cmp),
-                    Op::Cmp => Some(Op::Test),
-                    Op::Mov => Some(Op::Add),
-                    Op::Movzx => None,
+                let swaps = match x.op {
+                    Op::Add => vec![Op::Xor],
+                    Op::Xor => vec![Op::Add],
+                    Op::Test => vec![Op::Cmp],
+                    Op::Cmp => vec![Op::Test],
+                    Op::Mov | Op::Imul | Op::Adc => vec![Op::Add],
+                    Op::Sub => vec![Op::Add],
+                    Op::Sbb => vec![Op::Sub],
+                    Op::And => vec![Op::Or],
+                    Op::Or => vec![Op::And],
+                    Op::Neg => vec![Op::Not],
+                    Op::Not => vec![Op::Neg],
+                    Op::Shl | Op::Sar => vec![Op::Shr],
+                    Op::Shr => vec![Op::Shl, Op::Sar],
+                    Op::Rol => vec![Op::Ror],
+                    Op::Ror => vec![Op::Rol],
+                    Op::Cmov(c) => {
+                        let exists = |d: &&Cond| matches!(d, Cond::E | Cond::Ne | Cond::B | Cond::Ae);
+                        c.near().iter().filter(exists).map(|d| Op::Cmov(*d)).collect()
+                    }
+                    Op::Movzx | Op::Lea | Op::Bswap | Op::Mul => vec![],
                 };
-                if let Some(op) = swap {
+                for op in swaps {
                     put(i, vec![Kind::Ins(Ins { op, ..*x })]);
                 }
                 if x.op == Op::Cmp && !matches!(x.src, Opnd::Imm(_)) {
@@ -122,7 +135,7 @@ fn mutants(b: &Block) -> Vec<Mutant> {
             }
             Kind::Ret => {
                 // A stray write just before the end.
-                let Some(at) = flow.as_ref().map(|f| &f.at[i]) else { continue };
+                let at = &flow.at[i];
                 for (p, k) in at.regs.iter().enumerate() {
                     if !matches!(k, Know::Ptr(r) if rs[*r].mutable) {
                         continue;
@@ -133,6 +146,13 @@ fn mutants(b: &Block) -> Vec<Mutant> {
                         put(i, vec![Kind::Ins(Ins { op: Op::Mov, dst, src: Opnd::Imm(90) }), Kind::Ret]);
                     }
                 }
+            }
+            Kind::Jmp(_) | Kind::Call(_) => put(i, vec![]),
+            // Dropping one `push` or `pop` never keeps the stack balanced; saving the wrong register can.
+            Kind::Push(r) | Kind::Pop(r) => {
+                let other = if *r == 3 { 5 } else { 3 };
+                let push = matches!(it.kind, Kind::Push(_));
+                put(i, vec![if push { Kind::Push(other) } else { Kind::Pop(other) }]);
             }
             Kind::Label(_) | Kind::Loop { .. } => {}
         }
@@ -160,14 +180,13 @@ pub fn input_json(rs: &[Region], i: &Input) -> Vec<(&'static str, J)> {
 }
 
 /// `b` must already pass its own contract on these inputs; none if it does not.
-pub fn score(b: &Block, small: &[Input], generated: &[Input]) -> Option<Score> {
-    let flow = flow::analyze(b).ok()?;
+pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Option<Score> {
     let rs = regions(b);
     let mut base: Vec<(&Input, Done)> = vec![];
     let short: Vec<Input> = generated.iter().filter(|i| i.mem.iter().map(|m| m.len()).sum::<usize>() <= 48).cloned().collect();
     for i in spread(small, 50).into_iter().chain(spread(&short, 50)) {
         // An input that takes too long says nothing about the mutants.
-        if let Some(r) = interp::run_with(b, &flow, i, false) {
+        if let Some(r) = interp::run_with(b, flow, i, false) {
             base.push((i, r.ok()?));
         }
     }
@@ -187,10 +206,10 @@ pub fn score(b: &Block, small: &[Input], generated: &[Input]) -> Option<Score> {
         obj(kv)
     };
 
-    for m in mutants(b) {
+    for m in mutants(b, flow) {
         sc.code += 1;
         let mut worst: (Diff, Option<(usize, Done)>) = (Diff::Same, None);
-        let ok = flow::analyze(&m.b).is_ok_and(|f| {
+        let ok = flow::analyze(&m.b, &flow.callees).is_ok_and(|f| {
             base.iter().enumerate().all(|(k, (i, was))| {
                 let Some(Ok(d)) = interp::run_with(&m.b, &f, i, false) else { return false };
                 let df = diff(i, was, &d.outs, &d.mem);

@@ -12,6 +12,7 @@ Needs Python 3 with `z3-solver` and `bitwuzla`, plus `nasm` and `gcc` on x86-64 
 - `milestone0/`: the reference given to five fresh agents, and their answers. `python3 milestone0/run.py FILE` checks one; `PYTHONPATH=. python3 milestone0/nat.py` runs all five
 - `zero_memcpy_weak_spec.json`: the weakened specification that Zero 0.20.0 still reported as proved
 - `results.txt`: output of the first four scripts on 2026-12-28
+
 ## Milestone 2
 
 - `milestone2/REFERENCE.md`, `tasks.md`: what the two challenger agents saw. The two editing agents saw only the reference
@@ -19,3 +20,8 @@ Needs Python 3 with `z3-solver` and `bitwuzla`, plus `nasm` and `gcc` on x86-64 
 - `milestone2/challenger1`, `challenger2`: their attack programs and the logs with their confirmed challenges
 - `milestone2/prog.tn`, `prog.tn.log`: the file that two agents edited at once
 - `milestone2/sabotage.py`: breaks Tenon on purpose to test the tests
+
+## Milestone 3
+
+- `milestone3/sabotage.py`: breaks the code for calls, stack use and the new instructions on purpose to test the tests
+- `focus/`: time of a whole-file check and of a one-block edit
