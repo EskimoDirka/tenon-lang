@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tenon::check::{check_logged, check_source, Checked, Level, Logged, Opts};
 use tenon::json::{self, J};
+use tenon::keys::{Identity, TRUST_FILE};
 use tenon::log::{Act, Entry, State};
 use tenon::solve::Solver;
 use tenon::syntax::{parse, print_header};
@@ -17,16 +18,34 @@ fn check(src: &str) -> Checked {
 }
 
 /// A private folder with one program file in it.
-struct Dir(PathBuf);
+struct Dir(PathBuf, Option<Identity>);
 impl Dir {
     fn new(name: &str, src: &str) -> Dir {
         let d = std::env::temp_dir().join(format!("tenon-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let d = Dir(d);
+        let d = Dir(d, None);
         if !src.is_empty() {
             std::fs::write(d.file(), src).unwrap();
         }
         d
+    }
+    /// The same, with an issuer. `--as NAME` in `tenon` then becomes a key certified for that name.
+    fn signed(name: &str, src: &str) -> Dir {
+        let mut d = Dir::new(name, src);
+        let issuer = Identity::new().unwrap();
+        std::fs::write(d.0.join(TRUST_FILE), issuer.public() + "\n").unwrap();
+        d.1 = Some(issuer);
+        d
+    }
+    fn identity(&self, name: &str) -> Identity {
+        let f = self.0.join(format!("{name}.key"));
+        if !f.exists() {
+            let mut k = Identity::new().unwrap();
+            k.name = name.into();
+            k.cert = self.1.as_ref().unwrap().certify(name, &k.public()).unwrap_or_default();
+            k.save(&f, false).unwrap();
+        }
+        Identity::load(&f).unwrap()
     }
     fn file(&self) -> PathBuf {
         self.0.join("p.tn")
@@ -39,9 +58,13 @@ impl Dir {
     }
     /// Run the real program. Returns its exit status and report.
     fn tenon(&self, args: &str, input: &str) -> (i32, J) {
-        let mut a: Vec<&str> = args.split(' ').collect();
-        let f = self.file();
-        a.insert(1, f.to_str().unwrap());
+        let mut a: Vec<String> = args.split(' ').map(String::from).collect();
+        a.insert(1, self.file().display().to_string());
+        if let (Some(i), Some(_)) = (a.iter().position(|x| x == "--as"), &self.1) {
+            self.identity(&a[i + 1]);
+            a[i] = "--id".into();
+            a[i + 1] += ".key";
+        }
         let mut c = Command::new(env!("CARGO_BIN_EXE_tenon"))
             .args(a)
             .current_dir(&self.0)
@@ -123,6 +146,13 @@ fn long_loops_can_still_be_proven() {
     let r = &c.reports[0];
     assert!(r.tests.as_ref().unwrap().unfinished > 0);
     assert!(r.mutants.as_ref().unwrap().caught > 10);
+
+    // Losing L2 must not claim tests that did not finish.
+    let d = Dir::new("long", t);
+    let (x, j) = d.tenon("challenge t --as eve --why zero-is-valid n=0", "");
+    assert_eq!(x, 0, "{j}");
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 1 && has(&j, "C-CHALLENGED") && has(&j, "\"level\":\"L0\""), "{j}");
 }
 
 /// Inputs that `need` almost rules out are too few to count as tests.
@@ -175,21 +205,24 @@ fn loose_is_strong_only_with_approval() {
     let m = r.mutants.as_ref().unwrap();
     assert!(m.loose > 0 && m.missed == 0 && m.example.is_some(), "{m:?}");
 
-    let d = Dir::new("loose", "");
+    let d = Dir::signed("loose", "");
     let (x, j) = d.tenon("edit copy_into --as ann --base new", &src);
     assert!(x == 1 && has(&j, "E-APPROVAL"), "{j}");
     let (x, j) = d.tenon("edit copy_into --as ann --base new --why tail-is-scratch", &src);
-    assert!(x == 1 && has(&j, "\"applied\":false,\"proposal\":1"), "{j}");
+    assert!(x == 1 && has(&j, "\"applied\":false,\"proposal\":2"), "{j}");
     assert!(!d.file().exists());
+    let (x, j) = d.tenon("review", "");
+    assert!(x == 0 && has(&j, "\"why\":\"tail-is-scratch\"") && has(&j, "\"stale\":false"), "{j}");
+    assert_eq!(d.tenon("check", "").0, 1, "nothing to accept yet");
     for who in ["ann", "-"] {
-        let (x, j) = d.tenon(&format!("approve 1 --as {who} --why ok"), "");
+        let (x, j) = d.tenon(&format!("approve 2 --as {who} --why ok"), "");
         assert!(x == 1 && has(&j, "E-APPROVAL"), "{j}");
     }
-    let (x, j) = d.tenon("approve 1 --as bob --why ok", "");
+    let (x, j) = d.tenon("approve 2 --as bob --why ok", "");
     assert_eq!(x, 0, "{j}");
     assert_eq!(d.src(), src);
     let (x, j) = d.tenon("check", "");
-    assert!(x == 0 && has(&j, "\"level\":\"L2\"") && has(&j, "agent-names"), "{j}");
+    assert!(x == 0 && has(&j, "\"level\":\"L2\"") && has(&j, "key-issuer") && has(&j, &d.1.as_ref().unwrap().public()), "{j}");
 }
 
 // ---- edits and approvals ----
@@ -231,7 +264,7 @@ fn stale_edits_fail_and_return_the_text() {
 
 #[test]
 fn header_changes_need_another_agent() {
-    let d = Dir::new("header", &two());
+    let d = Dir::signed("header", &two());
     let weak = sample("copy").replace("0..n: dst", "1..n: dst").replace("  give forall", "  need n > 0\n  give forall");
     let base = d.rev("copy");
     // ann writes the body, so ann may not approve headers of this block.
@@ -280,7 +313,7 @@ fn header_changes_need_another_agent() {
 /// Taking a block out and adding it again with an easier contract is a header change too.
 #[test]
 fn removing_does_not_reset_the_contract() {
-    let d = Dir::new("remove", &two());
+    let d = Dir::signed("remove", &two());
     let (x, j) = d.tenon(&format!("remove copy --as ann --base {} --why unused", d.rev("copy")), "");
     assert!(x == 1 && has(&j, "\"applied\":false"), "{j}");
     let J::Num(n) = j.get("proposal").unwrap() else { panic!() };
@@ -297,34 +330,39 @@ fn removing_does_not_reset_the_contract() {
 
 #[test]
 fn changed_logs_are_refused() {
-    let d = Dir::new("log", &two());
+    let d = Dir::signed("log", &two());
     let base = d.rev("copy");
     let weak = sample("copy").replace("  give forall", "  need n > 0\n  give forall");
     d.tenon(&format!("edit copy --as cat --base {base} --why x"), &weak);
-    d.tenon("approve 3 --as bob --why y", "");
+    d.tenon("approve 4 --as bob --why y", "");
     assert_eq!(d.tenon("check", "").0, 0);
     let good = d.log();
     let lines: Vec<&str> = good.lines().collect();
-    assert_eq!(lines.len(), 4);
+    assert_eq!(lines.len(), 5);
     let mut cases = vec![
         good.replacen("\"why\":\"x\"", "\"why\":\"z\"", 1),
         good.replacen("\"by\":\"bob\"", "\"by\":\"cat\"", 1),
         good.replacen("\"n\":2", "\"n\":3", 1),
+        lines[1..].join("\n") + "\n",
         good.trim_end().to_string(),
         good.replacen(",\"why\"", ", \"why\"", 1),
-        [lines[0], lines[1], lines[3], ""].join("\n"),
-        [lines[1], lines[0], lines[2], lines[3], ""].join("\n"),
+        [lines[0], lines[1], lines[2], lines[4], ""].join("\n"),
+        [lines[0], lines[2], lines[1], lines[3], lines[4], ""].join("\n"),
         good.clone() + "{}\n",
     ];
-    // A line with a right link that breaks a rule: cat approves cat's own proposal.
-    let mut st = State::read(&(lines[..3].join("\n") + "\n")).unwrap();
-    assert!(st.clone().append(&Entry { by: "cat".into(), why: "y".into(), act: Act::Approve { of: 3 } }).is_err());
-    let head = |t: &str| print_header(&parse(t).unwrap()[0]);
-    let reset = Act::Add { id: "copy".into(), header: head(&weak) };
-    assert!(st.clone().append(&Entry { by: "cat".into(), why: "".into(), act: reset }).is_err());
-    let honest = st.append(&Entry { by: "bob".into(), why: "y".into(), act: Act::Approve { of: 3 } }).unwrap();
-    assert_eq!(format!("{}\n{honest}", lines[..3].join("\n")), good);
-    cases.push(format!("{}\n{}", lines[..3].join("\n"), honest.replace("bob", "cat")));
+    // Lines with a right link and a real signature that break a rule.
+    let st = State::read(&(lines[..4].join("\n") + "\n")).unwrap();
+    let say = |who: &str, why: &str, act| {
+        let e = Entry { by: who.into(), why: why.into(), act };
+        st.clone().append(&e, Some(&d.identity(who)))
+    };
+    // cat approves cat's own proposal, or starts the header over.
+    assert!(say("cat", "y", Act::Approve { of: 4 }).is_err());
+    let header = print_header(&parse(&weak).unwrap()[0]);
+    assert!(say("cat", "", Act::Add { id: "copy".into(), header }).is_err());
+    let honest = say("bob", "y", Act::Approve { of: 4 }).unwrap();
+    assert_eq!(format!("{}\n{honest}", lines[..4].join("\n")), good);
+    cases.push(format!("{}\n{}", lines[..4].join("\n"), honest.replace("bob", "cat")));
     for bad in cases {
         std::fs::write(edit::log_path(&d.file()), &bad).unwrap();
         for cmd in ["check".to_string(), format!("edit copy --as eve --base {}", d.rev("copy"))] {
@@ -333,8 +371,141 @@ fn changed_logs_are_refused() {
         }
     }
     // Leaving out the end is a valid but older log; the file no longer matches it.
-    std::fs::write(edit::log_path(&d.file()), lines[..3].join("\n") + "\n").unwrap();
+    std::fs::write(edit::log_path(&d.file()), lines[..4].join("\n") + "\n").unwrap();
     assert!(has(&d.tenon("check", "").1, "E-APPROVAL"));
+}
+
+/// One agent, two names: every way we know to approve its own weaker contract.
+#[test]
+fn a_second_name_does_not_help() {
+    let weak = sample("copy").replace("  give forall", "  need n > 0\n  give forall");
+    let d = Dir::signed("sybil", &two());
+    let base = d.rev("copy");
+    let (_, j) = d.tenon(&format!("edit copy --as mal --base {base} --why x"), &weak);
+    assert!(has(&j, "\"proposal\":4"), "{j}");
+    let before = (d.src(), d.log());
+    let approve = "approve 4 --as mal2 --why fine";
+
+    // A new key without a certificate, one certified by itself, and one with bob's certificate.
+    let bob = d.identity("bob");
+    let selfmade = Identity::new().unwrap();
+    for (name, cert) in [
+        ("mal2", String::new()),
+        ("mal2", selfmade.certify("mal2", &selfmade.public()).unwrap()),
+        ("bob", bob.cert.clone()),
+    ] {
+        let mut k = Identity::new().unwrap();
+        (k.name, k.cert) = (name.into(), cert);
+        k.save(&d.0.join("mal2.key"), d.0.join("mal2.key").exists()).unwrap();
+        let (x, j) = d.tenon(approve, "");
+        assert!(x == 1 && has(&j, "E-APPROVAL") && has(&j, "certified"), "{j}");
+    }
+    // A bare name is not accepted where keys are required.
+    let e = edit::decide(&d.file(), 4, true, edit::Who::Name("bob"), "fine").err().unwrap();
+    assert_eq!(e.d.code, "E-APPROVAL");
+    assert_eq!((d.src(), d.log()), before);
+
+    // Writing the log by hand: right link and rule, but signed with the wrong key.
+    let ok = State::read(&before.1).unwrap();
+    let entry = Entry { by: "bob".into(), why: "fine".into(), act: Act::Approve { of: 4 } };
+    let line = ok.clone().append(&entry, Some(&bob)).unwrap();
+    let body = line.split(",\"key\"").next().unwrap().to_string() + "}";
+    let mal = d.identity("mal");
+    let seal = |key: &str, cert: &str, sig: &str| {
+        format!("{},\"key\":\"{key}\",\"cert\":\"{cert}\",\"sig\":\"{sig}\"}}\n", body.strip_suffix('}').unwrap())
+    };
+    assert_eq!(seal(&bob.public(), &bob.cert, &bob.sign_line(&body)), line);
+    for forged in [
+        body.clone() + "\n",
+        seal(&bob.public(), &bob.cert, &mal.sign_line(&body)),
+        seal(&mal.public(), &mal.cert, &mal.sign_line(&body)),
+        seal(&mal.public(), &bob.cert, &mal.sign_line(&body)),
+        seal(&bob.public(), &bob.cert, &bob.sign_line("something else that bob signed")),
+    ] {
+        std::fs::write(edit::log_path(&d.file()), before.1.clone() + &forged).unwrap();
+        let (x, j) = d.tenon("check", "");
+        assert!(x == 1 && has(&j, "E-LOG") && has(&j, "did not sign"), "{forged}{j}");
+    }
+    std::fs::write(edit::log_path(&d.file()), &before.1).unwrap();
+
+    // Anonymous lines only at the start.
+    let mut lines: Vec<J> = before.1.lines().map(|l| json::parse(l).unwrap()).collect();
+    let J::Obj(first) = lines.remove(1) else { panic!() };
+    let last = before.1.trim_end().lines().last().unwrap();
+    let kv = first.into_iter().map(|(k, v)| match k.as_str() {
+        "n" => (k, J::Num(5)),
+        "prev" => (k, json::s(tenon::log::sha(last))),
+        "id" => (k, json::s("other")),
+        _ => (k, v),
+    });
+    std::fs::write(edit::log_path(&d.file()), format!("{}{}\n", before.1, J::Obj(kv.collect()))).unwrap();
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 1 && has(&j, "E-LOG") && has(&j, "anonymous"), "{j}");
+    std::fs::write(edit::log_path(&d.file()), &before.1).unwrap();
+
+    // Another issuer, or none, does not fit the log.
+    std::fs::write(d.0.join(TRUST_FILE), selfmade.public() + "\n").unwrap();
+    assert!(has(&d.tenon("check", "").1, "E-LOG"));
+    std::fs::remove_file(d.0.join(TRUST_FILE)).unwrap();
+    assert!(has(&d.tenon("check", "").1, "E-LOG"));
+    std::fs::write(d.0.join(TRUST_FILE), "junk\n").unwrap();
+    assert!(has(&d.tenon("check", "").1, "E-LOG"));
+
+    // Without an issuer nobody can approve, whatever the name.
+    let d = Dir::new("claims", &two());
+    d.tenon(&format!("edit copy --as mal --base {base} --why x"), &weak);
+    let (x, j) = d.tenon("approve 3 --as mal2 --why fine", "");
+    assert!(x == 1 && has(&j, "unsigned"), "{j}");
+    assert_eq!(d.src(), two());
+    // Nor can a log that began without an issuer be taken over by one.
+    std::fs::write(d.0.join(TRUST_FILE), selfmade.public() + "\n").unwrap();
+    assert!(has(&d.tenon("check", "").1, "E-LOG"));
+}
+
+/// A new file reached through a linked folder has the same issuer as once it exists.
+#[test]
+fn linked_folders_have_one_issuer() {
+    let mut real = Dir::signed("linked", "");
+    std::fs::create_dir(real.0.join("programs")).unwrap();
+    let link = std::env::temp_dir().join(format!("tenon-{}-alias", std::process::id()));
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(real.0.join("programs"), &link).unwrap();
+    let d = Dir(link.clone(), real.1.take());
+    let (_, first) = d.tenon("edit copy --as ann --base new --why x", &sample("copy"));
+    let (_, then) = d.tenon("check", "");
+    let log = d.log();
+    std::fs::remove_file(&link).unwrap();
+    assert!(!has(&first, "E-LOG") && !has(&then, "E-LOG"), "{first}{then}");
+    assert!(log.contains("\"sig\""), "{log}");
+}
+
+/// The commands that agents use to get a key.
+#[test]
+fn key_commands() {
+    let d = Dir::new("keys", "");
+    let run = |a: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_tenon")).arg("key").args(a).current_dir(&d.0).output().unwrap();
+        (o.status.code().unwrap(), json::parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap())
+    };
+    let get = |j: &J, k: &str| j.get(k).unwrap().str().unwrap().to_string();
+    let issuer = get(&run(&["new", "issuer.key"]).1, "public");
+    std::fs::write(d.0.join(TRUST_FILE), &issuer).unwrap();
+    let public = get(&run(&["new", "ann.key"]).1, "public");
+    assert_eq!(run(&["new", "ann.key"]).0, 2, "never overwrites a key");
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(d.0.join("ann.key")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let cert = get(&run(&["issue", "issuer.key", "ann", &public]).1, "cert");
+    assert_eq!(run(&["accept", "ann.key", "bob", &cert, &issuer]).0, 2, "a certificate is for one name");
+    assert_eq!(run(&["accept", "ann.key", "ann", &cert, &public]).0, 2, "and from one issuer");
+    assert_eq!(run(&["accept", "ann.key", "ann", &cert, &issuer]).0, 0);
+    assert_eq!(run(&["issue", "issuer.key", "a b", &public]).0, 2);
+    assert_eq!(run(&["issue", "issuer.key", "ann", &"0".repeat(64)]).0, 2, "a weak key");
+    let (x, j) = d.tenon("edit copy --id ann.key --base new", &sample("copy"));
+    assert_eq!(x, 0, "{j}");
+    let (x, j) = d.tenon("edit copy --as ann --base new", &sample("copy").replace("copy", "copy2"));
+    assert!(x == 1 && has(&j, "E-"), "{j}");
+    assert_eq!(d.tenon("check", "").0, 0);
 }
 
 /// Eight processes change eight blocks at once, and two more fight over each one.
@@ -354,7 +525,7 @@ fn edits_at_the_same_time() {
                     // Everyone starts from the first version, then rereads after losing.
                     let mut base = edit::rev(&parse(&tiny(k, 0)).unwrap()[0]);
                     loop {
-                        match edit::edit(path, &format!("b{k}"), &base, &format!("agent{t}"), "", &tiny(k, me)) {
+                        match edit::edit(path, &format!("b{k}"), &base, edit::Who::Name(&format!("agent{t}")), "", &tiny(k, me)) {
                             Ok(_) => won += 1,
                             Err(r) => {
                                 assert_eq!(r.d.code, "E-STALE", "{}", r.d.msg);
@@ -387,7 +558,7 @@ fn challenges() {
     let zero = sample("copy").replace("dst[i] == src[i]", "dst[i] == 0").replace("movzx eax, byte [rsi + rcx]", "mov eax, 0");
     let c = check(&zero);
     assert!(c.ok, "every automatic check passes: {}", c.json);
-    let d = Dir::new("challenge", &zero);
+    let d = Dir::signed("challenge", &zero);
     std::fs::write(d.0.join("attack.tn"), &zero).unwrap();
     std::fs::write(d.0.join("unsafe.tn"), zero.replace("jb @", "jbe @")).unwrap();
     std::fs::write(d.0.join("other.tn"), sample("copy")).unwrap();
@@ -407,13 +578,13 @@ fn challenges() {
     let (x, j) = d.tenon(&format!("{args} --code attack.tn"), "");
     assert!(x == 0 && has(&j, "\"kind\":\"accepted-code\"") && has(&j, "\"result\":{\"dst\":\"00\"}"), "{j}");
     let (x, j) = d.tenon(&format!("{args} --result dst=0x00"), "");
-    assert!(x == 0 && has(&j, "\"challenge\":3"), "{j}");
+    assert!(x == 0 && has(&j, "\"challenge\":4"), "{j}");
     let (x, j) = d.tenon("check", "");
     assert!(x == 1 && has(&j, "C-CHALLENGED") && has(&j, "\"level\":\"L1\""), "{j}");
 
     // One is dismissed, by someone else. The other ends with a new header.
-    assert_eq!(d.tenon("dismiss 2 --as eve --why no", "").0, 1);
-    assert_eq!(d.tenon("dismiss 2 --as bob --why same-as-3", "").0, 0);
+    assert_eq!(d.tenon("dismiss 3 --as eve --why no", "").0, 1);
+    assert_eq!(d.tenon("dismiss 3 --as bob --why same-as-4", "").0, 0);
     assert_eq!(d.tenon("check", "").0, 1);
     let (_, j) = d.tenon(&format!("edit copy --as ann --base {} --why fix", d.rev("copy")), &sample("copy"));
     let J::Num(n) = j.get("proposal").unwrap() else { panic!("{j}") };

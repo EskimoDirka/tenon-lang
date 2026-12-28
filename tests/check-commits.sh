@@ -40,6 +40,9 @@ try 0 "program alone, log grows"
 echo 2 >src/a.rs
 echo 2 >samples/a.tn
 try 1 "both"
+echo 2 >samples/tenon.trust
+echo 2 >samples/a.tn
+try 1 "a new issuer and a program"
 echo 2 >src/a.rs
 git rm -q samples/a.tn
 try 1 "trusted code, and a program removed"
@@ -47,4 +50,4 @@ echo 2 >samples/a.tn.log
 try 1 "log rewritten"
 git rm -q samples/a.tn.log
 try 1 "log removed"
-echo "check-commits: 6 cases passed"
+echo "check-commits: 7 cases passed"

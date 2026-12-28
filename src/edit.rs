@@ -5,6 +5,7 @@
 //! file. A crash in between leaves a log that the file does not match, which
 //! `check` refuses.
 use crate::json::{obj, s, J};
+use crate::keys::{self, Identity};
 use crate::log::{Act, Entry, State, BEFORE};
 use crate::syntax::*;
 use crate::Diag;
@@ -32,6 +33,21 @@ fn io<X>(r: std::io::Result<X>, what: &Path) -> Result<X, Refusal> {
 pub fn rev(b: &Block) -> String {
     crate::log::sha(&print_block(b))[..16].into()
 }
+/// Who makes a change: a claimed name, or a key with a certificate.
+#[derive(Clone, Copy)]
+pub enum Who<'a> {
+    Name(&'a str),
+    Key(&'a Identity),
+}
+
+/// The log must be of the kind that `tenon.trust` asks for.
+fn same_issuer(file: &Path, log: &State) -> Result<Option<String>, Refusal> {
+    let want = keys::issuer_for(file).or_else(|m| no("E-LOG", m))?;
+    if log.lines > 0 && log.issuer != want {
+        return no("E-LOG", "the approval log and `tenon.trust` do not name the same issuer; one of them was replaced");
+    }
+    Ok(want)
+}
 pub fn log_path(file: &Path) -> PathBuf {
     let mut p = file.as_os_str().to_owned();
     p.push(".log");
@@ -40,16 +56,24 @@ pub fn log_path(file: &Path) -> PathBuf {
 
 /// The program and its log as they were at one moment.
 pub fn snapshot(file: &Path) -> Result<(String, Option<State>), Refusal> {
-    let file = &std::fs::canonicalize(file).unwrap_or(file.into());
+    let file = &io(keys::real_path(file), file)?;
     let log = log_path(file);
     match File::open(&log) {
         Ok(mut f) => {
             lock(&f, libc::LOCK_SH, &log)?;
             let mut t = String::new();
             io(f.read_to_string(&mut t), &log)?;
-            let src = io(std::fs::read_to_string(file), file)?;
+            let src = match std::fs::read_to_string(file) {
+                // The first block of a new file can still wait for approval.
+                Err(e) if e.kind() == ErrorKind::NotFound && !t.is_empty() => String::new(),
+                r => io(r, file)?,
+            };
             // A refused first change can leave an empty log behind.
-            Ok((src, if t.is_empty() { None } else { Some(State::read(&t)?) }))
+            let log = if t.is_empty() { None } else { Some(State::read(&t)?) };
+            if let Some(l) = &log {
+                same_issuer(file, l)?;
+            }
+            Ok((src, log))
         }
         Err(e) if e.kind() == ErrorKind::NotFound => Ok((io(std::fs::read_to_string(file), file)?, None)),
         Err(e) => io(Err(e), &log),
@@ -78,13 +102,14 @@ struct Open {
 impl Open {
     fn new(file: &Path) -> Result<Open, Refusal> {
         // Follow links, so that swapping the file in does not replace the link.
-        let file = std::fs::canonicalize(file).unwrap_or(file.into());
+        let file = io(keys::real_path(file), file)?;
         let at = log_path(&file);
         let mut log_file = io(OpenOptions::new().read(true).append(true).create(true).open(&at), &at)?;
         lock(&log_file, libc::LOCK_EX, &at)?;
         let mut t = String::new();
         io(log_file.read_to_string(&mut t), &at)?;
         let log = State::read(&t)?;
+        let issuer = same_issuer(&file, &log)?;
         let blocks = match std::fs::read_to_string(&file) {
             Ok(src) => {
                 let b = parse(&src).map_err(|d| Diag { msg: format!("in the file: {}", d.msg), ..d })?;
@@ -99,14 +124,21 @@ impl Open {
         let mut o = Open { file, log_file, blocks, log, pending: String::new() };
         // The first change to a file records the headers it already had.
         if o.log.lines == 0 {
+            if let Some(issuer) = issuer {
+                o.note(Who::Name(BEFORE), "", Act::Trust { issuer })?;
+            }
             for b in o.blocks.clone().iter().filter(|b| b.loose.is_empty()) {
-                o.note(BEFORE, "", Act::Add { id: b.name.clone(), header: print_header(b) })?;
+                o.note(Who::Name(BEFORE), "", Act::Add { id: b.name.clone(), header: print_header(b) })?;
             }
         }
         Ok(o)
     }
-    fn note(&mut self, by: &str, why: &str, act: Act) -> Result<(), Refusal> {
-        match self.log.append(&Entry { by: by.into(), why: why.into(), act }) {
+    fn note(&mut self, who: Who, why: &str, act: Act) -> Result<(), Refusal> {
+        let (by, key) = match who {
+            Who::Name(n) => (n, None),
+            Who::Key(k) => (k.name.as_str(), Some(k)),
+        };
+        match self.log.append(&Entry { by: by.into(), why: why.into(), act }, key) {
             Ok(l) => {
                 self.pending += &l;
                 Ok(())
@@ -155,8 +187,12 @@ pub struct Done {
     pub log: State,
 }
 
-fn waiting(n: u64) -> Vec<(&'static str, J)> {
-    vec![("applied", J::Bool(false)), ("proposal", J::Num(n)), ("needs", s("approval by another agent; nothing has changed yet"))]
+fn waiting(log: &State) -> Vec<(&'static str, J)> {
+    let needs = match log.issuer {
+        Some(_) => "approval by another agent; nothing has changed yet",
+        None => "approval, which an unsigned log cannot give; see SPEC section 9. Nothing has changed",
+    };
+    vec![("applied", J::Bool(false)), ("proposal", J::Num(log.lines)), ("needs", s(needs))]
 }
 
 fn one_block(id: &str, text: &str) -> Result<Block, Refusal> {
@@ -173,7 +209,7 @@ fn one_block(id: &str, text: &str) -> Result<Block, Refusal> {
 }
 
 /// Replace a block, or add one when `base` is `new`.
-pub fn edit(file: &Path, id: &str, base: &str, by: &str, why: &str, text: &str) -> Result<Done, Refusal> {
+pub fn edit(file: &Path, id: &str, base: &str, by: Who, why: &str, text: &str) -> Result<Done, Refusal> {
     let new = one_block(id, text)?;
     let mut o = Open::new(file)?;
     let at = match base {
@@ -191,7 +227,7 @@ pub fn edit(file: &Path, id: &str, base: &str, by: &str, why: &str, text: &str) 
         let act = Act::Propose { id: id.into(), base: base.into(), header, text: text.into() };
         o.note(by, why, act)?;
         o.save_log()?;
-        let kv = waiting(o.log.lines);
+        let kv = waiting(&o.log);
         return Ok(Done { kv, text: Some(text.into()), log: o.log.clone() });
     }
     match o.log.header(id) {
@@ -207,7 +243,7 @@ pub fn edit(file: &Path, id: &str, base: &str, by: &str, why: &str, text: &str) 
 }
 
 /// Propose to take a block out.
-pub fn remove(file: &Path, id: &str, base: &str, by: &str, why: &str) -> Result<Done, Refusal> {
+pub fn remove(file: &Path, id: &str, base: &str, by: Who, why: &str) -> Result<Done, Refusal> {
     let mut o = Open::new(file)?;
     // A block that is only in the log can go too.
     if o.blocks.iter().any(|b| b.name == id) || o.log.header(id).is_none() {
@@ -216,11 +252,11 @@ pub fn remove(file: &Path, id: &str, base: &str, by: &str, why: &str) -> Result<
     let act = Act::Propose { id: id.into(), base: base.into(), header: String::new(), text: String::new() };
     o.note(by, why, act)?;
     o.save_log()?;
-    Ok(Done { kv: waiting(o.log.lines), text: None, log: o.log.clone() })
+    Ok(Done { kv: waiting(&o.log), text: None, log: o.log.clone() })
 }
 
 /// Approve or reject a proposal.
-pub fn decide(file: &Path, n: u64, yes: bool, by: &str, why: &str) -> Result<Done, Refusal> {
+pub fn decide(file: &Path, n: u64, yes: bool, by: Who, why: &str) -> Result<Done, Refusal> {
     let mut o = Open::new(file)?;
     let Some(p) = o.log.proposals.get(&n).cloned() else { return no("E-APPROVAL", format!("no open proposal {n}")) };
     if !yes {
@@ -250,13 +286,13 @@ pub fn decide(file: &Path, n: u64, yes: bool, by: &str, why: &str) -> Result<Don
 }
 
 /// Record a confirmed attack on the header that `b` had when it was confirmed.
-pub fn challenge(file: &Path, b: &Block, claim: J, by: &str, why: &str) -> Result<u64, Refusal> {
+pub fn challenge(file: &Path, b: &Block, claim: J, by: Who, why: &str) -> Result<u64, Refusal> {
     let mut o = Open::new(file)?;
     o.note(by, why, Act::Challenge { id: b.name.clone(), header: print_header(b), claim })?;
     o.save_log()?;
     Ok(o.log.lines)
 }
-pub fn dismiss(file: &Path, n: u64, by: &str, why: &str) -> Result<(), Refusal> {
+pub fn dismiss(file: &Path, n: u64, by: Who, why: &str) -> Result<(), Refusal> {
     let mut o = Open::new(file)?;
     o.note(by, why, Act::Dismiss { of: n })?;
     o.save_log()

@@ -7,6 +7,7 @@ pub mod edit;
 pub mod flow;
 pub mod interp;
 pub mod json;
+pub mod keys;
 pub mod log;
 pub mod model;
 pub mod mutate;

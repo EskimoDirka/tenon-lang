@@ -3,8 +3,11 @@
 //! TRUSTED for approvals. The log is a text file with one JSON object per
 //! line, each naming the hash of the line before it. It is replayed from the
 //! start on every read, so a line that breaks a rule is refused whether this
-//! tool wrote it or not. Names are claims: nothing here proves who an agent is.
+//! tool wrote it or not. A log has one of two kinds. In a signed log every line
+//! carries a certificate and a signature. In an unsigned log names are claims,
+//! so nobody can approve or dismiss anything there.
 use crate::json::{self, obj, s, J};
+use crate::keys::{self, Identity};
 use crate::Diag;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +17,8 @@ pub const BEFORE: &str = "-";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
+    /// First line of a signed log.
+    Trust { issuer: String },
     /// First header of a block. It weakens nothing, but may not be `loose`.
     Add { id: String, header: String },
     /// New body under the same header.
@@ -58,7 +63,11 @@ pub struct State {
     pub proposals: BTreeMap<u64, Proposal>,
     pub challenges: BTreeMap<u64, Challenge>,
     pub lines: u64,
+    /// Whose certificates count. None in an unsigned log.
+    pub issuer: Option<String>,
     last: String,
+    /// An agent has acted, so the opening lines are over.
+    begun: bool,
 }
 
 pub fn sha(t: &str) -> String {
@@ -92,6 +101,9 @@ impl State {
         }
     }
     fn judge(&self, by: &str, id: &str, other: &str) -> R<()> {
+        if self.issuer.is_none() {
+            return Err("this log is unsigned, so nobody can approve or dismiss anything in it; see SPEC section 9".into());
+        }
         if by == other || self.writers.get(id).is_some_and(|w| w.contains(by)) {
             return Err(format!("`{by}` wrote part of this block or raised this item; another agent must decide"));
         }
@@ -101,13 +113,22 @@ impl State {
     /// Apply one entry, or say which rule it breaks.
     pub fn apply(&mut self, e: &Entry) -> R<()> {
         let n = self.lines + 1;
-        if !valid_name(&e.by) && !(e.by == BEFORE && matches!(e.act, Act::Add { .. })) {
+        if !valid_name(&e.by) && !(e.by == BEFORE && matches!(e.act, Act::Add { .. } | Act::Trust { .. })) {
             return Err("an agent name is 1 to 40 letters, digits, `.`, `_` or `-`".into());
         }
-        if e.why.trim().is_empty() && !matches!(e.act, Act::Add { .. } | Act::Edit { .. }) {
+        if e.why.trim().is_empty() && !matches!(e.act, Act::Add { .. } | Act::Edit { .. } | Act::Trust { .. }) {
             return Err("a reason is required: --why TEXT".into());
         }
+        if e.by == BEFORE && self.begun {
+            return Err("only the opening lines may be anonymous".into());
+        }
         match &e.act {
+            Act::Trust { issuer } => {
+                if self.lines > 0 || e.by != BEFORE {
+                    return Err("the issuer is named on the first line or not at all".into());
+                }
+                self.issuer = Some(issuer.clone());
+            }
             Act::Add { id, header } => {
                 if self.headers.contains_key(id) || is_loose(header) {
                     return Err(format!("this header of `{id}` needs approval"));
@@ -164,14 +185,34 @@ impl State {
             }
         }
         self.lines = n;
+        self.begun |= e.by != BEFORE;
         Ok(())
     }
 
     /// Apply an entry and return its line for the file.
-    pub fn append(&mut self, e: &Entry) -> R<String> {
+    pub fn append(&mut self, e: &Entry, who: Option<&Identity>) -> R<String> {
+        let sign = match (&self.issuer, who) {
+            _ if e.by == BEFORE => None,
+            (None, _) => None,
+            (Some(_), None) => return Err("this log is signed; use --id KEYFILE instead of --as".into()),
+            (Some(issuer), Some(w)) => {
+                if w.name != e.by || !keys::cert_ok(issuer, &w.name, &w.public(), &w.cert) {
+                    return Err("the issuer in `tenon.trust` has not certified this key; see `tenon key`".into());
+                }
+                Some(w)
+            }
+        };
+        self.step(e, |body| sign.map(|w| [w.public(), w.cert.clone(), w.sign_line(body)]))
+    }
+    fn step(&mut self, e: &Entry, seal: impl FnOnce(&str) -> Option<[String; 3]>) -> R<String> {
         let prev = self.last.clone();
         self.apply(e)?;
-        let line = write(e, self.lines, &prev).to_string();
+        let J::Obj(mut kv) = write(e, self.lines, &prev) else { unreachable!() };
+        let body = J::Obj(kv.clone()).to_string();
+        if let Some(v) = seal(&body) {
+            kv.extend(SEAL.iter().zip(v).map(|(k, v)| (k.to_string(), s(v))));
+        }
+        let line = J::Obj(kv).to_string();
         self.last = sha(&line);
         Ok(line + "\n")
     }
@@ -181,18 +222,37 @@ impl State {
         for (i, l) in text.split_inclusive('\n').enumerate() {
             let bad = |m: String| Diag::new("E-LOG", i + 1, format!("the approval log was changed or damaged: {m}"));
             let l = l.strip_suffix('\n').ok_or_else(|| bad("unfinished line".into()))?;
-            let e = json::parse(l).and_then(|j| entry(&j)).ok_or_else(|| bad("not a log entry".into()))?;
+            let parsed = json::parse(l).and_then(|j| Some((entry(&j)?, j)));
+            let (e, j) = parsed.ok_or_else(|| bad("not a log entry".into()))?;
+            let seal = SEAL.map(|k| j.get(k).and_then(|v| v.str()).map(String::from));
+            let seal = if let [Some(k), Some(c), Some(g)] = seal { Some([k, c, g]) } else { None };
+            // In a signed log every line after the opening ones is certified and signed.
+            let issuer = st.issuer.clone().filter(|_| e.by != BEFORE);
+            let mut good = true;
+            let line = st.step(&e, |body| {
+                let Some(issuer) = issuer else { return None };
+                good = seal.as_ref().is_some_and(|[key, cert, sig]| {
+                    keys::cert_ok(&issuer, &e.by, key, cert) && keys::line_ok(key, body, sig)
+                });
+                seal
+            });
             // Rebuilding the line checks its number, its link to the line before and that nothing was added.
-            if st.append(&e).map_err(bad)? != format!("{l}\n") {
+            if line.map_err(bad)? != format!("{l}\n") {
                 return Err(bad("this line does not follow from the one before".into()));
+            }
+            if !good {
+                return Err(bad(format!("`{}` did not sign this line with a certified key", e.by)));
             }
         }
         Ok(st)
     }
 }
+/// Extra fields at the end of a signed line. The signature covers all fields before them.
+const SEAL: [&str; 3] = ["key", "cert", "sig"];
 
 fn write(e: &Entry, n: u64, prev: &str) -> J {
     let (kind, more) = match &e.act {
+        Act::Trust { issuer } => ("trust", vec![("issuer", s(issuer))]),
         Act::Add { id, header } => ("add", vec![("id", s(id)), ("header", s(header))]),
         Act::Edit { id, rev } => ("edit", vec![("id", s(id)), ("rev", s(rev))]),
         Act::Propose { id, base, header, text } => {
@@ -214,6 +274,7 @@ fn entry(j: &J) -> Option<Entry> {
     let t = |k: &str| j.get(k)?.str().map(String::from);
     let of = || if let Some(J::Num(n)) = j.get("of") { Some(*n) } else { None };
     let act = match j.get("do")?.str()? {
+        "trust" => Act::Trust { issuer: t("issuer")? },
         "add" => Act::Add { id: t("id")?, header: t("header")? },
         "edit" => Act::Edit { id: t("id")?, rev: t("rev")? },
         "propose" => Act::Propose { id: t("id")?, base: t("base")?, header: t("header")?, text: t("text")? },

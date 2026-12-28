@@ -77,6 +77,8 @@ pub struct Report {
     /// strong, weak, vacuous, undefined, unknown, or null if not reached
     pub contract: Option<&'static str>,
     pub tests: Option<Tests>,
+    /// The generated tests meet the rules for L1, whatever `level` says.
+    pub tested: bool,
     pub mutants: Option<Score>,
     pub problems: Vec<Problem>,
 }
@@ -134,6 +136,7 @@ fn run_tests(b: &Block, i: &Inputs, o: &Opts, r: &mut Report) {
     }
     let enough = t.passed >= MIN_TESTS || (b.ins.is_empty() && t.passed > 0);
     if t.failed.is_none() && t.unfinished == 0 && enough {
+        r.tested = true;
         r.level = r.level.max(Level::Tested);
     }
     let broken = t.failed.clone();
@@ -171,6 +174,7 @@ fn verdict(b: &Block, inputs: &Inputs, sv: &mut Solver) -> Report {
         level: Level::None,
         contract: None,
         tests: None,
+        tested: false,
         mutants: None,
         problems: vec![],
     };
@@ -636,7 +640,7 @@ pub struct Logged<'a> {
 /// What the approval log says about these headers (SPEC section 9).
 fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, errors: &mut Vec<Problem>) {
     let cap = |r: &mut Report, p: Problem| {
-        r.level = if r.level == Level::Proven { Level::Tested } else { r.level };
+        r.level = r.level.min(if r.tested { Level::Tested } else { Level::Safe });
         r.problems.push(p);
     };
     let Some(Logged { log, whole }) = logged else {
@@ -736,9 +740,17 @@ pub fn check_logged(src: &str, logged: Option<&Logged>, opts: &Opts, sv: &mut So
     }
     kv.push(("blocks", J::Arr(reports.iter().map(block).collect())));
     kv.push(("trusted", J::Arr(vec![])));
-    // Without a log nobody has vouched for the headers. With one, agents are who they say they are.
-    let headers = if logged.is_some() { "agent-names" } else { "headers-unlogged" };
+    // Without a log nobody has vouched for the headers. With one, names are claims or certified.
+    let issuer = logged.and_then(|l| l.log.issuer.as_ref());
+    let headers = match (logged, issuer) {
+        (None, _) => "headers-unlogged",
+        (_, None) => "agent-names",
+        _ => "key-issuer",
+    };
     kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain([headers]).map(s).collect())));
+    if let Some(i) = issuer {
+        kv.push(("issuer", s(i)));
+    }
     let json = obj(kv);
     Checked { ok, json, blocks, reports }
 }

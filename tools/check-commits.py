@@ -10,6 +10,7 @@ import sys
 # The rule starts after this commit; milestone 1 was built before it was enforced.
 START = "edfb025"
 # Everything listed as trusted in DECISIONS.md, and what decides which code that is.
+# So is every `tenon.trust`, which says whose approvals count.
 TRUSTED = ("src/", "Cargo.toml", "Cargo.lock", "tools/get-z3.sh")
 PROGRAMS = (".tn", ".tn.log")
 
@@ -27,7 +28,7 @@ def problems(commit):
     merge = len(parents) > 1
     before = parents[0] if parents else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     files = git("diff", "--name-only", "--no-renames", before, commit).splitlines()
-    trusted = [f for f in files if f.startswith(TRUSTED)]
+    trusted = [f for f in files if f.startswith(TRUSTED) or f.split("/")[-1] == "tenon.trust"]
     programs = [f for f in files if f.endswith(PROGRAMS)]
     if trusted and programs and not merge:
         yield f"changes trusted code ({trusted[0]}) and Tenon programs ({programs[0]}); split it"

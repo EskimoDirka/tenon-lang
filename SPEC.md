@@ -11,14 +11,17 @@ tenon check FILE [--seed N] [--stats]   check every block, print one JSON report
 tenon run FILE BLOCK NAME=VALUE...      run a checked block on this CPU: n=5 src=text:hello or src=0x68656c6c6f
 tenon list FILE BLOCK                   show the exact bytes of each instruction
 tenon read FILE [BLOCK [--header]]      text and fingerprints, without checking
-tenon edit FILE BLOCK --as NAME --base REV|new [--why TEXT]     new block text on standard input
-tenon remove FILE BLOCK --as NAME --base REV --why TEXT
+tenon edit FILE BLOCK WHO --base REV|new [--why TEXT]     new block text on standard input
+tenon remove FILE BLOCK WHO --base REV --why TEXT
 tenon review FILE                       open proposals and challenges
-tenon approve|reject|dismiss FILE N --as NAME --why TEXT
-tenon challenge FILE BLOCK --as NAME --why TEXT NAME=VALUE... [--result NAME=VALUE... | --code FILE]
+tenon approve|reject|dismiss FILE N --id KEYFILE --why TEXT
+tenon challenge FILE BLOCK WHO --why TEXT NAME=VALUE... [--result NAME=VALUE... | --code FILE]
+tenon key new KEYFILE                   make a key, print its public part
+tenon key issue ISSUERFILE NAME PUBLIC  issuer only: certify that NAME has this key
+tenon key accept KEYFILE NAME CERT ISSUER
 ```
 
-Section 9 covers `read` to `dismiss`, section 7 covers `challenge`. In `NAME=VALUE`, `NAME` is one of the block's own names. A region is given whole, lowest address first; `0x` is an empty one.
+`WHO` is `--id KEYFILE`, or `--as NAME` where there is no `tenon.trust` file (section 9). Section 9 covers `read` to `dismiss` and `key`, section 7 covers `challenge`. In `NAME=VALUE`, `NAME` is one of the block's own names. A region is given whole, lowest address first; `0x` is an empty one.
 
 Exit status: 0 accepted, 1 rejected or failed, 2 bad usage. In `run`, a `&mut` region you do not give starts as zeros; `model_agrees` compares the CPU with Tenon's own model and is `null` when the regions total over 2048 bytes.
 
@@ -215,8 +218,9 @@ Afterwards the callee's `out` and `give` are known, its `clobber` registers are 
 - An edit under an unchanged header is stored at once (`"applied":true`), even if the block then fails its checks. The answer includes the block's report in `block`; its line numbers count from the block's own first line. No other block is checked, so run `tenon check FILE` before relying on the whole file. *Later:* `tenon check FILE BLOCK...` checks only the named blocks, and an approved header change also checks the direct callers.
 - **Any header change, any `loose` line and any removal needs approval** by an agent who has not written any version of the block. Give `--why`; the change is then stored as a numbered proposal and the file stays as it was. `tenon review` shows it, `tenon approve FILE N` applies it, `reject` closes it. If the block changed in the meantime, approval fails with `E-STALE`; propose again. A new block without `loose` needs no approval, unless a block of that name was removed before.
 - To rename, add the new block and remove the old one.
-- Everything is recorded in `FILE.log`, one JSON object per line, each with the hash of the line before. Never edit it. A log that breaks a rule is `E-LOG`. Once it exists, every header in the file must be the approved one, else `E-APPROVAL`. Without a log, the report lists `headers-unlogged` under `assumed`: nobody has vouched for the headers. With one, it lists `agent-names` instead: agents are assumed to use their own names.
-- `--as` is a claim, not a proof of identity. Use your own name, always the same one, and never another agent's.
+- Everything is recorded in `FILE.log`, one JSON object per line, each with the hash of the line before. Never edit it. A log that breaks a rule is `E-LOG`. Once it exists, every header in the file must be the approved one, else `E-APPROVAL`. Without a log, the report lists `headers-unlogged` under `assumed`: nobody has vouched for the headers. With an unsigned one, it lists `agent-names`; with a signed one, `key-issuer`, and `issuer` holds the issuer's public key.
+- **Approving, rejecting and dismissing need a signed log.** It starts when the program's folder, or one above it, holds `tenon.trust`: one line with the public key of an issuer. Every agent then has one key, certified by the issuer under one name, and signs each line it writes. A line without a certified signature is `E-LOG`. Without `tenon.trust`, `--as NAME` is only a claim: you can edit, propose and challenge, but nobody can approve.
+- To get a key: run `tenon key new KEYFILE`, send the printed `public` value to the issuer, then run `tenon key accept` with the `name`, `cert` and `issuer` you get back. The certificate is not secret. Never show, copy, commit or lend the key file, and never ask for a second name.
 - There is one canonical form: two-space indent, single spaces, sorted clobbers, numbers in decimal below 65536 and lowercase hex from there. The tool rejects other spellings and returns the canonical text.
 
 ## 10. Trusted blocks
@@ -263,8 +267,8 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-GIVE` | contract not met at a `ret` | fix code, or strengthen `inv` |
 | `E-UNKNOWN` | solver budget ran out | simplify, or add an `inv` |
 | `E-STALE` `E-STALE-DEP` | changed since you read it | redo your change on the returned text |
-| `E-APPROVAL` | header change that another agent has not approved | keep the header, or propose with `--why` |
-| `E-LOG` `E-FILE` | the approval log is damaged; a file cannot be read or written | restore the log from version control |
+| `E-APPROVAL` | header change that another agent has not approved, or a decision you may not make | keep the header, or propose with `--why` |
+| `E-LOG` `E-FILE` | the approval log is damaged, forged or from another issuer; a file cannot be read or written | restore the log and `tenon.trust` from version control |
 | `E-INTERNAL` | Tenon's own checks disagree | a Tenon bug; report it |
 | `E-TRUSTED` | trusted block without approval | request review |
 | `C-VACUOUS` `C-UNDEF` `C-WEAK` `C-MUTANT` `C-CHALLENGED` | contract checks, section 7 | propose a header change |
