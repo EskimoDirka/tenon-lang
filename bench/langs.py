@@ -14,6 +14,7 @@ from pathlib import Path
 from native import run_cases
 from tasks import MAX, TASKS
 
+HERE = Path(__file__).resolve().parent
 ROOT = Path(__file__).resolve().parent.parent
 TENON = ROOT / "target/release/tenon"
 ZERO = Path(os.environ.get("ZERO_HOME", ROOT.parent / "vercel-labs/zerolang"))
@@ -468,8 +469,12 @@ def prompt(lang, task):
     examples = "\n".join(example_text(task, i, skip) for i in range(len(task.examples)))
     return system, (
         f"# Task: {task.id}\n\n{task.text}\n\nExamples (bytes lowest address first; words are little-endian):\n{examples}\n\n"
-        f"Given:\n\n```\n{L.start(task)}```\n"
+        f"Given:\n\n```\n{L.start(task)}```\n" + (f"\nThe code to change:\n\n```\n{base_code(lang, task)}```\n" if task.base else "")
     )
+
+
+def base_code(lang, task):
+    return next((HERE / "solutions" / lang).glob(task.base + ".*")).read_text()
 
 
 def read_inputs(task, given):

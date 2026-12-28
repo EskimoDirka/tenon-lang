@@ -7,7 +7,7 @@ The name: a tenon is the part of a wood joint cut to fit its slot exactly, so th
 - [SPEC.md](SPEC.md): the language reference and source of truth
 - [DECISIONS.md](DECISIONS.md): what was chosen, why, and what is trusted
 - [GAPS.md](GAPS.md): known gaps, each with its fix or the reason it is accepted
-- [bench/](bench/README.md): the agent benchmark, and [its pilot](evidence/milestone4/README.md)
+- [bench/](bench/README.md): the agent benchmark, and [its two pilots](evidence/milestone4/README.md)
 
 ```sh
 tools/get-z3.sh                 # once: fetch the pinned solver

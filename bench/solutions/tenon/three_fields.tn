@@ -1,0 +1,97 @@
+block put
+  in rdi = dst: &mut [u8; cap]
+  in rsi = src: &[u8; n]
+  in rcx = n: u64
+  in r8 = cap: u64
+  clobber rax, r10, flags
+  stack 0
+  need n <= cap
+  give forall i in 0..n: dst[i] == src[i]
+  give forall i in n..cap: dst[i] == old dst[i]
+{
+  xor eax, eax
+  test rcx, rcx
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: dst[i] == src[i]
+  inv forall i in rax..cap: dst[i] == old dst[i]
+  dec n - rax
+  movzx r10d, byte [rsi + rax]
+  mov byte [rdi + rax], r10b
+  add rax, 1
+  cmp rax, rcx
+  jb @next
+@done:
+  ret
+}
+
+block three_fields
+  in rdi = a: &mut [u8; 255]
+  in rsi = b: &mut [u8; 255]
+  in rdx = c: &mut [u8; 255]
+  in rcx = msg: &[u8; n]
+  in r8 = n: u64
+  out rax = r: u64
+  clobber rcx, rsi, rdi, r8, r9, r10, r11, flags
+  stack 40
+  def y = msg[0] + 1
+  def two = n >= 3 && msg[0] <= n - 3 && msg[y] <= n - 3 - msg[0]
+  def z = y + msg[y] + 1
+  def ok = two && msg[z] == n - 1 - z
+  give ok => r == msg[0] + 256 * msg[y] + 0x10000 * msg[z]
+  give ok => forall i in 0..msg[0]: a[i] == msg[i + 1]
+  give ok => forall i in msg[0]..255: a[i] == old a[i]
+  give ok => forall i in 0..msg[y]: b[i] == msg[y + 1 + i]
+  give ok => forall i in msg[y]..255: b[i] == old b[i]
+  give ok => forall i in 0..msg[z]: c[i] == msg[z + 1 + i]
+  give ok => forall i in msg[z]..255: c[i] == old c[i]
+  give !ok => r == MAX
+  give !ok => forall i in 0..255: a[i] == old a[i]
+  give !ok => forall i in 0..255: b[i] == old b[i]
+  give !ok => forall i in 0..255: c[i] == old c[i]
+{
+  cmp r8, 3
+  jb @bad
+  mov r11, r8
+  sub r11, 3
+  movzx eax, byte [rcx]
+  cmp rax, r11
+  ja @bad
+  sub r11, rax
+  lea r9, [rcx + rax]
+  movzx r10d, byte [r9 + 1]
+  cmp r10, r11
+  ja @bad
+  sub r11, r10
+  add r9, r10
+  movzx r8d, byte [r9 + 2]
+  cmp r8, r11
+  jne @bad
+  shl r8, 8
+  add r8, r10
+  shl r8, 8
+  add r8, rax
+  push r8
+  lea r8, [rcx + rax + 2]
+  push r8
+  push r10
+  push rsi
+  lea rsi, [rcx + 1]
+  mov rcx, rax
+  mov r8d, 255
+  call put
+  pop rdi
+  pop rcx
+  pop rsi
+  call put
+  mov rdi, rdx
+  lea rsi, [r9 + 3]
+  mov rcx, r11
+  call put
+  pop rax
+  ret
+@bad:
+  mov rax, -1
+  ret
+}

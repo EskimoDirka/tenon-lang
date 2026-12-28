@@ -1,0 +1,63 @@
+block delete_range
+  in rdi = buf: &mut [u8; cap]
+  in rsi = cap: u64
+  in rdx = len: u64
+  in rcx = pos: u64
+  in r8 = k: u64
+  out rax = r: u64
+  clobber rcx, r9, r10, flags
+  stack 0
+  def ok = len <= cap && pos <= len && k <= len - pos
+  give ok => r == len - k
+  give ok => forall i in 0..pos: buf[i] == old buf[i]
+  give ok => forall i in pos..len - k: buf[i] == old buf[i + k]
+  give ok => forall i in len - k..len: buf[i] == 0
+  give ok => forall i in len..cap: buf[i] == old buf[i]
+  give !ok => r == MAX
+  give !ok => forall i in 0..cap: buf[i] == old buf[i]
+{
+  mov rax, -1
+  cmp rdx, rsi
+  ja @bad
+  cmp rcx, rdx
+  ja @bad
+  mov r9, rdx
+  sub r9, rcx
+  cmp r8, r9
+  ja @bad
+  mov rax, rdx
+  sub rax, r8
+  cmp rcx, rax
+  jae @fill
+  lea r9, [rdi + r8]
+loop @move
+  inv rcx >= pos
+  inv rcx < len - k
+  inv forall i in 0..pos: buf[i] == old buf[i]
+  inv forall i in pos..rcx: buf[i] == old buf[i + k]
+  inv forall i in rcx..cap: buf[i] == old buf[i]
+  dec len - rcx
+  movzx r10d, byte [r9 + rcx]
+  mov byte [rdi + rcx], r10b
+  add rcx, 1
+  cmp rcx, rax
+  jb @move
+@fill:
+  mov rcx, rax
+  cmp rcx, rdx
+  jae @bad
+loop @zero
+  inv rcx >= len - k
+  inv rcx < len
+  inv forall i in 0..pos: buf[i] == old buf[i]
+  inv forall i in pos..len - k: buf[i] == old buf[i + k]
+  inv forall i in len - k..rcx: buf[i] == 0
+  inv forall i in len..cap: buf[i] == old buf[i]
+  dec len - rcx
+  mov byte [rdi + rcx], 0
+  add rcx, 1
+  cmp rcx, rdx
+  jb @zero
+@bad:
+  ret
+}

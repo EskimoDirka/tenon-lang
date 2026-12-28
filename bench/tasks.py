@@ -46,6 +46,7 @@ class Task:
     examples: list
     needs: list = field(default_factory=list)  # guarantees by the caller, as Tenon `need` lines
     alias: dict = field(default_factory=dict)  # {length: (other length, factor)}, the same guarantees for Zero
+    base: str | None = None  # the task whose solution the agent gets as the code to change
 
     def cases(self, seed, count):
         rng = random.Random(f"{self.id}/{seed}")
@@ -471,4 +472,174 @@ task(
     examples=[{"dst": bytes([1, 200, 250]), "src": bytes([2, 100, 5]), "n": 3}, {"dst": bytes([1, 2]), "src": bytes([3, 4]), "n": 2}],
 )
 
+# ---- harder: several loops, or a change to code that exists
+
+
+def delete_range(c):
+    b, n, p, k = c["buf"], c["len"], c["pos"], c["k"]
+    if n > c["cap"] or p > n or k > n - p:
+        return MAX, {"buf": b}
+    return n - k, {"buf": b[:p] + b[p + k : n] + bytes(k) + b[n:]}
+
+
+def gen_delete(r):
+    cap = length(r)
+    n = r.choice([cap, r.randrange(cap + 1), r.randrange(cap + 1)])
+    p = r.choice([0, n, r.randrange(n + 1), r.randrange(n + 1)])
+    c = {"buf": r.randbytes(cap), "cap": cap, "len": n, "pos": p, "k": r.choice([0, 1 if n > p else 0, n - p, r.randrange(n - p + 1), r.randrange(n - p + 1)])}
+    if r.random() < 0.25:
+        name = r.choice(["len", "pos", "k"])
+        c[name] = r.choice([c[name] + 1, cap + 1, MAX, 2**64 - max(p, 1), 2**32 + c[name], r.getrandbits(64)])
+    return c
+
+
+task(
+    id="delete_range",
+    group="harder",
+    text="buf has room for cap bytes, and its first len bytes are in use. Delete the k used bytes that start at index pos: "
+    "the used bytes behind them move down to close the hole, and the k places that this frees at the end of the used part "
+    "become 0. Bytes of buf from len onwards stay as they were. Return the new length, len - k. If len > cap, or the k "
+    "bytes do not all lie in the used part, change nothing and return 0xffffffffffffffff. len, pos and k can be any 64-bit "
+    "numbers. With k = 0, pos may be at most len.",
+    params=[region("buf", "cap", mut=True), num("cap"), num("len"), num("pos"), num("k")],
+    ret="r",
+    model=delete_range,
+    gen=gen_delete,
+    edges=[
+        {"buf": b"abcdefgh"[:cap], "cap": cap, "len": n, "pos": p, "k": k}
+        for cap, n, p, k in (
+            (0, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1), (8, 8, 0, 8), (8, 8, 0, 1), (8, 8, 7, 1), (8, 8, 8, 0), (8, 8, 8, 1), (8, 8, 9, 0),
+            (8, 6, 2, 1), (8, 6, 2, 3), (8, 6, 0, 6), (8, 6, 0, 7), (8, 6, 6, 0), (8, 6, 6, 1), (8, 6, 7, 0), (8, 9, 0, 1), (8, MAX, 0, 1), (8, 6, MAX, 1),
+            (8, 6, MAX, 2), (8, 6, 2, MAX), (8, 6, 2, MAX - 1), (8, 6, 2**32 + 2, 1), (8, 6, 2, 2**32 + 1), (8, 2**32 + 6, 2, 1), (8, 6, 1, 1), (8, 6, 5, 1),
+        )
+    ],
+    examples=[
+        {"buf": b"abcdef__", "cap": 8, "len": 6, "pos": 1, "k": 2},
+        {"buf": b"abcdef__", "cap": 8, "len": 6, "pos": 3, "k": 4},
+    ],
+)
+
+
+def insert_sorted(c):
+    a, n, v = c["a"], c["len"], c["v"]
+    if n == c["cap"]:
+        return MAX, {"a": c["a"]}
+    r = next((i for i in range(n) if a[i] > v), n)
+    return r, {"a": a[:r] + bytes([v]) + a[r:n] + a[n + 1 :]}
+
+
+def gen_sorted(r):
+    cap = length(r)
+    n = r.choice([cap, max(cap - 1, 0), r.randrange(cap + 1), r.randrange(cap + 1)])
+    pick = r.choice([lambda: r.randrange(6), lambda: r.randrange(256), lambda: r.choice([0, 1, 127, 128, 255])])
+    a = sorted(pick() for _ in range(n))
+    return {"a": bytes(a) + r.randbytes(cap - n), "cap": cap, "len": n, "v": r.choice([pick(), r.choice(a) if a else 0])}
+
+
+task(
+    id="insert_sorted",
+    group="harder",
+    text="a has room for cap unsigned 8-bit numbers. The first len of them are in use and in ascending order; equal numbers "
+    "may occur. Insert v so that they stay in ascending order, after any numbers equal to v. Return the index where v now "
+    "is. The numbers after the new end stay as they were. If there is no room (len == cap), change nothing and return "
+    "0xffffffffffffffff. The caller guarantees the order and len <= cap.",
+    params=[region("a", "cap", mut=True), num("cap"), num("len"), num("v", 8)],
+    ret="r",
+    model=insert_sorted,
+    gen=gen_sorted,
+    edges=[
+        {"a": bytes(a) + b"\x07" * (cap - len(a)), "cap": cap, "len": len(a), "v": v}
+        for cap, a, v in (
+            (0, [], 1), (1, [], 1), (1, [5], 1), (2, [5], 5), (2, [5], 4), (2, [5], 6), (4, [1, 1, 1], 1), (4, [1, 1, 1], 0), (4, [1, 1, 1], 2),
+            (5, [0, 127, 128, 255], 128), (5, [0, 127, 128, 255], 255), (5, [1, 2, 3], 2), (3, [1, 2, 3], 2),
+        )
+    ],
+    examples=[
+        {"a": bytes([1, 4, 4, 9, 0]), "cap": 5, "len": 4, "v": 4},
+        {"a": bytes([1, 4]), "cap": 2, "len": 2, "v": 4},
+    ],
+    needs=["len <= cap", "forall i in 0..len: forall j in i..len: a[i] <= a[j]"],
+)
+
+
+def copy_line(c):
+    x = c["src"].rstrip(b" \t")
+    return len(x), {"dst": x + bytes(c["n"] - len(x))}
+
+
+def gen_line(r):
+    n = length(r)
+    k = r.choice([0, n, r.randrange(n + 1), r.randrange(n + 1)])
+    s = bytes(r.choice(b" \tab\n\x00\x08\x0a\x1f\x21\xa0") for _ in range(k)) + bytes(r.choice(b" \t") for _ in range(n - k))
+    return {"dst": r.randbytes(n), "src": s, "n": n}
+
+
+task(
+    id="copy_line",
+    group="harder",
+    text="src holds n bytes of text. A blank is a space (32) or a tab (9); no other byte is. Copy src to the start of dst "
+    "without the blanks at its end, set the rest of dst to 0, and return how many bytes were copied. Blanks at the start or "
+    "between other bytes are copied. If src has only blanks or is empty, all of dst becomes 0 and the result is 0.",
+    params=[region("dst", "n", mut=True), region("src", "n"), num("n")],
+    ret="r",
+    model=copy_line,
+    gen=gen_line,
+    edges=[{"dst": b"\x55" * len(s), "src": s, "n": len(s)} for s in (b"", b" ", b"\t", b"a", b" a", b"a ", b" a ", b"  ", b"a b", b"\ta \tb \t", b"\n", b" \n ", b"\x00", b"\x00 ", b"\xa0 ", b"x        ")],
+    examples=[{"dst": b"........", "src": b" \thi yo ", "n": 8}, {"dst": b"...", "src": b" \t ", "n": 3}],
+)
+
+
+def three_fields(c):
+    m, at, got = c["msg"], 0, []
+    for _ in range(3):
+        if at >= len(m) or at + 1 + m[at] > len(m):
+            return MAX, {k: c[k] for k in ("a", "b", "c")}
+        got.append(m[at + 1 : at + 1 + m[at]])
+        at += 1 + m[at]
+    if at != len(m):
+        return MAX, {k: c[k] for k in ("a", "b", "c")}
+    return sum(len(x) << 8 * i for i, x in enumerate(got)), {k: x + c[k][len(x) :] for k, x in zip("abc", got)}
+
+
+def gen_three(r):
+    fields = [r.randbytes(min(length(r), 255)) for _ in range(3)]
+    m = bytearray(b"".join(bytes([len(x)]) + x for x in fields))
+    k = r.random()
+    if k < 0.15:
+        m = m[: r.randrange(len(m) + 1)]
+    elif k < 0.25:
+        m += r.randbytes(r.randrange(1, 4))
+    elif k < 0.45:
+        m[r.choice([0, len(fields[0]) + 1, len(fields[0]) + len(fields[1]) + 2])] = r.randrange(256)
+    return {"a": r.randbytes(255), "b": r.randbytes(255), "c": r.randbytes(255), "msg": bytes(m), "n": len(m)}
+
+
+task(
+    id="three_fields",
+    group="harder",
+    text="Change code that exists. The code below, two_fields, reads messages of exactly two fields. The message format has "
+    "changed: a valid message is now three fields, one after the other, and nothing after them. As before, each field is one "
+    "byte with the field's length L, then L bytes of data; L may be 0. Write three_fields: if the n bytes of msg are valid, "
+    "copy the data of the three fields to the start of a, b and c, leave the rest of a, b and c as it was, and return the "
+    "first length plus 256 times the second plus 65536 times the third. If they are not, change nothing and return "
+    "0xffffffffffffffff. n may be 0. Keep, change or drop any of the old code; two_fields itself is no longer needed.",
+    params=[region("a", 255, mut=True), region("b", 255, mut=True), region("c", 255, mut=True), region("msg", "n"), num("n")],
+    ret="r",
+    model=three_fields,
+    gen=gen_three,
+    edges=[
+        {"a": b"\x11" * 255, "b": b"\x22" * 255, "c": b"\x33" * 255, "msg": m, "n": len(m)}
+        for m in (
+            b"", b"\0", b"\0\0", b"\0\0\0", b"\0\0\0\0", b"\1", b"\1x", b"\1x\0", b"\1x\0\0", b"\0\1x\0", b"\0\0\1x", b"\0\0\1", b"\0\1x", b"\2x\0\0", b"\1x\2y\0", b"\1x\1y\2z", b"\1x\1y\1zz",
+            b"\xff" * 4, (b"\xff" + b"x" * 255) * 3, (b"\xff" + b"x" * 255) * 2, (b"\xff" + b"x" * 255) * 2 + b"\xff" + b"y" * 254, (b"\xff" + b"x" * 255) * 3 + b"\0",
+        )
+    ],
+    examples=[
+        {"a": b"." * 255, "b": b"_" * 255, "c": b"-" * 255, "msg": b"\x02hi\x01!\x03abc", "n": 9},
+        {"a": b"." * 255, "b": b"_" * 255, "c": b"-" * 255, "msg": b"\x02hi\x01!\x04abc", "n": 9},
+    ],
+    base="two_fields",
+)
+
+HARDER = ["delete_range", "insert_sorted", "copy_line", "three_fields"]
 PILOT = ["insert_byte", "two_fields", "add192"]

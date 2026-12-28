@@ -395,6 +395,22 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Error reports work, on a small count:** 5 Tenon submissions were refused, and each agent fixed it within two more tries. Two were wrong code or loop facts. One was a contract that really was too weak. Two were correct contracts that Tenon could not show to allow one result, because the written element was `buf[i + 1]` instead of `buf[i]` (GAPS.md).
 - **What this does not show:** which language is better. `two_fields` was meant to invite calls, but both agents wrote one block.
 
+## D43. Tenon's costs are cut before the full comparison, on evidence
+
+- **Options:** (a) run the full comparison now; (b) make the tasks harder until agents fail; (c) first remove what costs agents most in Tenon, then compare.
+- **Choice:** (c), agreed with Ron on 2026-12-28. (a) would measure faults we already know. (b) is limited by Tenon itself: two harder tasks had to be dropped because our own solutions could not be proven.
+- **Order, from the second pilot** (`evidence/milestone4/`): first the reference, which is 11,500 tokens and so 65 % of what a task adds with opus. Then spelling: 6 of 13 refused submissions were proven code that only had to be written another way, which the tool already knew. Then the two proof gaps behind 4 more refusals. The contract is only about 300 tokens, so filling in header parts saves little text, though it may save thinking.
+- **Never cut:** a check that keeps Tenon sound.
+- **Fairness:** the full comparison includes tasks that were not used to tune Tenon, and Zero's reference gets the same care.
+
+## Milestone 4 second pilot (tested, 2026-12-28)
+
+- **44 of 44 runs were right**, on longer tasks and a change to existing code. No run was accepted and wrong. Success still cannot rank the languages; tokens and tries can.
+- **Tenon added 0.65 to 0.68 of Zero's tokens**, but without the reference text there is no clear difference (0.79 to 1.11, with wide ranges).
+- **Retries:** in Tenon 1.8 to 1.9 tries on average, in Zero 2.0 with opus and 3.2 with haiku.
+- **Calls:** all four agents changed a program of two blocks and three calls correctly.
+- **What this does not show:** that Tenon is better. There were four tasks, all chosen by us and provable in Tenon, and C and Rust needed a third of the tokens or less.
+
 ## Trusted base
 
 | Part | Where |

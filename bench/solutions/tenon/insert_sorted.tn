@@ -1,0 +1,49 @@
+block insert_sorted
+  in rdi = a: &mut [u8; cap]
+  in rsi = cap: u64
+  in rdx = len: u64
+  in cl = v: u8
+  out rax = r: u64
+  clobber r8, r9, flags
+  stack 0
+  def ok = len < cap
+  need len <= cap
+  need forall i in 0..len: forall j in i..len: a[i] <= a[j]
+  give ok => r <= len
+  give ok => forall i in 0..r: old a[i] <= v
+  give ok => forall i in r..len: old a[i] > v
+  give ok => forall i in 0..r: a[i] == old a[i]
+  give ok => a[r] == v
+  give ok => forall i in r + 1..len + 1: a[i] == old a[i - 1]
+  give ok => forall i in len + 1..cap: a[i] == old a[i]
+  give !ok => r == MAX
+  give !ok => forall i in 0..cap: a[i] == old a[i]
+{
+  mov rax, -1
+  cmp rdx, rsi
+  je @full
+  mov rax, rdx
+  test rax, rax
+  je @put
+loop @next
+  inv rax > 0
+  inv rax <= len
+  inv forall i in rax..len: old a[i] > v
+  inv forall i in 0..rax + 1: a[i] == old a[i]
+  inv forall i in rax + 1..len + 1: a[i] == old a[i - 1]
+  inv forall i in len + 1..cap: a[i] == old a[i]
+  dec rax
+  mov r9, rax
+  sub r9, 1
+  movzx r8d, byte [rdi + r9]
+  cmp r8b, cl
+  jbe @put
+  mov byte [rdi + rax], r8b
+  mov rax, r9
+  test rax, rax
+  jne @next
+@put:
+  mov byte [rdi + rax], cl
+@full:
+  ret
+}
