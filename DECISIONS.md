@@ -986,7 +986,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 | 16384 | 1.7 to 3.3 | 0.49 to 0.52 | 2.5 to 4.1 |
 
 - **Goal of D60 for these routines:** met at 100 bytes, missed at 16 KB, except for reversing against Rust built for any CPU.
-- **Proof:** both solvers. Z3 alone takes about 15 s and 47 s, and both also pass with four other solver seeds. An edit of `insert_byte` is therefore not checked within a second (`GAPS.md`).
+- **Proof:** both solvers. Z3 alone takes about 15 s for the reversal and 40 to 55 s for the insertion, and both also pass with four other solver seeds. An edit of `insert_byte` is therefore not checked within a second (`GAPS.md`).
 - **Tests:** C compares both with its own loops at every length up to 300 and around the limits. Seven wrong versions are refused. The wrong versions of the whole library moved to `tests/broken_library.rs`, so that the online run puts them on another machine.
 
 ## D101. The pool is as fast as the same code in Rust (corrects D87)
