@@ -1,23 +1,133 @@
 # Tenon
 
-A typed, verified x86-64 assembly language written by agents, for agents. Status: milestone 5 of the v0.1 plan. Three real routines in `programs/` are proven by two solvers and called from C (`evidence/milestone5/`). 41 instructions, calls and stack use. Milestone 4 compared Tenon with Zero, C and Rust (`evidence/milestone4/`).
+Tenon is a typed, verified assembly language for x86-64, written by AI agents for AI agents. You write real machine instructions together with a contract that says what the code must do. The tool proves that the code keeps the contract and stays inside its memory, or refuses it and shows an input that breaks it. It never adds, removes, reorders or replaces an instruction.
 
-The name: a tenon is the part of a wood joint cut to fit its slot exactly, so the joint holds without nails. That suits a language where code has to fit its contract before it builds.
+It is for small, critical routines: parsers, checksums, arithmetic on big numbers, hot loops. It is not meant for whole applications.
+
+**Status: an early research project (v0.1 in progress). Do not rely on it in production.** The language still changes. AI agents wrote the compiler, the contracts, the proofs and these documents. A person sets the goals and the trust rules. No outside expert has audited it.
+
+The name: a tenon is the part of a wood joint cut to fit its slot exactly, so the joint holds without nails.
+
+## Example
+
+```tenon
+block copy
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  clobber rax, rcx, flags
+  stack 0
+  give forall i in 0..n: dst[i] == src[i]
+{
+  xor ecx, ecx
+  test rdx, rdx
+  je @done
+loop @next
+  inv rcx < n
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec n - rcx
+  movzx eax, byte [rsi + rcx]
+  mov byte [rdi + rcx], al
+  add rcx, 1
+  cmp rcx, rdx
+  jb @next
+@done:
+  ret
+}
+```
+
+`give` is the promise, `inv` is what holds on each pass of the loop, and `dec` is a number that shrinks, so the loop ends. [samples/copy_over.tn](samples/copy_over.tn) is the same copy with one pass too many. Tenon refuses it. Part of its answer:
+
+```json
+{"code":"E-BOUNDS","line":16,"text":"movzx eax, byte [rsi + rcx]","message":"this access can leave `src`","example":{"kind":"run","in":{"n":1},"at":{"rcx":1}}}
+```
+
+It also suggests a repair that it has checked.
+
+## Try it
+
+You need x86-64 Linux, Rust, Python 3 with pip, curl and unzip. The tests and C programs also need a C compiler and binutils.
+
+```sh
+tools/get-z3.sh                 # once: fetch the pinned solver
+tools/get-bitwuzla.sh           # once: the second one, for `build`
+cargo build --locked --release
+target/release/tenon check samples/copy.tn
+target/release/tenon check samples/copy_over.tn        # refused, exit status 1
+target/release/tenon run samples/copy.tn copy n=5 src=text:hello
+target/release/tenon build samples/copy.tn /tmp/copy   # writes copy.s and copy.h for C
+cargo test --locked
+```
+
+## What is proven, what is only tested
+
+Every block of code gets a level:
+
+| Level | Meaning |
+|---|---|
+| L0 safe | types, memory bounds, registers, flags and stack use are checked for every input |
+| L1 tested | the contract also held on generated inputs, which can be repeated |
+| L2 proven | a solver proved the contract for every input, and that the contract allows only one result, except where it says otherwise |
+| L3 | reserved: a proof about the encoded bytes. **Not built** |
+
+A timeout or an unknown answer is never a pass.
+
+**Proven (L2), by two independent solvers, Z3 and Bitwuzla.** `tenon build` asks both, `tenon check` only Z3. All of [programs/](programs), proven again by CI on every change:
+
+- [parse_u64](programs/parse_u64.tn) reads a decimal number.
+- [mod_add256](programs/mod_add256.tn) adds 256-bit numbers modulo a third.
+- [crc32](programs/crc32.tn) is the checksum of zip, gzip and PNG.
+- [bytes.tn](programs/bytes.tn) is a library that copies, fills, searches and compares bytes.
+
+**What such a proof rests on.** It is only as good as the parts below, and they are tested, **not proven**:
+
+- Our model of the instructions. The tests compare it with real processors, and have passed on Intel and on AMD.
+- Our encoder. The tests compare it with `iced-x86` and `objdump`.
+- Our checker, about 10,000 lines of Rust with the rest of the tool. Both solvers get their questions from it, so a mistake there can fool both. We plant bugs in it on purpose to see that the tests notice, and a second agent must review and sign each change to it. These reviews have found real holes that the tests had missed.
+- The solvers, the Rust compiler, the assembler and linker, the operating system and the CPU.
+- The caller. C code that calls a block must pass valid memory and keep every `need` line. Nothing checks that.
+
+A proof also cannot tell that a contract asks for the wrong thing. Tenon refuses contracts that contradict themselves or allow two results, and lets other agents attack them. That lowers the risk and does not remove it. The full list of trusted parts is in [DECISIONS.md](DECISIONS.md#trusted-base).
+
+## Speed
+
+Measured on one Intel machine, not proven, and mixed:
+
+- Searching and comparing up to about 100 bytes takes about as long as Rust's best functions, or less. At 16 KB it takes 2.5 to 3 times as long.
+- Copying 64 bytes is faster than Rust. Between about 100 and 1000 bytes it takes up to 2.5 times as long, and at 16 KB about the same.
+
+The method and all numbers are in [evidence/speed/](evidence/speed/README.md).
+
+## Do agents write better code in it?
+
+On success, not shown so far. In our benchmark of small tasks, agents got 45 of 48 right in Tenon. In C and Rust they got 32 of 32 right, with far fewer tokens, but nothing proves those results. Against [Zero](https://github.com/vercel-labs/zerolang), the closest project, there was no clear difference when Zero proves only memory safety. When both had to prove the whole result, agents did better in Tenon, in a small test with Zero's experimental prover. We wrote the tasks and both guides ourselves. See [evidence/milestone4/](evidence/milestone4/README.md).
+
+## Known gaps
+
+The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
+
+- No memory allocators, linked structures, threads, recursion, hardware access or floating point.
+- 49 instructions. Vectors only 16 bytes wide, and only for moving, searching and comparing.
+- Some correct programs are refused, because the solver runs out of steps.
+- Hard blocks take 5 to 12 seconds to check, and some wrong ones much longer. Small blocks take under a second.
+- `secret` keeps chosen data out of jumps and addresses. It does not cover speculation or power use, and it relies on the CPU for equal instruction timing.
+
+If Tenon accepts a program that breaks its contract or its memory bounds, that is the most serious kind of bug. Please report it with the program and the input.
+
+## Documents
 
 - [REFERENCE.md](REFERENCE.md): the short reference that agents start with, printed by `tenon help`
 - [SPEC.md](SPEC.md): every rule, and the source of truth
 - [DECISIONS.md](DECISIONS.md): what was chosen, why, and what is trusted
 - [GAPS.md](GAPS.md): known gaps, each with its fix or the reason it is accepted
-- [bench/](bench/README.md): the agent benchmark, and [its results](evidence/milestone4/README.md)
+- [bench/](bench/README.md): the agent benchmark
+- [evidence/](evidence/README.md): results, programs that agents wrote, and scripts from the design stage, which are not the checker
+- `samples/`: programs to accept and to reject
 
-```sh
-tools/get-z3.sh                 # once: fetch the pinned solver
-tools/get-bitwuzla.sh           # once: the second one, for `build`
-cargo build --release
-target/release/tenon check samples/copy.tn
-target/release/tenon run samples/copy.tn copy n=5 src=text:hello
-target/release/tenon build samples/copy.tn /tmp/copy   # writes copy.s and copy.h for C
-cargo test                      # needs an x86-64 Linux machine, a C compiler and binutils
-```
+## License
 
-`programs/` has the real routines with their signed logs. `programs/bytes.tn` is a library to copy from: fast blocks that copy, fill, search and compare bytes. `samples/` has programs to accept and to reject. `evidence/` keeps the design-stage scripts (throwaway, not the checker) and the programs that agents wrote.
+Licensed under either of [Apache License 2.0](LICENSE-APACHE.md) or [MIT](LICENSE-MIT.md), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Tenon by you, as defined in the Apache 2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+The solvers are not part of this repository. The scripts in `tools/` download them, and they have licenses of their own.
