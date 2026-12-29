@@ -1,0 +1,42 @@
+block find_difference
+  in rdi = a: &[u8; n]
+  in rsi = b: &[u8; n]
+  in rdx = n: u64
+  out rax = r: u64
+  clobber rcx, r8, xmm0, xmm1, flags
+  stack 0
+  need n >= 16
+  give r <= n
+  give forall i in 0..r: a[i] == b[i]
+  give r < n => a[r] != b[r]
+{
+  mov r8, rdx
+  sub r8, 16
+  xor eax, eax
+loop @next
+  inv rax <= n - 16
+  inv forall i in 0..rax: a[i] == b[i]
+  dec n - rax
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm1, xmmword [rsi + rax]
+  pcmpeqb xmm0, xmm1
+  pmovmskb ecx, xmm0
+  xor ecx, 65535
+  jne @found
+  add rax, 16
+  cmp rax, r8
+  jbe @next
+  mov rax, r8
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm1, xmmword [rsi + rax]
+  pcmpeqb xmm0, xmm1
+  pmovmskb ecx, xmm0
+  jne @found
+  xor ecx, 65535
+  mov rax, rdx
+  ret
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+  ret
+}
