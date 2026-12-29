@@ -33,6 +33,8 @@ BUGS = [
     ("src/flow.rs", "                if let Opnd::Reg((s, 64)) = x.src {\n                    out.push(s);\n                }\n", "", "distance from null is not noticed"),
     ("src/flow.rs", "            out.extend(regions.map(|x| x.reg.0));", "            let _ = regions;", "null as a region is not noticed"),
     ("src/flow.rs", "Know::Ptr(p) | Know::Near(p) if write && !self.rs[p].mutable", "Know::Ptr(p) if write && !self.rs[p].mutable", "a write through a pointer into a read-only region"),
+    ("src/flow.rs", "for r in [Some(RDI), copy.then_some(RSI)]", "for r in [None, copy.then_some(RSI)]", "a filled pointer is still asked for null"),
+    ("src/flow.rs", "for r in [Some(RDI), copy.then_some(RSI)]", "for r in [Some(RDI), None]", "a copied pointer is still asked for null"),
     ("src/contract.rs", "        if matches!(x.ty, Ty::Ptr(_)) {\n            return bad(*line", "        if false {\n            return bad(*line", "a secret address"),
     ("src/interp.rs", "V::Ptr(at[k].0, at[k].1.wrapping_add(off))", "V::Ptr(at[k].0, off)", "the interpreter forgets where the part began"),
     ("src/native.rs", "u64::MAX => 0,", "u64::MAX => 1,", "null is 1 on the CPU"),

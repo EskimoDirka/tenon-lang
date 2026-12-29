@@ -344,6 +344,12 @@ impl Step<'_> {
         }
         self.int(k, (RCX, 64));
         k.regs[RCX as usize] = Know::Int(64);
+        // They have moved, so they can be the end of their region and are no longer asked for null.
+        for r in [Some(RDI), copy.then_some(RSI)].into_iter().flatten() {
+            if let Some(p) = k.regs[r as usize].region() {
+                k.regs[r as usize] = Know::Ptr(p);
+            }
+        }
     }
     fn vector(&mut self, k: &mut Kinds, v: &Vector) {
         let (to, what) = match *v {
