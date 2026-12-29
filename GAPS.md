@@ -53,6 +53,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | The first check of the library's `insert_byte` takes 40 to 60 s and of `reverse_bytes` 15 to 25 s, and so may an edit of them (D100) | Not planned: they are finished routines, and calling them costs nothing extra |
 | Refusing wrong code that copies 64 bytes per pass takes 2 to 40 s in what we measured (D90, D106), before 37 to 200 s and more (D77) | Faster questions, with the hard blocks. A limit on the search for repairs would lose good ones (D57) |
 | `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation and power use are not covered. All instructions that may touch a secret are on Intel's list, read on 2026-12-29 (D95). AMD publishes no such list that we could find | Accepted, and in every report that relies on it. Compare again when Intel changes its list |
+| With `TENON_CHECK`, a region or number named `stderr`, `fprintf` or `abort` hides what the default `TENON_FAIL` uses, so the C file probably does not compile (D104, read, not tried) | Add these names to `c_name` with the next change of `src/cabi.rs` |
 | `wipe` does not cover regions: a scratch region may keep secrets, and only `give` can say what it holds at the end. Nor does it cover what the operating system copies when it interrupts a block (D95) | Accepted: `give forall i in 0..n: tmp[i] == 0` says it for a region |
 
 ## Not measured well enough
