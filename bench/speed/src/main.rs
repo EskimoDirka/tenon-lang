@@ -131,15 +131,19 @@ fn main() {
     let mut dst = vec![0u8; 1 << 16];
     let (s, d) = (src.as_mut_ptr() as u64, dst.as_mut_ptr() as u64);
     let sizes = [8u64, 32, 100, 1000, 16384];
-    let copy: Vec<(&str, F)> = vec![
+    let mut copy: Vec<(&str, F)> = vec![
         ("rust", plain::copy), ("tenon bytes", t("copy")), ("tenon words", t("copy_words")),
         ("tenon 16/pass", t("copy_words2")), ("tenon 32/pass", t("copy_words4")),
-        ("sse2 sketch", v_copy16), ("avx2 sketch", v_copy32x2),
+        ("sse2 sketch", v_copy16),
     ];
-    let find: Vec<(&str, F)> = vec![
+    let mut find: Vec<(&str, F)> = vec![
         ("rust", plain::find_byte), ("rust memchr", memchr_crate), ("tenon bytes", t("find_byte")),
-        ("tenon words", t("find_byte_words")), ("sse2 sketch", v_find16), ("avx2 sketch", v_find32),
+        ("tenon words", t("find_byte_words")), ("sse2 sketch", v_find16),
     ];
+    if is_x86_feature_detected!("avx2") {
+        copy.push(("avx2 sketch", v_copy32x2));
+        find.push(("avx2 sketch", v_find32));
+    }
     let mut jobs: Vec<(&str, u64, Vec<(&str, F)>, [u64; 5])> = vec![];
     for n in sizes {
         jobs.push(("copy", n, copy.clone(), [d, s, n, 0, 0]));

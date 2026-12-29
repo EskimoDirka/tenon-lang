@@ -12,6 +12,11 @@ SAMPLES = ["samples/copy.tn", "samples/fill.tn", "samples/find_byte.tn"]
 SOLVED = [f"bench/solutions/tenon/{n}.tn" for n in ("find_crlf", "reverse", "insert_byte", "add192")]
 TENON = os.environ.get("TENON", "target/release/tenon")
 
+# What x86-64-v3 adds, by the names Linux gives it (`abm` includes lzcnt).
+V3 = {"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe"}
+flags = next(l for l in open("/proc/cpuinfo") if l.startswith("flags")).split()
+cpus = ["x86-64", "x86-64-v3"] if V3 <= set(flags) else ["x86-64"]
+
 lines = []
 for f in [*SAMPLES, *SOLVED, *sorted(map(str, (HERE / "tenon").glob("*.tn")))]:
     name = pathlib.Path(f).stem
@@ -24,7 +29,7 @@ for f in [*SAMPLES, *SOLVED, *sorted(map(str, (HERE / "tenon").glob("*.tn")))]:
 with tempfile.TemporaryDirectory() as d:
     code = pathlib.Path(d) / "code.txt"
     code.write_text("\n".join(lines))
-    for cpu in ("x86-64", "x86-64-v3"):
+    for cpu in cpus:
         target = pathlib.Path("target/speed") / cpu
         env = {**os.environ, "RUSTFLAGS": f"-C target-cpu={cpu}"}
         cmd = ["cargo", "build", "--release", "-q", "--manifest-path", HERE / "Cargo.toml", "--target-dir", target]
