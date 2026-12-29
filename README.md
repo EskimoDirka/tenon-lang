@@ -49,6 +49,7 @@ It also suggests a repair that it has checked.
 You need x86-64 Linux, Rust, Python 3 with pip, curl and unzip. The tests and C programs also need a C compiler and binutils.
 
 ```sh
+git clone https://github.com/EskimoDirka/tenon-lang && cd tenon-lang
 tools/get-z3.sh                 # once: fetch the pinned solver
 tools/get-bitwuzla.sh           # once: the second one, for `build`
 cargo build --locked --release
