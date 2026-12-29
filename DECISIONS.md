@@ -815,3 +815,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Goal of D60 for this routine:** reached up to 100 bytes and nearly at 1000.
 - **The last bytes** go through the loop once more, at the last place where 17 bytes fit. Options: (a) a copy of the loop's body after the loop, as first written; (b) this. With (a) one question took 88 % of Z3's step budget, and the online tests once ran out of it. Why that machine differed is not known. With 8 other solver seeds, the three hardest questions of (a) failed 10 of 24 times. With (b) the hardest takes 17 %, none of 24 failed, and Bitwuzla's slowest answer takes 0.1 s instead of 9.6 s. The price is about 0.4 ns per call at 32 bytes.
 - **Cost:** a first check takes about 3 s with Z3 alone.
+
+## D83. What was written is asked about before what was read
+
+- **Why:** a copy with vector registers, 64 bytes per pass, took 34 s to check (tested, four cores). The solver cannot split a claim about all elements by itself, so the checker does it: by the bytes just read (D75), or by the bytes just written (D67). After a copy both fit. The first asks about both ends of the copy, 128 bytes, and four of its questions ran out of steps.
+- **Options:** (a) the split by written bytes first; (b) fewer facts in the questions of the split by read bytes; (c) leave it, and copy 32 bytes per pass. (a): it only swaps two calls. (b) needs new reasoning in trusted code, and (c) gives up speed.
+- **Why it is sound:** each split proves the whole claim by itself, and nothing in either changed. If one fails, the other is still tried.
+- **Result** (tested): that copy takes 4 s, and its hardest question 10 % of Z3's steps instead of 45 %. A shorter one in `tests/vectors.rs` takes 4 s instead of 69 s. The five library routines and their times stay as they were.
+- **Still refused:** the same copy with `inv rcx <= n - 64` and `jbe`, before and after this change (`GAPS.md`).
+- **Also:** a solver found by its bare name now counts as the file that `PATH` leads to, given in full, so `tenon serve` works with it and is not tied to a file of that name in the current directory.
