@@ -136,6 +136,14 @@ One check on four cores. "Same report" leaves out the numbers of `--stats`.
 | 12 vector programs, 3 of them right, together | 106 s | 80 s | 12 of 12 |
 | 39 programs from `bench/solutions/tenon` and `programs`, one jump or `inv` changed at random, together | 141 s | 131 s | 39 of 39 |
 
+With D80, which stops at unsafe code (four cores, one run each):
+
+| Program | Before | After |
+|---|---|---|
+| `tests/programs/bsf_of_zero.tn`, `bsf` of a number that can be 0 | 39.7 s | 0.37 s |
+| the same mistake in another version of the comparison | 37.3 s | 0.28 s |
+| 78 programs, right and wrong | | same report |
+
 ## Not measured
 
 - Blood's own speed. Its claims in D61 are **sourced**. We read its source, but its compiler was not run: the session's safety check blocked that.

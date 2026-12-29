@@ -772,3 +772,15 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Same report on every machine:** answers are handed over only when all parts of a step are done. If a failed claim stopped the other parts halfway, their answers are dropped.
 - **Result** (tested, four cores): the refusal of D77 36 s to 13 s, another one 11.4 s to 7.5 s. 39 ordinary programs with one wrong line took 141 s in all and now 131 s; the best one went from 13.0 to 9.0 s. All 51 programs that we compared give the same report as before.
 - **What is left:** the check itself, 1 to 8 s for most hard blocks. Two wrong vector programs that the reviewer found take 37 s, as before: they ask only 167 and 127 questions, nearly all answered with a proof, and no repairs are tried. The parts of those checks are badly balanced, since 40 s of solver time took 37 s on four cores. In general, 16 or 32 parts instead of 8 gave at most a fifth and sometimes nothing, so it stays at 8. After an edit most questions are the ones of the last check (D64), so (c) is next.
+
+## D80. Safety first, in all parts of a check
+
+- **Problem** (found by the reviewer of D79): two wrong vector programs took 37 s to refuse. Their only mistake was `bsf` of a number that can be 0.
+- **Cause** (tested): the claims of a block are shared out over 8 parts. A part stopped before the claims about results only if it had found unsafe code itself. The other seven went on, for 38 s, and their findings were then thrown away: code that is not safe has no level.
+- **Options:** (a) two rounds, first safety, then the rest; (b) safety parts and result parts in one queue, and a failed safety claim ends the result parts, also in the middle of a question.
+- **Choice:** (b). (a) refuses as fast, but one correct program (`delete_range`) then took 8.1 s instead of 6.6 s, because the second round waits for the slowest safety claim.
+- **Why it is sound:** the word to stop can only turn an answer into "unknown", like a time limit. It is given only when a safety claim has failed, and then the block is refused in any case. Safety parts are never stopped. Claims may be missing from the count only in that case.
+- **Same report on every machine:** all safety parts always finish. What the stopped parts found or answered is dropped, because it depends on their speed.
+- **Result** (tested, four cores): 37 to 40 s became 0.3 to 0.4 s for the two programs. Correct programs take as long as before (`delete_range` 5.7 s instead of 6.6 s). 78 programs, right and wrong, give the same report as before.
+- **More cores:** with 17 parts at a time, forced on the same CPU, the same refusal takes 0.3 s, and 42 s if running parts are not told to stop. So telling them is needed, although four cores do not show it.
+- **What is left:** wrong results of safe code, 1 to 14 s for hard blocks, and the check of right ones. That is for D64 c.
