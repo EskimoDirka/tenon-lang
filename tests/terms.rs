@@ -114,12 +114,18 @@ fn only_unsat_is_a_proof() {
     assert!(matches!(sv.sat(&hard, &[]), Verdict::Unknown(_) | Verdict::Refuted(_)));
 }
 
+/// The term, taken apart by `base_plus` and put together again.
+fn flat(t: T, _: T) -> T {
+    let (base, k) = base_plus(t);
+    base.map_or(b64(k), |b| add(b, b64(k)))
+}
+
 /// The shortcuts for equal operands and for constants 0 and 1, on edge values.
 #[test]
 fn shortcuts_match_plain_arithmetic() {
     type Case = (&'static str, fn(T, T) -> T, fn(u64, u64) -> u64);
     let flag = |t: T| as_bool(t).map(|b| b as u64).or(as_const(t)).expect("constant");
-    let cases: [Case; 14] = [
+    let cases: [Case; 18] = [
         ("or", or, |a, b| a | b),
         ("mul_high", mul_high, |a, b| (a as u128 * b as u128 >> 64) as u64),
         ("there and back", |a, b| add(sub(a, b), b), |a, _| a),
@@ -133,6 +139,10 @@ fn shortcuts_match_plain_arithmetic() {
         ("ult", ult, |a, b| (a < b) as u64),
         ("ule", ule, |a, b| (a <= b) as u64),
         ("sub is 0", |a, b| eq(sub(a, b), b64(0)), |a, b| (a == b) as u64),
+        ("turned round", |a, b| sub(sub(a, b64(1)), sub(sub(a, b64(1)), b)), |_, b| b),
+        ("not turned round", |a, b| sub(sub(a, b64(1)), sub(sub(a, b64(2)), b)), |_, b| b.wrapping_add(1)),
+        ("less, then more", |a, b| flat(add(sub(a, b64(16)), b64(1)), b), |a, _| a.wrapping_sub(15)),
+        ("less twice", |a, b| flat(sub(sub(a, b64(16)), b64(1)), b), |a, _| a.wrapping_sub(17)),
         ("add twice", |a, b| add(add(a, b64(5)), b), |a, b| a.wrapping_add(5).wrapping_add(b)),
     ];
     let edge = [0, 1, 2, 5, 1 << 63, u64::MAX - 1, u64::MAX];
@@ -212,6 +222,47 @@ fn claims_about_written_runs() {
             ] {
                 assert_ne!(ask(m, len), Verdict::Proved, "{n} bytes, {why}");
             }
+        }
+    }
+}
+
+/// The same after two runs of 8 bytes, which may overlap: both places are free, or one lies
+/// a fixed number of bytes after the other. Where they do, the newer write counts.
+#[test]
+fn claims_about_two_written_runs() {
+    let mut sv = Solver::new().unwrap();
+    let p = var(64);
+    for q in [var(64), sub(p, b64(5)), add(sub(p, b64(16)), b64(1))] {
+        let (t, d, one, two) = (var(64), arr_var(), arr_var(), arr_var());
+        let run = |m: T, at: T, src: T, wrong: Option<u64>| {
+            let from = |k: u64| add(at, b64(if Some(k) == wrong { k + 1 } else { k }));
+            (0..8).fold(m, |m, k| store(m, add(at, b64(k)), sel(src, from(k))))
+        };
+        let both = |w1, w2| run(run(d, p, one, w1), q, two, w2);
+        // Which run counts first, how long each is said to be, and that all else is as before.
+        let claim = |m: T, newer_first: bool, n1: u64, n2: u64| {
+            let same = |from: T| eq(sel(m, t), sel(from, t));
+            let (in1, in2) = (ult(sub(t, p), b64(n1)), ult(sub(t, q), b64(n2)));
+            let (a, b) = if newer_first { ((in2, same(two)), (in1, same(one))) } else { ((in1, same(one)), (in2, same(two))) };
+            let m = conj(implies(a.0, a.1), implies(not(a.0), conj(implies(b.0, b.1), implies(not(b.0), same(d)))));
+            Formula { vars: vec![t], m, idx: vec![t] }
+        };
+        let apart = q == add(sub(p, b64(16)), b64(1));
+        let mut ask = |m: T, first, n1, n2| sv.prove(&[], false, &claim(m, first, n1, n2), &[], &[]);
+        assert_eq!(ask(both(None, None), true, 8, 8), Verdict::Proved);
+        // Runs that never meet may be named in either order.
+        assert_eq!(ask(both(None, None), false, 8, 8) == Verdict::Proved, apart);
+        for (m, n1, n2, why) in [
+            (both(Some(7), None), 8, 8, "a byte of the older run is wrong"),
+            (both(None, Some(0)), 8, 8, "a byte of the newer run is wrong"),
+            (both(None, None), 9, 8, "the older run is said to be longer"),
+            (both(None, None), 8, 9, "the newer run is said to be longer"),
+            (both(None, None), 7, 8, "the older run is said to be shorter"),
+            (both(None, None), 8, 7, "the newer run is said to be shorter"),
+            (store(d, add(p, b64(1000)), bv(8, 1)), 8, 8, "neither was written"),
+            (store(both(None, None), add(p, b64(1000)), bv(8, 1)), 8, 8, "a byte elsewhere is written too"),
+        ] {
+            assert_ne!(ask(m, true, n1, n2), Verdict::Proved, "{why}");
         }
     }
 }

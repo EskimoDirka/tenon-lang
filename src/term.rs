@@ -209,6 +209,8 @@ pub fn sub(a: T, b: T) -> T {
         (Some(x), Some(y)) => bv(w, x.wrapping_sub(y)),
         (_, Some(0)) => a,
         _ if a == b => bv(w, 0),
+        // `n - 1 - (n - 1 - i)`, from a claim about a block that is turned round.
+        _ if matches!(node(b), N::Sub(p, _) if p == a) => kids(node(b))[1],
         _ => mk(N::Sub(a, b)),
     }
 }
@@ -418,13 +420,16 @@ pub fn sel(m: T, i: T) -> T {
         _ => mk(N::Sel(m, i)),
     }
 }
-/// A term as another one plus a constant.
+/// A term as another one plus a constant. Less a constant counts too, so `x - 16 + 1` is `x` plus 2^64 - 15.
 pub fn base_plus(t: T) -> (Option<T>, u64) {
-    match node(t) {
-        N::Bv(_, v) => (None, v),
-        N::Add(a, k) if as_const(k).is_some() => (Some(a), as_const(k).unwrap()),
-        _ => (Some(t), 0),
-    }
+    let (a, k) = match node(t) {
+        N::Bv(_, v) => return (None, v),
+        N::Add(a, k) if as_const(k).is_some() => (a, as_const(k).unwrap()),
+        N::Sub(a, k) if width(t) == 64 && as_const(k).is_some() => (a, as_const(k).unwrap().wrapping_neg()),
+        _ => return (Some(t), 0),
+    };
+    let (base, more) = base_plus(a);
+    (base, more.wrapping_add(k) & mask(width(t)))
 }
 /// The same term plus two different constants, so never equal.
 fn apart(i: T, j: T) -> bool {
