@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: tools/get-z3.sh
       - run: tools/get-bitwuzla.sh
+      # The hardware tests hold for the CPU they ran on.
+      - run: grep -m1 "model name" /proc/cpuinfo
       # The largest file alone, the others in turn. Listed by `ls`, so that no new file is forgotten.
       - run: |
           case $PART in
