@@ -10,10 +10,10 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 |---|---|
 | Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
 | Agents on one machine can read each other's key files (D33) | Accepted, with a rule: one key per machine or session, never per helper agent |
-| Two agents can agree on a bad contract, or share a blind spot (D12) | 5: a different model as challenger, measured on the real routines. Never fully closed |
-| A precise contract can ask for the wrong thing (D11) | 5: task examples as well as challengers, as the benchmark does already (examples and hidden cases). Never fully closed |
-| `loose` may free more than the code needs (D26) | 5: warn when the block still passes with the line removed |
-| The instruction model was tested on one CPU type (D14) | 5: run the hardware tests on an AMD machine too |
+| Two agents can agree on a bad contract, or share a blind spot (D12) | Never fully closed. The three routines were attacked by two models, one of them not the author's (`evidence/milestone5/`). Both are from one maker |
+| A precise contract can ask for the wrong thing (D11) | Never fully closed. Each real routine is compared with other code that does the same (`tests/routines.c`) |
+| `loose` may free more than the code needs (D26) | 6: warn when the block still passes with the line removed |
+| The instruction model was tested on one CPU type (D14) | 6: run the hardware tests on an AMD machine too |
 | If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51) | Accepted: CI compares each log with `main`, so such a line shows up unless it is in a new log |
 | CI knows who approved a trusted change, but not who wrote each commit; all agents here use one GitHub account (D51) | Accepted: the proposer signs for the whole change |
 | A pull request could remove the CI check that asks for its review (D51) | Accepted, with a rule: whoever merges sees that the job `trust` ran and passed |
@@ -27,18 +27,16 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| A callee's `forall` may not be used at a place the caller needs, mostly when they see the bytes in different sizes (D35). A correct program is then refused | 5, if real routines hit it |
+| A callee's `forall` may not be used at a place the caller needs, mostly when they see the bytes in different sizes (D35). A correct program is then refused | 6, if real routines hit it |
 | Nothing is proved about all elements of a sequence by induction, nor about elements more than 8 steps apart (D53) | Accepted: state it as an `inv` |
 | Contracts cannot say "some element", and have no `<<`, division, remainder or wide products (D53). So "the buffers differ" and 256-bit multiplication cannot be specified | When a routine needs one |
 | Some reads from a ring buffer still run out of budget (7 of 30 submissions of D45), and writing is proven only in one form of the contract, after eight others failed (D56). The proof takes 12 s | 6: find out which forms the solver handles, and say so in REFERENCE.md |
 | A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
-| A move between overlapping ranges was not proven: the solver ran out of its budget in every form, also with one direction only | 5 |
-| A result returned through memory (`at[0]`, `size[0]`) beside a changed buffer was not shown to allow one result | 5: until then, return results in registers |
-| Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof. With bytes it takes 6 s | 5 |
+| Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof, in five forms by now. With bytes it takes 6 s | 6, with the forms that the solver handles |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
-| A right but hard block takes 5 to 10 s to check, and a wrong one up to 25 s (D52) | 5: under 1 second on the real routines |
+| A right but hard block takes 5 to 12 s to check, and a wrong one up to 25 s (D52) | 6. The three real routines take under 1 s |
 | `build` depends on the time Bitwuzla takes, because it has no step budget (D49) | Accepted: it can only refuse |
-| Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 5, if real routines hit the limit |
+| Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 6, if real routines hit the limit |
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
@@ -48,7 +46,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
 | Checking a hard block still takes 4 to 7 s after an edit (D64) | After the library of fast routines: remember answers in a running checker |
-| `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions with Intel's list (D54) | 5: compare with the list. The rest is accepted, and in every report that relies on it |
+| `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions with Intel's list (D54) | 6: compare with the list, which we could not open so far. The rest is accepted, and in every report that relies on it |
 | A block with `secret` may leave secret values in its `clobber` registers and in its old stack space. An attacking agent found this in `mod_add256` (D54) | Accepted, as in C. A line that asks for wiping, when a routine needs it |
 | `secret` cannot make anything public again, so a routine that may reveal a result by a jump is refused (D54) | When a routine needs it |
 
@@ -57,19 +55,19 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
-| Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 5: the ring buffer and end-index gaps above, which caused most of the refusals |
-| Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 5, if tokens are compared again: exact counts with `bench/run.py` |
-| Every benchmark counted tokens as one total per agent, without input, output or price | 5, if tokens are compared again: use `bench/run.py` where the command line can sign in |
-| Planted wrong contracts were short, and we chose the faults | 5: longer contracts, faults chosen by another agent |
-| Benchmark agents had a shell and the session's tools. Commands were recorded, not blocked (D41, D45) | 5, if agents are measured again: `bench/run.py` gives an agent only the benchmark tools |
-| Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 5: the real routines call each other |
-| A wrong edit of `parse_u64` is answered after 6 to 11 s, mostly spent on looking for repairs (`evidence/milestone5/`). Speed was measured on one machine | 5: a faster search is written and waits for review. Then 2 s |
+| Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 6: the ring buffer and end-index gaps above, which caused most of the refusals |
+| Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 6, if tokens are compared again: exact counts with `bench/run.py` |
+| Every benchmark counted tokens as one total per agent, without input, output or price | 6, if tokens are compared again: use `bench/run.py` where the command line can sign in |
+| Planted wrong contracts were short, and we chose the faults | 6: longer contracts, faults chosen by another agent |
+| Benchmark agents had a shell and the session's tools. Commands were recorded, not blocked (D41, D45) | 6, if agents are measured again: `bench/run.py` gives an agent only the benchmark tools |
+| Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 6: a routine that calls others. The three of milestone 5 do not |
+| A wrong edit of `parse_u64` is answered after 2 to 4 s, and one after 9 s, not under 1 (D57, `evidence/milestone5/`). Each counterexample takes the solver half a second. Speed was measured on one machine | 6: cheaper questions for claims that turn out false |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
 | Zero's prover was tried by agents once per task and model, with a guide by us; we could not prove two of the tasks either (D46) | Accepted for the decision on Zero. Repeat when Zero's prover leaves its experimental state |
 | Tenon's and Zero's references in the full comparison were both written by us, after the pilots showed how much their length matters (D43, D45) | Accepted: both got the same care, and both are in the repository |
 | The four pilot tasks used to shorten Tenon's reference are Tenon's own choice, so it may fit some kinds of task better (D44) | Partly met by eight new tasks (D45) |
-| The formats were compared on programs of one block. A stored graph may save more on large programs (D47) | 5: measure again on the first real routines |
-| Agents sometimes call a session tool after they finish: about ten haiku runs, mostly a refused message (D45) | 5: `bench/run.py`, which offers only the benchmark's tools |
+| The formats were compared on programs of one block. A stored graph may save more on large programs (D47) | 6: measure again on the first real routines |
+| Agents sometimes call a session tool after they finish: about ten haiku runs, mostly a refused message (D45) | 6: `bench/run.py`, which offers only the benchmark's tools |
 
 ## Closed
 
@@ -84,6 +82,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Contracts could not describe checksums, so the benchmark left them out, which favoured Tenon (D42, D45) | `seq` (D53), `programs/crc32.tn`. A new comparison would have to include one |
 | Writing into a ring buffer was never proven (D45) | D56. Test: `writing_a_ring_buffer_is_proven` |
 | `programs/` held no real program (D48) | Three routines, proven by both solvers and called from C (`evidence/milestone5/`) |
+| A move between overlapping ranges, and a result returned through memory beside a changed buffer, were not proven (D45) | D52, D53. Test: `moves_and_results_in_memory_are_proven` |
 | Copying out of a ring buffer was refused with `E-UNKNOWN` (D45) | D52. Test: `reading_a_ring_buffer_is_proven` |
 | A lost issuer key would have meant starting all logs again (D33) | D51. Test: `a_lost_issuer_can_be_replaced` |
 | `tenon.trust` could be replaced together with a log, and a program could be merged without a log (D27, D33) | `tools/check-trust.py` in CI (D51). Test: `tests/check-trust.sh` |
