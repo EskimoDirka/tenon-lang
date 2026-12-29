@@ -502,7 +502,8 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **No change brings its own judge.** A workflow of its own, `trust.yml`, takes itself, the script and the program from the branch that the change wants to join, and only reads the change with git. A first version ran the script of the change itself, after its tests; the reviewer showed three ways to use that. The first change with this rule has no old judge, so its check is run by hand and by the reviewer.
 - **Every file is trusted, except a short list** (tests, evidence, samples, benchmark, programs, documents). The first version listed the trusted files instead and forgot `.cargo/config.toml`, `build.rs` and others that a build reads.
 - **An approval counts once.** It must be new in the change, or going back to an old version with a known fault would need no review. The change must also contain the current state of the branch it joins, so what was reviewed is what is merged.
-- **Not covered:** trusted code that includes or links to a file on the short list. The reviewer must refuse that. And the check runs only as long as GitHub runs it, so the one who merges looks at it by name.
+- **Only plain files with plain names.** Links and odd names let git, the shell and Tenon see different files. The reviewer used a link and a line break in a name to pass the check. The real programs are proven in a CI job that runs no tests, because tests need no review.
+- **Not covered:** trusted code that includes a file on the short list. The reviewer must refuse that, except for the help texts SPEC.md and REFERENCE.md in `src/help.rs`. And the check runs only as long as GitHub runs it, so the one who merges looks at it by name.
 
 ## D52. Faster and stronger proofs without new trust in the solver
 
