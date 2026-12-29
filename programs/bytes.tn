@@ -2,53 +2,72 @@ block copy_bytes
   in rdi = dst: &mut [u8; n]
   in rsi = src: &[u8; n]
   in rdx = n: u64
-  clobber rax, rcx, r8, r9, r10, r11, flags
+  clobber rax, rcx, r8, r9, xmm0, xmm1, xmm2, xmm3, flags
   stack 0
   give forall i in 0..n: dst[i] == src[i]
 {
+  cmp rdx, 1024
+  jae @long
   xor ecx, ecx
+  mov r8, rdx
+  sub r8, 64
+  jb @small
+  movdqu xmm0, xmmword [rsi + r8]
+  movdqu xmm1, xmmword [rsi + r8 + 16]
+  movdqu xmm2, xmmword [rsi + r8 + 32]
+  movdqu xmm3, xmmword [rsi + r8 + 48]
+  movdqu xmmword [rdi + r8], xmm0
+  movdqu xmmword [rdi + r8 + 16], xmm1
+  movdqu xmmword [rdi + r8 + 32], xmm2
+  movdqu xmmword [rdi + r8 + 48], xmm3
+  je @done
+loop @wide
+  inv n > 64
+  inv r8 == n - 64
+  inv rcx < n - 64
+  inv forall i in 0..rcx: dst[i] == src[i]
+  inv forall i in n - 64..n: dst[i] == src[i]
+  dec n - rcx
+  movdqu xmm0, xmmword [rsi + rcx]
+  movdqu xmm1, xmmword [rsi + rcx + 16]
+  movdqu xmm2, xmmword [rsi + rcx + 32]
+  movdqu xmm3, xmmword [rsi + rcx + 48]
+  movdqu xmmword [rdi + rcx], xmm0
+  movdqu xmmword [rdi + rcx + 16], xmm1
+  movdqu xmmword [rdi + rcx + 32], xmm2
+  movdqu xmmword [rdi + rcx + 48], xmm3
+  add rcx, 64
+  cmp rcx, r8
+  jb @wide
+  ret
+@small:
+  mov r8, rdx
+  sub r8, 16
+  jb @under
+  movdqu xmm0, xmmword [rsi + r8]
+  movdqu xmmword [rdi + r8], xmm0
+  je @done
+loop @step
+  inv n > 16
+  inv r8 == n - 16
+  inv rcx < n - 16
+  inv forall i in 0..rcx: dst[i] == src[i]
+  inv forall i in n - 16..n: dst[i] == src[i]
+  dec n - rcx
+  movdqu xmm0, xmmword [rsi + rcx]
+  movdqu xmmword [rdi + rcx], xmm0
+  add rcx, 16
+  cmp rcx, r8
+  jb @step
+  ret
+@under:
   mov r8, rdx
   sub r8, 8
   jb @short
-  cmp rdx, 512
-  jae @long
-  mov rax, qword [rsi + r8]
-  mov qword [rdi + r8], rax
-  sub r8, 24
-  jbe @words
-loop @wide
-  inv n >= 32
-  inv rcx <= n - 32
-  inv forall i in 0..rcx: dst[i] == src[i]
-  inv forall i in n - 8..n: dst[i] == src[i]
-  dec n - rcx
-  mov rax, qword [rsi + rcx]
-  mov r9, qword [rsi + rcx + 8]
-  mov r10, qword [rsi + rcx + 16]
-  mov r11, qword [rsi + rcx + 24]
-  mov qword [rdi + rcx], rax
-  mov qword [rdi + rcx + 8], r9
-  mov qword [rdi + rcx + 16], r10
-  mov qword [rdi + rcx + 24], r11
-  add rcx, 32
-  cmp rcx, r8
-  jbe @wide
-@words:
-  mov r8, rdx
-  sub r8, 8
-  cmp rcx, r8
-  jae @done
-loop @word
-  inv n >= 8
-  inv rcx <= n - 8
-  inv forall i in 0..rcx: dst[i] == src[i]
-  inv forall i in n - 8..n: dst[i] == src[i]
-  dec n - rcx
-  mov rax, qword [rsi + rcx]
-  mov qword [rdi + rcx], rax
-  add rcx, 8
-  cmp rcx, r8
-  jb @word
+  mov rax, qword [rsi]
+  mov r9, qword [rsi + r8]
+  mov qword [rdi], rax
+  mov qword [rdi + r8], r9
   ret
 @short:
   test rdx, rdx
@@ -78,50 +97,65 @@ block fill_bytes
   in rdi = dst: &mut [u8; n]
   in rsi = n: u64
   in dl = v: u8
-  clobber rax, rcx, r8, flags
+  clobber rax, rcx, r8, xmm0, flags
   stack 0
   give forall i in 0..n: dst[i] == v
 {
   movzx eax, dl
   mov rcx, 0x101010101010101
   imul rax, rcx
+  cmp rsi, 1024
+  jae @long
+  movq xmm0, rax
+  punpcklqdq xmm0, xmm0
   xor ecx, ecx
+  mov r8, rsi
+  sub r8, 64
+  jb @small
+  movdqu xmmword [rdi + r8], xmm0
+  movdqu xmmword [rdi + r8 + 16], xmm0
+  movdqu xmmword [rdi + r8 + 32], xmm0
+  movdqu xmmword [rdi + r8 + 48], xmm0
+  je @done
+loop @wide
+  inv n > 64
+  inv r8 == n - 64
+  inv rcx < n - 64
+  inv forall i in 0..rcx: dst[i] == v
+  inv forall i in n - 64..n: dst[i] == v
+  dec n - rcx
+  movdqu xmmword [rdi + rcx], xmm0
+  movdqu xmmword [rdi + rcx + 16], xmm0
+  movdqu xmmword [rdi + rcx + 32], xmm0
+  movdqu xmmword [rdi + rcx + 48], xmm0
+  add rcx, 64
+  cmp rcx, r8
+  jb @wide
+  ret
+@small:
+  mov r8, rsi
+  sub r8, 16
+  jb @under
+  movdqu xmmword [rdi + r8], xmm0
+  je @done
+loop @step
+  inv n > 16
+  inv r8 == n - 16
+  inv rcx < n - 16
+  inv forall i in 0..rcx: dst[i] == v
+  inv forall i in n - 16..n: dst[i] == v
+  dec n - rcx
+  movdqu xmmword [rdi + rcx], xmm0
+  add rcx, 16
+  cmp rcx, r8
+  jb @step
+  ret
+@under:
   mov r8, rsi
   sub r8, 8
   jb @short
-  cmp rsi, 512
-  jae @long
+  mov qword [rdi], rax
   mov qword [rdi + r8], rax
-  sub r8, 24
-  jbe @words
-loop @wide
-  inv n >= 32
-  inv rcx <= n - 32
-  inv forall i in 0..rcx: dst[i] == v
-  inv forall i in n - 8..n: dst[i] == v
-  dec n - rcx
-  mov qword [rdi + rcx], rax
-  mov qword [rdi + rcx + 8], rax
-  mov qword [rdi + rcx + 16], rax
-  mov qword [rdi + rcx + 24], rax
-  add rcx, 32
-  cmp rcx, r8
-  jbe @wide
-@words:
-  mov r8, rsi
-  sub r8, 8
-  cmp rcx, r8
-  jae @done
-loop @word
-  inv n >= 8
-  inv rcx <= n - 8
-  inv forall i in 0..rcx: dst[i] == v
-  inv forall i in n - 8..n: dst[i] == v
-  dec n - rcx
-  mov qword [rdi + rcx], rax
-  add rcx, 8
-  cmp rcx, r8
-  jb @word
   ret
 @short:
   test rsi, rsi

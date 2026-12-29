@@ -44,15 +44,28 @@ Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 an
 | the same before D78, against `==` | 0.90 to 1.1 | 1.4 | 2.8 to 3.1 | 3.8 to 3.9 |
 | `find_crlf`, with vectors (D82), against a Rust loop | 0.97 to 1.1 at 8, 0.25 to 0.28 at 32 | 0.17 to 0.18 | 0.13 | 0.13 |
 | the same against `memmem` of the `memchr` library | 0.79 to 0.88 at 8, 0.14 to 0.15 at 32 | 0.24 to 0.49 | 1.0 to 1.4 | 1.6 to 1.9 |
-| `copy_bytes` | 0.70 to 1.0 | 1.5 to 1.9 | 1.9 to 2.4 | 0.87 to 1.0 |
+| `copy_bytes`, with vectors (D84) | 0.60 to 0.83 | 1.0 to 1.3 | 1.8 to 2.5 | 0.98 to 1.0 |
+| the same before D84 | 0.70 to 1.0 | 1.5 to 1.9 | 1.9 to 2.4 | 0.87 to 1.0 |
 | the same without `rep` | 0.75 to 1.0 | 1.5 to 1.7 | 2.8 to 3.4 | 3.4 to 5.5 |
-| `fill_bytes` | 0.72 to 1.0 | 1.0 to 1.5 | 1.6 to 2.4 | 0.87 to 1.0 |
+| `fill_bytes`, with vectors (D84) | 0.73 to 0.83 | 0.88 to 1.3 | 1.0 to 2.3 | 0.87 to 0.99 |
+| the same before D84 | 0.72 to 1.0 | 1.0 to 1.5 | 1.6 to 2.4 | 0.87 to 1.0 |
 | the same without `rep` | 0.72 to 1.0 | 1.1 to 1.5 | 2.0 to 3.0 | 3.5 to 5.4 |
 | sketch of `rep movsb`, a copy | 1.0 to 1.2 | 1.1 to 1.3 | 2.3 to 2.5 | 0.97 to 1.0 |
 | sketch of `rep stosb`, a fill | 0.88 to 1.1 | 0.83 to 1.1 | 1.6 to 2.1 | 0.99 |
 | sketch of the AVX2 copy | 0.58 to 1.3 | 1.6 to 2.3 | 1.3 to 1.9 | 1.1 to 3.1 |
 
-From 512 bytes on, `copy_bytes` and `fill_bytes` use `rep movsb` and `rep stosb` (D73). Nanoseconds per call, the range over three alignments and two Rust builds:
+Between these lengths, before and after D84 in one session (`SIZES=64,100,200,500,700,1000`), time divided by Rust's:
+
+| Bytes | Copy before | Copy now | Fill before | Fill now |
+|---|---|---|---|---|
+| 64 | 1.2 to 1.3 | 0.75 to 0.92 | 1.0 to 1.3 | 0.73 to 0.96 |
+| 100 | 1.4 to 2.0 | 1.0 to 1.3 | 1.1 to 1.3 | 0.88 to 1.3 |
+| 200 | 1.9 to 2.7 | 1.3 to 1.5 | 1.1 to 1.8 | 0.98 to 1.5 |
+| 500 | 2.1 to 3.0 | 1.7 to 1.9 | 1.4 to 2.8 | 1.1 to 1.6 |
+| 700 | 2.5 to 2.8 | 1.4 to 2.0 | 1.8 to 2.6 | 1.1 to 1.8 |
+| 1000 | 2.3 to 2.7 | 1.8 to 2.5 | 1.3 to 2.2 | 1.0 to 2.2 |
+
+From 1024 bytes on, before D84 from 512 on, `copy_bytes` and `fill_bytes` use `rep movsb` and `rep stosb` (D73). Nanoseconds per call, the range over three alignments and two Rust builds:
 
 | Bytes | Copy, loop | Copy, `rep` | Fill, loop | Fill, `rep` |
 |---|---|---|---|---|

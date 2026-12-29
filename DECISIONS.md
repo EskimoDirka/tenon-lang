@@ -824,3 +824,14 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested): that copy takes 4 s, and its hardest question 10 % of Z3's steps instead of 45 %. A shorter one in `tests/vectors.rs` takes 4 s instead of 69 s. The five library routines and their times stay as they were.
 - **Still refused:** the same copy with `inv rcx <= n - 64` and `jbe`, before and after this change (`GAPS.md`).
 - **Also:** a solver found by its bare name now counts as the file that `PATH` leads to, given in full, so `tenon serve` works with it and is not tied to a file of that name in the current directory.
+
+## D84. The library copies and fills with 16-byte registers
+
+- **What:** `copy_bytes` and `fill_bytes` write the last 64 bytes first and then 64 bytes per pass from the start, up to the place where those begin. Lengths from 16 to 63 do the same with 16 bytes, 8 to 15 with two writes of 8. From 1024 bytes on they use `rep`, before from 512 on. No change in the language.
+- **Options:** (a) 64 bytes per pass; (b) 32; (c) as before, 32 bytes per pass through four ordinary registers. (a) is faster than (b) at 100, 300 and 500 bytes and about equal at the other lengths tried, and faster than (c) at every length up to 1000 bytes on average.
+- **One loop, no rest:** the last bytes are written twice instead of having a loop of their own. That is less code to prove, and faster.
+- **The limit** is 1024 (tested, one Intel CPU, three alignments): the loop is clearly faster at 700, about equal at 1000, and `rep` is better on average from 1500 on.
+- **Headers:** only `clobber` changed. Both now list xmm registers, and the copy no longer `r10` and `r11`. Another agent approves that (D27).
+- **Result** (tested, three alignments, two Rust builds), time divided by Rust's: the copy 0.60 to 0.83 up to 32 bytes, 1.0 to 1.3 at 100 instead of 1.4 to 2.0, 1.4 to 2.0 at 700 instead of 2.5 to 2.8. The fill 0.88 to 1.3 at 100 and 1.1 to 1.8 at 700. At 1000 bytes there is little gain.
+- **Goal of D60:** reached up to 64 bytes and from 16 KB on. Between, Rust's `memcpy` uses 32-byte registers and lines up its writes, and a Tenon block cannot do either.
+- **Proof:** both solvers. The hardest question takes 10 % of Z3's steps for the copy and 9 % for the fill, and also holds with six other seeds. Needs D83 to be checked in 4 s instead of 34 s.
