@@ -644,7 +644,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **What:** `copy_bytes`, `fill_bytes`, `find_byte` and `find_difference`, with today's instructions. An agent copies the block it needs into its own file and calls it. The header stays when a faster body comes.
 - **Options for the last bytes, when the length is no multiple of 8:** (a) a loop over single bytes; (b) one more step of 8 bytes that ends exactly at the end and overlaps what was done. (b), because short inputs are common and (a) takes up to 7 passes.
 - **How to prove (b) for writes:** write the last 8 bytes **first**. Then the loops keep two simple lines true: the start is done, and the last 8 bytes are done. Written last, the same step ran out of budget.
-- **Result** (tested, one machine): find and compare take 0.24 and 0.13 to 0.18 of the time of an ordinary Rust loop at 1000 bytes. For lengths of 8 to 32, copy and fill are about equal to Rust. At 16 KB they take 3 to 5 times as long.
+- **Result** (tested, one machine): find and compare take 0.24 and 0.06 to 0.13 of the time of an ordinary Rust loop at 1000 bytes. For lengths of 8 to 32, copy and fill are about equal to Rust. At 16 KB they take 3 to 5 times as long. An agent that knew only the task and the headers wrote 80 wrong versions, and none passed.
 - **Limit:** `find_difference` compares 8 bytes per pass. 16 or more ran out of budget: D67 helps with writes, not with a run of bytes that was read.
 
 ## D70. The CPU's own block copy before vectors (planned, changes D63 and D65)

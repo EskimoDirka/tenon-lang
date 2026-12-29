@@ -32,18 +32,18 @@ Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 an
 
 ## The library, and the CPU's own block copy
 
-`programs/bytes.tn` (D69), proven. Time divided by the time of ordinary Rust, from `results.txt` and runs with `SKEW` set to 1 and 16 (buffers that start that many bytes after a multiple of 64):
+`programs/bytes.tn` (D69), proven. Time divided by the time of ordinary Rust, from `results.txt` and runs with `SKEW` set to 1 and 16 (buffers that start that many bytes after a multiple of 64), each with Rust built for any CPU and for AVX2:
 
 | Routine | 8 to 32 bytes | 100 bytes | 1000 bytes | 16 KB |
 |---|---|---|---|---|
-| `find_byte` | 0.4 to 0.6 | 0.27 | 0.24 | 0.25 |
-| `find_difference`, against a Rust loop | 0.3 to 0.5 | 0.19 | 0.13 to 0.18 | 0.13 |
-| `find_difference`, against Rust's `==` | 0.6 to 1.1 | 1.3 to 1.5 | 3 to 4 | 4 |
-| `copy_bytes` | 0.7 to 1.1 | 1.3 to 1.6 | 1.7 to 3.5 | 2.8 to 6.1 |
-| `fill_bytes` | 0.8 to 1.1 | 1.1 to 1.4 | 1.9 to 3.0 | 3.4 to 5.5 |
-| sketch of `rep movsb`, a copy | 1.0 to 1.2 | 1.0 to 1.3 | 2.1 to 2.6 | **0.96 to 1.05** |
-| sketch of `rep stosb`, a fill | 0.9 to 1.2 | 0.8 to 1.2 | 1.5 to 2.2 | **0.99 to 1.00** |
-| sketch of the AVX2 copy | 0.6 to 1.5 | 1.6 to 2.1 | 1.4 to 2.2 | 1.1 to 3.1 |
+| `find_byte` | 0.34 to 0.57 | 0.26 to 0.28 | 0.24 | 0.25 |
+| `find_difference`, against a Rust loop | 0.15 to 0.62 | 0.10 to 0.19 | 0.06 to 0.13 | 0.06 to 0.13 |
+| `find_difference`, against Rust's `==` | 0.90 to 1.1 | 1.4 | 2.8 to 3.1 | 3.8 to 3.9 |
+| `copy_bytes` | 0.75 to 1.0 | 1.5 to 1.7 | 2.8 to 3.4 | 3.4 to 5.5 |
+| `fill_bytes` | 0.72 to 1.0 | 1.1 to 1.5 | 2.0 to 3.0 | 3.5 to 5.4 |
+| sketch of `rep movsb`, a copy | 1.0 to 1.2 | 1.1 to 1.3 | 2.3 to 2.5 | 0.97 to 1.0 |
+| sketch of `rep stosb`, a fill | 0.88 to 1.1 | 0.83 to 1.1 | 1.6 to 2.1 | 0.99 |
+| sketch of the AVX2 copy | 0.58 to 1.3 | 1.6 to 2.3 | 1.3 to 1.9 | 1.1 to 3.1 |
 
 `==` only answers yes or no, `find_difference` says where. **Correction:** the AVX2 copy above (1.07) was timed with buffers that happened to be well aligned. With others it takes 3 times as long as Rust. So `rep movsb` comes first (D70).
 

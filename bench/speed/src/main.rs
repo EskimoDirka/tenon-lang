@@ -150,6 +150,8 @@ fn main() {
     let (src, dst) = both[at..].split_at_mut((1 << 16) + 64);
     let src = &mut src[..1 << 16];
     let (s, d) = (src.as_mut_ptr() as u64, dst.as_mut_ptr() as u64);
+    // Rust's `&[u16]` and `&[u64]` must be aligned, so these routines are left out otherwise.
+    let typed = skew % 8 == 0;
     let sizes = [8u64, 32, 100, 1000, 16384];
     let mut copy: Vec<(&str, F)> = vec![
         ("rust", plain::copy), ("tenon bytes", t("copy")), ("tenon words", t("copy_words")),
@@ -168,7 +170,9 @@ fn main() {
     for n in sizes {
         jobs.push(("copy", n, copy.clone(), [d, s, n, 0, 0]));
         jobs.push(("find_byte", n, find.clone(), [s, n, b'y' as u64, 0, 0]));
-        jobs.push(("fill", n / 2, vec![("rust", plain::fill), ("tenon", t("fill"))], [d, n / 2, 7, 0, 0]));
+        if typed {
+            jobs.push(("fill", n / 2, vec![("rust", plain::fill), ("tenon", t("fill"))], [d, n / 2, 7, 0, 0]));
+        }
         jobs.push(("fill_bytes", n, vec![("rust", plain::fill_bytes), ("tenon library", t("lib_fill_bytes")), ("rep sketch", v_fillrep)], [d, n, 7, 0, 0]));
         // Equal data, so every version reads all of it.
         let differ: Vec<(&str, F)> = vec![("rust", plain::difference), ("rust ==", plain::equal), ("tenon library", t("lib_find_difference"))];
@@ -178,7 +182,9 @@ fn main() {
         // Shifts n - 1 bytes by one place.
         jobs.push(("insert_byte", n, vec![("rust", plain::insert_byte), ("tenon", t("insert_byte"))], [d, n, n - 1, 0, 9]));
     }
-    jobs.push(("add192", 24, vec![("rust", plain::add192), ("tenon", t("add192"))], [d, s, s + 24, 0, 0]));
+    if typed {
+        jobs.push(("add192", 24, vec![("rust", plain::add192), ("tenon", t("add192"))], [d, s, s + 24, 0, 0]));
+    }
 
     // Same answers first: same result and same bytes for every version of a routine.
     for (name, n, fs, a) in &jobs {
