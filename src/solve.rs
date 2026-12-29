@@ -223,7 +223,44 @@ impl Solver {
     /// Do the facts imply the goal? Facts with `forall` are used only at the
     /// indexes in play, which can miss a proof but never invent one.
     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        if self.prove_written(facts, l0, goal, cands) {
+            return Verdict::Proved;
+        }
         self.prove_at(facts, l0, goal, cands, show, false)
+    }
+
+    /// A claim about every element, right after a run of bytes was written: ask
+    /// for each written byte alone, then for all other places. The solver runs
+    /// out of its budget when it has to find these cases itself.
+    fn prove_written(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> bool {
+        if goal.vars.len() != 1 {
+            return false;
+        }
+        let t = var(64);
+        let g = goal.at(&[t]);
+        let mut read = vec![];
+        reads_at(g.m, t, &mut HashSet::new(), &mut read);
+        let mut at: Vec<T> = vec![];
+        for (_, _, stores) in &read {
+            for j in stores {
+                if !at.contains(j) {
+                    at.push(*j);
+                }
+            }
+        }
+        at.sort_by_key(|j| base_plus(*j).1);
+        if at.len() < 8 || !(1..at.len()).all(|k| at[k] == add(at[0], b64(k as u64))) {
+            return false;
+        }
+        if !at.iter().all(|j| self.prove_at(facts, l0, &goal.at(&[*j]), cands, &[], false) == Verdict::Proved) {
+            return false;
+        }
+        // `at` is every number from at[0] to at[0] + len - 1, also past 2^64. So where
+        // `inside` is false, `t` is none of them and each read sees the memory below.
+        let inside = ult(sub(t, at[0]), b64(at.len() as u64));
+        let mut below: HashMap<T, T> = read.iter().map(|(r, m, _)| (*r, sel(*m, t))).collect();
+        let rest = Formula { vars: vec![t], m: disj(inside, subst(g.m, &mut below)), idx: g.idx };
+        self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved
     }
 
     /// `prove`, but a goal about numbers alone is first tried without the facts
@@ -431,6 +468,27 @@ fn shifts(f: &Formula) -> Vec<T> {
         }
     }
     out
+}
+
+/// Every read of written memory at exactly `i`: the read, the memory below all
+/// the writes, and where they went.
+fn reads_at(t: T, i: T, seen: &mut HashSet<T>, out: &mut Vec<(T, T, Vec<T>)>) {
+    if !seen.insert(t) {
+        return;
+    }
+    if let N::Sel(mut m, k) = node(t) {
+        let mut stores = vec![];
+        while let (true, N::Store(below, j, _)) = (k == i, node(m)) {
+            stores.push(j);
+            m = below;
+        }
+        if !stores.is_empty() {
+            out.push((t, m, stores));
+        }
+    }
+    for k in kids(node(t)) {
+        reads_at(k, i, seen, out);
+    }
 }
 
 fn tuples(at: &[T], n: usize) -> Vec<Vec<T>> {

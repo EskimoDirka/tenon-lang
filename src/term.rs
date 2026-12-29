@@ -406,11 +406,24 @@ fn spliced(m: T) -> bool {
 pub fn sel(m: T, i: T) -> T {
     match node(m) {
         N::Store(_, j, v) if i == j => v,
-        N::Store(a, j, _) if as_const(i).is_some() && as_const(j).is_some() => sel(a, i),
+        N::Store(a, j, _) if apart(i, j) => sel(a, i),
         N::Store(a, j, v) if spliced(a) => ite(eq(i, j), v, sel(a, i)),
         N::Splice(old, lo, len, new) => ite(ult(sub(i, lo), len), sel(new, i), sel(old, i)),
         _ => mk(N::Sel(m, i)),
     }
+}
+/// A term as another one plus a constant.
+pub fn base_plus(t: T) -> (Option<T>, u64) {
+    match node(t) {
+        N::Bv(_, v) => (None, v),
+        N::Add(a, k) if as_const(k).is_some() => (Some(a), as_const(k).unwrap()),
+        _ => (Some(t), 0),
+    }
+}
+/// The same term plus two different constants, so never equal.
+fn apart(i: T, j: T) -> bool {
+    let (i, j) = (base_plus(i), base_plus(j));
+    i.0 == j.0 && i.1 != j.1
 }
 /// `old` with the `len` bytes from `lo` taken from `new`.
 pub fn splice(old: T, lo: T, len: T, new: T) -> T {

@@ -120,6 +120,31 @@ fn one_byte_too_far_is_rejected_and_really_crashes() {
     assert_eq!(codes(&c), [("E-INV", 13)]);
 }
 
+/// 32 bytes written on each pass. The solver alone runs out of its budget here.
+#[test]
+fn wide_writes_are_proven() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/speed/tenon/copy_words4.tn");
+    let src = std::fs::read_to_string(file).unwrap();
+    let c = check(&src);
+    assert!(c.ok, "{}", c.json);
+    runs_natively(&c.blocks[0], &[31, 32, 33, 64, 95, 5000]);
+    // Each changes one of the four writes, or how far a pass goes.
+    for (from, to, code) in [
+        ("qword [rdi + rcx + 24], r11", "qword [rdi + rcx + 25], r11", "E-BOUNDS"),
+        ("qword [rdi + rcx + 24], r11", "qword [rdi + rcx + 23], r11", "E-INV"),
+        ("qword [rdi + rcx + 16], r10", "qword [rdi + rcx + 16], r9", "E-INV"),
+        ("qword [rdi + rcx + 8], r9", "qword [rdi + rcx], r9", "E-INV"),
+        ("qword [rdi + rcx], rax", "dword [rdi + rcx], eax", "E-INV"),
+        ("qword [rsi + rcx + 24]", "qword [rsi + rcx + 16]", "E-INV"),
+        ("add rcx, 32", "add rcx, 33", "E-INV"),
+    ] {
+        assert_eq!(src.matches(from).count(), 1, "{from}");
+        let c = check(&src.replace(from, to));
+        assert!(!c.ok && codes(&c).iter().any(|x| x.0 == code), "{to}: {}", c.json);
+        assert!(c.reports[0].level <= Level::Safe, "{to}: {}", c.json);
+    }
+}
+
 /// `insert` writes `d[i + 1]` or `d[i]`: the same rule, and both fix one result. `gap` leaves an element out.
 #[test]
 fn shifted_elements_count_as_fixed() {
