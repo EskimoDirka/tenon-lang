@@ -15,6 +15,14 @@ jobs:
       - run: cargo test --locked --no-fail-fast
       - run: cargo build --locked --release
       - run: tests/check-trust.sh target/release/tenon
+  # A job of its own, because the tests need no review and could replace the program that proves.
+  programs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/get-z3.sh
+      - run: tools/get-bitwuzla.sh
+      - run: cargo build --locked --release
       - name: every real program is proven by both solvers
         run: for f in programs/*.tn; do [ ! -e "$f" ] || target/release/tenon build "$f" "/tmp/$(basename "$f")" || exit 1; done
   commits:

@@ -7,7 +7,8 @@ usage: check-trust.py print [COMMIT]          fingerprint of the trusted files i
 1. Every `tenon.trust` is as in BASE. Only Ron may allow another issuer, so this
    check fails on purpose until Ron has said yes and the change is merged.
 2. `programs/` holds nothing but programs, their logs, `tenon.trust` and
-   `trusted.log`, and no folders. Each program there has a signed log that began with its first block,
+   `trusted.log`, and no folders. All files are plain ones with plain names, so that
+   git, the shell and Tenon mean the same file. Each program there has a signed log that began with its first block,
    and every log of BASE is still there, with nothing but new lines at its end.
 3. If trusted files differ from BASE, `programs/trusted.log` holds an approval of
    exactly these files, signed by another agent than the one who proposed them. It is
@@ -18,6 +19,7 @@ bring its own judge. `.github/workflows/trust.yml` does so.
 """
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -43,8 +45,14 @@ def git(*a, ok=True):
     return r.stdout if r.returncode == 0 else b""
 
 
+def tree(commit):
+    """Mode, content and name of each file, in the order of names."""
+    rows = [r.split("\t", 1) for r in git("ls-tree", "-r", "-z", commit).decode("utf-8", "backslashreplace").split("\0")[:-1]]
+    return sorted(((f, *meta.split()[::2]) for meta, f in rows))
+
+
 def files(commit):
-    return git("ls-tree", "-r", "-z", "--name-only", commit).decode().split("\0")[:-1]
+    return [f for f, _, _ in tree(commit)]
 
 
 def show(commit, f):
@@ -52,14 +60,9 @@ def show(commit, f):
 
 
 def fingerprint(commit):
-    """SHA-256 over mode, name and SHA-256 of each trusted file, in the order of names."""
-    out = hashlib.sha256()
-    for row in sorted(git("ls-tree", "-r", "-z", commit).decode().split("\0")[:-1], key=lambda r: r.split("\t")[1]):
-        meta, f = row.split("\t")
-        if trusted(f):
-            mode, _, blob = meta.split()
-            out.update(f"{mode} {hashlib.sha256(git('cat-file', 'blob', blob)).hexdigest()} {f}\n".encode())
-    return out.hexdigest()
+    """SHA-256 over name, mode and SHA-256 of each trusted file, as JSON in the order of names."""
+    rows = [(f, mode, hashlib.sha256(git("cat-file", "blob", blob)).hexdigest()) for f, mode, blob in tree(commit) if trusted(f)]
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
 def lines(text):
@@ -68,6 +71,9 @@ def lines(text):
 
 def programs(base, head):
     now = files(head)
+    for f, mode, _ in tree(head):
+        if mode not in ("100644", "100755") or not re.fullmatch(r"[A-Za-z0-9_./-]+", f):
+            yield f"{f!r} is a link or has an unusual name"
     for f in files(base) + now:
         if f.split("/")[-1] == "tenon.trust" and show(base, f) != show(head, f):
             yield f"{f} names other issuers than before; only Ron can allow that"
@@ -78,7 +84,7 @@ def programs(base, head):
         if not f.startswith("programs/"):
             continue
         # CI builds `programs/*.tn`. Anything else would sit there unchecked.
-        if "/" in f[9:] or not (f.endswith((".tn", ".tn.log")) or f in (LOG, "programs/tenon.trust")):
+        if not (re.fullmatch(r"programs/[A-Za-z0-9_]+\.tn(\.log)?", f) or f in (LOG, "programs/tenon.trust")):
             yield f"{f} does not belong in programs/"
         if not f.endswith(".tn"):
             continue

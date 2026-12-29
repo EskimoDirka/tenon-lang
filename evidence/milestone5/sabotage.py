@@ -48,7 +48,9 @@ BUGS = [
     ("tools/check-trust.py", " and a[\"line\"] > old", "", None, "an old approval counts again"),
     ("tools/check-trust.py", '"--is-ancestor", base, head', '"--is-ancestor", base, base', None, "the base may have moved on"),
     ("tools/check-trust.py", 'HARMLESS = ("bench/",', 'HARMLESS = ("bench/", ".cargo/",', None, "a build setting is not trusted"),
-    ("tools/check-trust.py", '"/" in f[9:] or ', "", None, "programs may hide in a folder below"),
+    ("tools/check-trust.py", "programs/[A-Za-z0-9_]+", "programs/[A-Za-z0-9_/]+", None, "programs may hide in a folder below"),
+    ("tools/check-trust.py", 'mode not in ("100644", "100755") or', "", None, "links are allowed"),
+    ("tools/check-trust.py", "programs/[A-Za-z0-9_]+", "programs/[A-Za-z0-9_.]+", None, "programs may hide behind a dot"),
     ("src/main.rs", "match std::fs::remove_file(name) {", "match std::fs::metadata(name).map(|_| ()) {", ["--test", "build"], "a refused build leaves old code"),
     ("src/edit.rs", "if log.of_program {", "if false {", KEYS, "a program's log counts as a log of reviews"),
 ]
@@ -87,6 +89,9 @@ if __name__ == "__main__":
         for t in [*(d / "tests").glob("*.rs"), d / "src/lib.rs"]:
             t.touch()
         dirs.append(d)
+    # A script that fails anyway would seem to catch everything.
+    subprocess.run(["cargo", "build", "--locked"], cwd=dirs[0], check=True, capture_output=True)
+    subprocess.run(["tests/check-trust.sh", "target/debug/tenon"], cwd=dirs[0], check=True)
     with ThreadPoolExecutor(n) as ex:
         res = sum(ex.map(run, dirs, [BUGS[k::n] for k in range(n)]), [])
     print(sum(r[0] == "CAUGHT" for r in res), "of", len(res), "caught")

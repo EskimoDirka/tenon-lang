@@ -100,6 +100,26 @@ try 1 "another way to fetch the solver"
 mkdir -p programs/sub && echo garbage >programs/sub/x.tn
 echo '{"do":"trust","by":"-"}' >programs/sub/x.tn.log
 try 1 "a program in a folder below, which nobody builds"
+echo garbage >programs/.x.tn && cp programs/old.tn.log programs/.x.tn.log
+try 1 "a program that the shell does not list"
+ln -s ../tests/p.tn programs/p.tn && cp programs/old.tn.log programs/p.tn.log
+try 1 "a program that is a link"
+mkdir -p tests && ln -s ../README.md tests/link
+try 1 "a link anywhere"
+mkdir -p .github && echo a >.github/a.yml && echo b >.github/b.yml && git add -A && git commit -qm files
+both=$("$tool" print)
+b=$(sha256sum <.github/b.yml | cut -d' ' -f1)
+rm .github/b.yml
+mkdir ".github/a.yml
+100644 $b .github"
+mv .github/a.yml ".github/a.yml
+100644 $b .github/b.yml"
+git add -A && git commit -qm one
+if [ "$("$tool" print)" = "$both" ]; then echo "two files and one share a fingerprint" && exit 1; fi
+git reset -q --hard "$base"
+mkdir -p tests && echo x >"tests/odd
+name"
+try 1 "a name with a line break"
 echo x >programs/x.txt
 try 1 "something that is no program"
 # The reviewer of this check found the rest (pull request 13).

@@ -32,7 +32,7 @@ def problems(commit):
     parents = git("rev-list", "--parents", "-n1", commit).split()[1:]
     merge = len(parents) > 1
     before = parents[0] if parents else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-    files = git("diff", "--name-only", "--no-renames", before, commit).splitlines()
+    files = git("diff", "-z", "--name-only", "--no-renames", before, commit).split("\0")[:-1]
     trusted = [f for f in files if is_trusted(f)]
     programs = [f for f in files if f.endswith(PROGRAMS)]
     if trusted and programs and not merge:
