@@ -891,6 +891,21 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Refusals:** one wrong 64-byte copy takes 39 s instead of 55 s. Another, with `add rcx, 65`, takes 203 s, before 221 s: that time goes to the search for repairs (`GAPS.md`).
 - **Tests:** `claims_about_two_written_runs`, `a_block_turned_round_is_proven`, `long_copies`. Planted bugs: 10 new or changed ones in `evidence/speed/sabotage.py`, all noticed.
 
+## D90. Wrong wide copies are refused sooner
+
+- **Why:** one wrong 64-byte copy took over 200 s to refuse. Each attempted repair of a loop that writes 64 bytes per pass first asked about every written byte and only then about all other places, where most wrong claims fail. All pairs of repairs were tried, also when the first one worked.
+- **Options:** (a) stop the search after a number of attempts that run out of steps, as `GAPS.md` planned; (b) a smaller step budget for repairs; (c) ask in a better order and do not try what is not needed. (b) lost 6 of 30 good repairs in D57, and (a) loses some as well. (c) loses none, so (c).
+- **What changed:**
+  - `src/solve.rs`: a claim that is split by written bytes is asked about all other places first, then byte by byte.
+  - `src/solve.rs`: the question with few facts (D89) leaves out loaded values that the claim does not mention. For those it mentions, it now has the facts about the memory they came from.
+  - `src/solve.rs`: of two written runs, the one whose oldest write is newer is asked about first. Before, a single late write beside the older run made that run come first, with all writes of the other still in its questions. With four other solver seeds one such question ran out of steps.
+  - `src/check.rs`: pairs of repairs are tried in groups of four, until one passes. Only the first was ever reported, so the report stays the same. The size of a group does not depend on the machine.
+- **Why it is sound:** the same cases are asked about in another order, and all of them must be proven. Fewer facts never prove more. A repair is still reported only after a full check.
+- **Result** (tested, four cores): the copy with `add rcx, 65` is refused in about 40 s, before 203 s, with the same repair. Four other wrong copies took 1 to 22 s. An insertion with 64 bytes per pass is proven in 40 to 55 s, before in 50 to 60 s, also with four other solver seeds. In the hardest cases the last try, with few facts, needs up to 63 % of the step budget. All 35 program files get the same report as before.
+- **What is left:** most of those 40 s are attempted repairs that run out of steps. (a) stays possible if a real case needs it.
+- **The price:** where one written byte is wrong, one or two more questions come before it.
+- **Tests:** `a_wrong_byte_is_enough` counts the questions for both kinds of mistakes. `a_late_byte_does_not_make_its_run_the_newer_one` counts them for two runs: 17, before 23. Six planted bugs are new or changed in `evidence/speed/sabotage.py`. One of them, a pair reported without a full check, was missed at first, so `a_pair_that_only_mends_what_failed_is_no_repair` was added. Now all are noticed.
+
 ## D91. Use after free: `live` lines
 
 - **The gap** (D87): after `pool_free` a block could still write to the memory. That is safe, as it stays inside the region, but it is a mistake, and only a contract about contents could notice.
