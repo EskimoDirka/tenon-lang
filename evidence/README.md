@@ -26,6 +26,11 @@ Needs Python 3 with `z3-solver` and `bitwuzla`, plus `nasm` and `gcc` on x86-64 
 - `milestone3/sabotage.py`: breaks the code for calls, stack use and the new instructions on purpose to test the tests
 - `focus/`: time of a whole-file check and of a one-block edit
 
+## Gaps
+
+- `gaps/sabotage.py`: breaks the translation for the solvers and the rewriting of terms, to test `tests/walk.rs` and `tests/rules.rs` (D92)
+- Every `sabotage.py` plants its bugs by the text it replaces. `tests/planted.py` checks that each still matches exactly one place
+
 ## Pointers into a region
 
 - `pointers/sabotage.py`: breaks the code for `ptr` on purpose to test the tests (26 of 26 noticed on 2026-12-29, 5 of them only after tests were added, 2 of those after a review found the crash)
