@@ -91,10 +91,10 @@ A proof also cannot tell that a contract asks for the wrong thing. Tenon refuses
 
 ## Speed
 
-Measured on one Intel machine, not proven, and mixed:
+Measured on one Intel and one AMD machine, not proven, and mixed:
 
-- Searching and comparing up to about 100 bytes takes about as long as Rust's best functions, or less. At 16 KB it takes 2.5 to 3 times as long.
-- Copying 64 bytes is faster than Rust. Between about 100 and 1000 bytes it takes up to 2.5 times as long, and at 16 KB about the same.
+- Searching and comparing up to about 100 bytes takes about as long as Rust's best functions, or less. At 16 KB it takes up to 3 times as long on Intel and up to 6 times on AMD.
+- Copying up to 32 bytes is faster than Rust. Between about 100 and 1000 bytes it takes up to 2.5 times as long, and at 16 KB about the same.
 
 The method and all numbers are in [evidence/speed/](evidence/speed/README.md).
 

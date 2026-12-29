@@ -13,7 +13,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Two agents can agree on a bad contract, or share a blind spot (D12) | Never fully closed. The three routines were attacked by two models, one of them not the author's (`evidence/milestone5/`). Both are from one maker |
 | A precise contract can ask for the wrong thing (D11) | Never fully closed. Each real routine is compared with other code that does the same (`tests/routines.c`) |
 | `loose` may free more than the code needs (D26) | 6: warn when the block still passes with the line removed |
-| The instruction model was tested on one CPU type (D14) | 6: run the hardware tests on an AMD machine too |
 | If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51) | Accepted: CI compares each log with `main`, so such a line shows up unless it is in a new log |
 | CI knows who approved a trusted change, but not who wrote each commit; all agents here use one GitHub account (D51) | Accepted: the proposer signs for the whole change |
 | A pull request could remove the CI check that asks for its review (D51) | Accepted, with a rule: whoever merges sees that the job `trust` ran and passed |
@@ -40,8 +39,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
-| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best C library, which uses 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
-| Copies and fills of about 100 to 2000 bytes take up to 2.5 times as long as in Rust, also with 16-byte registers (D73, D84). From 4 KB on they are equal on the one CPU we measured | With 32-byte registers, if they come |
+| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 2.5 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
+| Copies and fills of about 100 to 2000 bytes take up to 2.5 times as long as in Rust, also with 16-byte registers (D73, D84). At 16 KB they are equal on the Intel and the AMD CPU we measured | With 32-byte registers, if they come |
 | Eight or more `rep` copies in a row, each reading what the one before wrote, are slow to prove: 2 s for 8 and 15 s for 9. The time goes to the solver | Accepted: write the copies as a loop, which is proven in 0.3 s (D74) |
 | Comparing 16 or more bytes on each pass with 8-byte loads runs out of budget (D69). With vector loads 32 are proven, and the library uses them (D78) | No plan: use vector loads |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
@@ -58,6 +57,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
+| GitHub picks the CPU of each online run, so one change may be tested on Intel only or AMD only (D14) | Accepted: over many runs both come up, and each log names its CPU |
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
 | Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 6: the ring buffer and end-index gaps above, which caused most of the refusals |
 | Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 6, if tokens are compared again: exact counts with `bench/run.py` |
@@ -77,6 +77,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| All speeds against Rust were measured on Intel, so limits such as 1024 bytes for `rep` could have been wrong on AMD (D84) | Measured on a Ryzen 5 7600X (`evidence/speed/README.md`). The limit fits |
+| The instruction model was tested on one CPU type (D14) | Online runs on three AMD and four Intel server CPUs, counted in D14. Tests: `tests/hardware.rs`, `tests/vectors.rs`, `tests/rep.rs` |
 | Contracts could not describe checksums, running totals, bit operations or numbers over 64 bits | D53. Tests: `real_routines_are_proven`, `both_readings_agree`, `sequences_describe_loops` |
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
