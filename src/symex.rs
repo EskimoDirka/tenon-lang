@@ -128,6 +128,17 @@ pub fn entry(b: &Block) -> Entry {
         defined.extend(def.into_iter().map(|g| undefined(c, g, &facts)));
         facts.push(Fact::new(f));
     }
+    // A `live` line must make sense for each element, whatever memory has become by then.
+    for l in &b.live {
+        let k = rs.iter().position(|r| r.name == l.region).expect("`resolve` finds the region");
+        let (i, later) = (var(64), rs.iter().map(|_| arr_var()).collect::<Vec<T>>());
+        let cx = Cx { b, regions: &rs, names: &names, reg: &|_| unreachable!(), now: &later, entry: &mem, view: &[] };
+        let mut given = facts.clone();
+        given.push(Fact::new(Formula::plain(ult(i, len_term(&rs[k].len, &names)))));
+        let d = Diag::new("C-UNDEF", l.line, format!("`{}` can overflow or read outside a region", print_live(l)));
+        let c = Clause { e: l.rule.clone(), line: l.line };
+        defined.extend(cx.live(l, i).1.into_iter().map(|g| Ob { d: d.clone(), ..undefined(&c, g, &given) }));
+    }
     Entry { regions: rs, names, regs, mem, bytes, facts, defined }
 }
 
@@ -253,6 +264,33 @@ impl Exec<'_> {
         self.obs.push(Ob { l0, d, goal, facts: st.facts.clone(), cands: st.cands.clone(), show, access: None });
     }
 
+    /// The `live` line of our region `r`, for the element at byte `off`, with these contents of memory.
+    fn live(&self, r: usize, off: T, now: &[T]) -> Option<(&Live, Formula)> {
+        let to = &self.e.regions[r];
+        let l = self.b.live.iter().find(|l| l.region == to.name)?;
+        let none = |_| unreachable!("a header line names no register");
+        let cx = Cx { b: self.b, regions: &self.e.regions, names: &self.e.names, reg: &none, now, entry: &self.e.mem, view: &[] };
+        Some((l, cx.live(l, shr(off, to.elem.trailing_zeros() as u8)).0))
+    }
+    /// Require that the elements at these bytes are live. Not a part of L0, so nothing may rely on it:
+    /// a claim of L0 could then rest on one that is not.
+    fn touch(&mut self, st: &State, r: usize, offs: &[T], line: usize) {
+        for off in offs {
+            let Some((l, goal)) = self.live(r, *off, &st.mem) else { return };
+            let m = format!("this touches an element of `{}` for which `{}` can be false", l.region, print_live(l));
+            let shown = shr(*off, self.e.regions[r].elem.trailing_zeros() as u8);
+            self.ob(st, false, Diag::new("E-LIVE", line, m), goal, &[]);
+            self.obs.last_mut().unwrap().show.push(("element".into(), shown));
+        }
+    }
+    /// The same for all `n` bytes from `off` on.
+    fn touch_all(&mut self, st: &State, r: usize, off: T, n: T, line: usize) {
+        let k = var(64);
+        let mut st = st.clone();
+        st.facts.push(Fact::new(Formula::plain(ult(k, n))));
+        self.touch(&st, r, &[add(off, k)], line);
+    }
+
     /// Resolve an address, require it to be in bounds, then rely on that.
     fn access(&mut self, st: &mut State, m: &Mem, line: usize) -> (usize, T) {
         let (r, base) = self.at(st, m.base);
@@ -264,7 +302,15 @@ impl Exec<'_> {
         self.ob(st, true, Diag::new("E-BOUNDS", line, text), goal.clone(), &regs);
         self.obs.last_mut().unwrap().access = Some(Access { region: r, off, size: m.size });
         st.facts.push(Fact::new(goal));
-        let lg = self.e.regions[r].elem.trailing_zeros() as u8;
+        // One byte of every element that the access meets.
+        let elem = self.e.regions[r].elem;
+        let mut meets: Vec<u8> = (0..m.size).step_by(elem as usize).collect();
+        if elem > 1 {
+            meets.push(m.size - 1);
+        }
+        let meets: Vec<T> = meets.into_iter().map(|k| add(off, b64(k as u64))).collect();
+        self.touch(st, r, &meets, line);
+        let lg = elem.trailing_zeros() as u8;
         for k in 0..m.size {
             let c = shr(add(off, b64(k as u64)), lg);
             if !st.cands.contains(&c) {
@@ -486,6 +532,7 @@ impl Exec<'_> {
             let text = format!("the rcx bytes from {} can leave `{}`", reg_name((r, 64)), x.e.regions[p].name);
             x.ob(st, true, Diag::new("E-BOUNDS", line, text), goal.clone(), &[count]);
             st.facts.push(Fact::new(goal));
+            x.touch_all(st, p, off, n, line);
             st.regs[r as usize] = Val::Ptr(p, add(off, n));
             (p, off)
         };
@@ -582,6 +629,8 @@ impl Exec<'_> {
             st.facts.push(Fact { views: views.clone(), ..Fact::new(f) });
         }
 
+        self.pass_on(st, name, &names, (&rs, &at, &parts, &views), line);
+
         for r in &c.clobber {
             st.regs[*r as usize] = junk(*r as usize);
         }
@@ -611,6 +660,49 @@ impl Exec<'_> {
             let (f, _) = cx.formula(&l.e);
             let is = Fact::new(f);
             st.facts.push(Fact { promised: true, mem: is.mem || !firm, views: views.clone(), ..is });
+        }
+    }
+
+    /// `live` lines at a call. A callee with such a line for its region keeps to that one, so it must
+    /// mean the same as ours, whatever memory holds: else we could go on without a rule that the
+    /// callee lives by, or the callee could break ours. A callee without one may touch all that it
+    /// gets at any time, so all of it must be live, and it may not change what the line reads.
+    fn pass_on(&mut self, st: &State, name: &str, names: &HashMap<String, T>, to: (&[Region], &[(usize, T)], &[(T, T)], &[View]), line: usize) {
+        let c = &self.flow.callees[name].b;
+        let (rs, at, parts, views) = to;
+        for (k, r) in rs.iter().enumerate() {
+            let ((p, off), len) = (at[k], parts[k].1);
+            let whose = self.e.regions[p].name.clone();
+            let byte = var(64);
+            let mut st = st.clone();
+            st.facts.push(Fact::new(Formula::plain(ult(byte, len))));
+            let Some(l) = c.live.iter().find(|l| l.region == r.name) else {
+                let Some((l, goal)) = self.live(p, add(off, byte), &st.mem) else { continue };
+                let mut read = vec![];
+                regions_read(&l.rule, &mut read);
+                let text = print_live(l);
+                let m = format!("`{name}` can touch elements for which `{text}` is false; give it such a line too, or only live elements, as `{}`", r.name);
+                self.ob(&st, false, Diag::new("E-LIVE", line, m), goal, &[]);
+                for j in (0..rs.len()).filter(|j| rs[*j].mutable && read.contains(&self.e.regions[at[*j].0].name)) {
+                    let m = format!("`{name}` needs a line like `{text}` for what it gets as `{}`, because it can change `{}`, which that line reads", r.name, rs[j].name);
+                    let goal = eq(parts[j].1, b64(0));
+                    self.ob(&st, false, Diag::new("E-LIVE", line, m), Formula::plain(goal), &[]);
+                }
+                continue;
+            };
+            let now: Vec<T> = self.e.regions.iter().map(|_| arr_var()).collect();
+            let its: Vec<T> = at.iter().map(|(p, _)| now[*p]).collect();
+            let none = |_| unreachable!("a header line names no register");
+            let cx = Cx { b: c, regions: rs, names, reg: &none, now: &its, entry: &its, view: views };
+            let theirs = cx.live(l, shr(byte, r.elem.trailing_zeros() as u8)).0;
+            let (ours, have) = match self.live(p, add(off, byte), &now) {
+                Some((l, f)) => (f, format!("`{}` must mean the same", print_live(l))),
+                None => (Formula::plain(bool(true)), format!("this block needs a `live` line for `{whose}` that means the same")),
+            };
+            let same = conj(implies(ours.m, theirs.m), implies(theirs.m, ours.m));
+            let goal = Formula { vars: vec![], m: same, idx: ours.idx.into_iter().chain(theirs.idx).collect() };
+            let m = format!("`{name}` has the line `{}`; {have}, for what `{name}` gets as `{}`", print_live(l), r.name);
+            self.ob(&st, false, Diag::new("E-LIVE", line, m), goal, &[]);
         }
     }
 

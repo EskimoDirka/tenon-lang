@@ -158,6 +158,7 @@ fn turning_points(b: &Block) -> Vec<u64> {
         }
     }
     let mut out = vec![];
+    b.live.iter().for_each(|l| go(&l.rule, &mut out));
     let lines = b.defs.iter().map(|d| &d.1).chain(&b.need).chain(&b.give);
     lines.for_each(|c| go(&c.e, &mut out));
     b.seqs.iter().for_each(|q| [&q.first, &q.step, &q.end].iter().for_each(|e| go(e, &mut out)));
@@ -292,6 +293,19 @@ fn enter(
         if followed(&flow.at[i], &b.body[i].kind, &flow.callees).iter().any(|r| m.regs[*r as usize] == V::Int(0)) {
             return fail(&m, "E-NULL", line, None, Some(String::new()));
         }
+        let get = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
+        for (r, off, n) in m.touches(&b.body[i].kind).into_iter().filter(|_| !b.live.is_empty()) {
+            let w = World { b, regions: &rs, ints: &get, reg: &|_| None, now: &m.mem, entry: &input.mem, seqs };
+            let Some(l) = b.live.iter().find(|l| l.region == rs[r].name) else { continue };
+            let elem = rs[r].elem as usize;
+            for k in off / elem..(off + n).div_ceil(elem) {
+                match w.live(l, k as u64) {
+                    Ok(true) => {}
+                    Ok(false) => return fail(&m, "E-LIVE", line, Some((r, off as u64, n.min(255) as u8)), Some(String::new())),
+                    Err(_) => return fail(&m, "C-UNDEF", l.line, None, None),
+                }
+            }
+        }
         match &b.body[i].kind {
             Kind::Label(_) => {}
             Kind::Jmp(l) => next = target(b, l)?,
@@ -307,7 +321,7 @@ fn enter(
                     return fail(&m, "E-BOUNDS", line, None, Some(String::new()));
                 }
             }
-            Kind::Call(n) => match m.call(n, flow, fuel)? {
+            Kind::Call(n) => match m.call(n, flow, fuel, (b, &rs, &get))? {
                 Ok(()) => {}
                 Err(f) => return Some(Err(Box::new(Fail { line, regs: m.regs, ..*f }))),
             },
@@ -422,6 +436,8 @@ pub struct Machine {
     pub skipped: bool,
 }
 type Bad = (usize, u64, u8);
+/// The calling block, its regions and its input numbers.
+type Caller<'a> = (&'a Block, &'a [Region], &'a dyn Fn(&str) -> Option<u64>);
 /// What stands for the bits of an address when code is allowed to hold them but not to use them.
 const JUNK: u64 = 0x5a5a_5a5a_5a5a_5a5a;
 
@@ -447,6 +463,31 @@ impl Machine {
         }
         Ok((r, off as usize))
     }
+    /// Region, offset and number of the bytes that this line reads or writes, if they are in bounds.
+    fn touches(&self, k: &Kind) -> Vec<(usize, usize, usize)> {
+        let mut out = vec![];
+        let mut one = |m: &Mem| out.extend(self.place(m).ok().map(|(r, o)| (r, o, m.size as usize)));
+        match k {
+            Kind::Ins(x) if x.op != Op::Lea => {
+                for o in [&x.dst, &x.src] {
+                    if let Opnd::Mem(m) = o {
+                        one(m);
+                    }
+                }
+            }
+            Kind::Vector(Vector::Load(_, m) | Vector::Store(m, _)) => one(m),
+            Kind::Rep { copy } => {
+                let n = self.num((model::RCX, 64));
+                for r in [Some(model::RDI), copy.then_some(model::RSI)].into_iter().flatten() {
+                    let V::Ptr(p, off) = self.regs[r as usize] else { continue };
+                    let fits = off.checked_add(n).is_some_and(|e| e <= self.mem[p].len() as u64);
+                    out.extend((fits && n > 0).then_some((p, off as usize, n as usize)));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
     fn load(&self, m: &Mem) -> Result<u64, Bad> {
         let (r, o) = self.place(m)?;
         Ok(self.mem[r][o..o + m.size as usize].iter().rev().fold(0, |v, b| v << 8 | *b as u64))
@@ -461,7 +502,7 @@ impl Machine {
 
     /// Check the callee's header on the values at hand, run its body on its own
     /// part of memory, and take the results. The line in a failure is not set.
-    fn call(&mut self, name: &str, flow: &Flow, fuel: &mut usize) -> Option<Result<(), Box<Fail>>> {
+    fn call(&mut self, name: &str, flow: &Flow, fuel: &mut usize, us: Caller) -> Option<Result<(), Box<Fail>>> {
         let callee = &flow.callees[name];
         let (c, rs) = (&callee.b, regions(&callee.b));
         let fail = |l0| Some(Err(Box::new(Fail { code: "E-CALL", line: 0, regs: self.regs, access: None, l0, place: None, callee: None })));
@@ -513,6 +554,29 @@ impl Machine {
                 Ok(true) => {}
                 Err(NoValue::TooLong) => skipped = true,
                 _ => return fail(!reads_region(c, &l.e)),
+            }
+        }
+        // `live` lines of both sides: as in `symex`, but only for memory as it is now.
+        let (b, ours, ints) = us;
+        let mine = World { b, regions: ours, ints, reg: &|_| None, now: &self.mem, entry: &self.mem, seqs: &Default::default() };
+        for (k, r) in rs.iter().enumerate() {
+            let (p, off) = at[k];
+            let dead = |place| Some(Err(Box::new(Fail { code: "E-LIVE", line: 0, regs: self.regs, access: None, l0: false, place: Some(place), callee: None })));
+            let (l, its) = (b.live.iter().find(|l| l.region == ours[p].name), c.live.iter().find(|l| l.region == r.name));
+            if let (Some(l), None) = (l, its) {
+                let mut read = vec![];
+                regions_read(&l.rule, &mut read);
+                let changed = |j: &usize| rs[*j].mutable && !parts[*j].is_empty() && read.contains(&ours[at[*j].0].name);
+                if let Some(j) = (0..rs.len()).find(changed) {
+                    return dead(format!("because it can change `{}`, which that line reads", rs[j].name));
+                }
+            }
+            for i in (0..parts[k].len() as u64).filter(|_| l.is_some() || its.is_some()) {
+                let we = l.map_or(Ok(true), |l| mine.live(l, (off + i) / ours[p].elem as u64)).ok()?;
+                let they = its.map_or(Ok(true), |l| w.live(l, i / r.elem as u64)).ok()?;
+                if we != they {
+                    return dead(format!("`{}`", r.name));
+                }
             }
         }
         // The callee sees its own regions, and nothing of our other pointers.

@@ -212,6 +212,7 @@ const TWO: &str = "block two
   out rax = r: u64
   clobber rcx, r8, r9, r10, flags
   stack 8
+  live heap[i]: i < used[0]
   need cap >= 100
   need used[0] == 0
   give r == 7
@@ -248,6 +249,7 @@ const AGAIN: &str = "block again
   out r11 = same: ptr heap
   clobber r9, r10, flags
   stack 8
+  live heap[i]: i >> 3 < n && link[i >> 3] == MAX
   need n <= cells
   need 8 * n <= cells
   need n > 0
@@ -298,6 +300,21 @@ fn allocators_are_proven_and_used() {
     assert!(c.ok, "{}", c.json);
     runs_natively(&c.blocks, 0);
     runs_natively(&c.blocks, 1);
+    // Memory is used after it was given back, or by a block that does not know when it may.
+    for (whose, from, to) in [
+        (TWO, "  live heap[i]: i < used[0]\n", ""),
+        (TWO, "live heap[i]: i < used[0]", "live heap[i]: i <= used[0]"),
+        (TWO, "  movzx eax, byte [r10 + 9]\n", "  mov qword [rdi], 0\n  movzx eax, byte [r10 + 9]\n"),
+        (TWO, "mov byte [r10 + 9], 7", "mov byte [rsi + 50], 7"),
+        (&again, "  live heap[i]: i >> 3 < n && link[i >> 3] == MAX\n", ""),
+        (&again, "  mov r9, r11\n  call pool_free\n  push", "  mov qword [r11], 5\n  mov r9, r11\n  call pool_free\n  push"),
+        (&again, "  push rax\n", "  mov r9, qword [r11]\n  push rax\n"),
+    ] {
+        assert_eq!(whose.matches(from).count(), 1, "{from}");
+        let c = check(&format!("{}\n{lib}", whose.replace(from, to)));
+        let found: Vec<&str> = c.reports[0].problems.iter().map(|p| p.d.code).collect();
+        assert!(c.reports[0].level == Level::Safe && found.contains(&"E-LIVE"), "{from}: {}", c.json);
+    }
     // The second piece is where it is because the first one is taken.
     for (from, to) in [("  je @no\n  mov byte [rax + 9], 9", "  mov byte [rax + 9], 9"), ("[r10 + 9], 7", "[r10 + 30], 7"), ("  need used[0] == 0\n", "")] {
         assert_eq!(TWO.matches(from).count(), 1);

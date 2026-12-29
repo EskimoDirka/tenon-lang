@@ -108,7 +108,7 @@ On success, not shown so far. In our benchmark of small tasks, agents got 45 of 
 The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
 
 - Whole applications are not possible yet: there are no linked structures, threads, recursion, hardware access or floating point, and no way to call the operating system.
-- Two simple memory allocators are proven, an arena and a pool of 64-byte blocks, but Tenon does not report use after free, and there is no allocator for blocks of any size.
+- Two simple memory allocators are proven, an arena and a pool of 64-byte blocks. Tenon reports use after free where an allocator's contract says which memory is in use, but not a pointer kept until its block was handed out again. There is no allocator for blocks of any size.
 - 49 instructions. Vectors only 16 bytes wide, and only for moving, searching and comparing.
 - Some correct programs are refused, because the solver runs out of steps.
 - Hard blocks take 5 to 12 seconds to check, and some wrong ones much longer. Small blocks take under a second.

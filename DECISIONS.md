@@ -876,3 +876,18 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Decided by Ron** on 2026-12-29: Tenon is meant for whole applications in the end. Small, critical routines, called through C, come first.
 - **What it changes now:** the README, which said that applications were not meant. The order of the work stays. A choice that would block applications later needs a reason here.
 - **Not decided:** how to get there. One idea is a simpler language on top of Tenon.
+
+## D91. Use after free: `live` lines
+
+- **The gap** (D87): after `pool_free` a block could still write to the memory. That is safe, as it stays inside the region, but it is a mistake, and only a contract about contents could notice.
+- **Options:** (a) owned pieces: `alloc` splits a region off, `free` joins it again; (b) a pointer type that is used up by `free`; (c) a header line that says when an element of a region may be touched, as a rule about the allocator's own records.
+- **Choice:** (c), `live heap[i]: i >> 3 < n && link[i >> 3] == MAX`. Each access must meet only elements for which the line is true at that moment, else `E-LIVE`.
+- **Why not (a):** as in D87: the set of regions would change while a block runs, and every trusted part would have to follow.
+- **Why not (b):** the heap is one region, so code reaches the same bytes by index or through a copy of the pointer in another register. A rule about one pointer proves nothing about those.
+- **It cannot be forgotten:** a block that calls an allocator must have a line that means the same as the allocator's, for whatever memory holds. So the rule goes up through all callers to the C boundary, where the header's comment says it.
+- **A callee without a line** may touch all that it gets, at any time. So it may get only live elements, and may not change what the line reads.
+- **Not a part of L0.** The line depends on what memory holds, and L0 may not rest on contents. A block that breaks it is still memory-safe and not `ok`. Nothing else in the checker relies on a `live` line, so a mistake in this part cannot make an unsafe program pass.
+- **Memory as it is, not as on entry:** so `old`, and a `def` that reads memory, are refused in the line. The line must make sense for every element whatever memory holds, because it is also asked later.
+- **What it does not notice** (`GAPS.md`): a pointer kept until its block was handed out again. And code that writes the allocator's records itself can make the line true.
+- **Cost for everyday Tenon:** none without an allocator. The short reference grew by half a sentence, the rest is in `tenon help pointers`.
+- **Result** (tested): the arena and the pool are L2 with their lines, both solvers, 1.3 s for the file. Reading a block after `pool_free` is refused, with a run as example. Of 22 mistakes planted in this code the tests notice all.
