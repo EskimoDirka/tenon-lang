@@ -284,15 +284,24 @@ impl Solver {
                 }
             }
         }
-        // The others can use up the budget. Fewer facts never prove more.
-        if near.len() < asserts.len() {
-            near.push(not(g.m));
-            if self.sat(&near, &[]) == Verdict::Proved {
-                return Verdict::Proved;
+        near.push(not(g.m));
+        asserts.push(not(g.m));
+        // Most proofs need one step of a sequence, but eight steps for each byte are common too.
+        for steps in [1, 8] {
+            for few in [true, false] {
+                let facts = if few { &near } else { &asserts };
+                let (facts, more) = with_steps(facts, steps);
+                let last = !few && (steps == 8 || !more);
+                if last {
+                    return self.sat(&facts, show);
+                }
+                // The far facts can use up the budget. Fewer facts never prove more.
+                if (few && near.len() < asserts.len() || !few) && self.sat(&facts, &[]) == Verdict::Proved {
+                    return Verdict::Proved;
+                }
             }
         }
-        asserts.push(not(g.m));
-        self.sat(&asserts, show)
+        unreachable!()
     }
 }
 
@@ -366,6 +375,36 @@ fn ask_second(path: &str, text: &str) -> String {
     }
 }
 
+/// The facts, and what the definitions of their sequences say about each element in them, up
+/// to `steps` elements back. Also whether more steps would add anything.
+fn with_steps(facts: &[T], steps: usize) -> (Vec<T>, bool) {
+    const MOST: usize = 400;
+    let mut out = facts.to_vec();
+    let mut seen = HashSet::new();
+    let mut from = 0;
+    for _ in 0..steps {
+        let found = elements(&out[from..], &mut seen);
+        from = out.len();
+        out.extend(found.into_iter().take(MOST).map(unfold).filter(|t| as_bool(*t) != Some(true)));
+    }
+    let more = !elements(&out[from..], &mut seen).is_empty();
+    (out, more)
+}
+/// Elements of sequences in these terms, apart from those already seen.
+fn elements(terms: &[T], seen: &mut HashSet<T>) -> Vec<T> {
+    let mut todo: Vec<T> = terms.iter().rev().copied().collect();
+    let mut out = vec![];
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            if let N::Seq(..) = node(t) {
+                out.push(t);
+            }
+            todo.extend(kids(node(t)));
+        }
+    }
+    out
+}
+
 /// For a formula with one variable `i`: the `k` of each element index `i + k`, except 0.
 fn shifts(f: &Formula) -> Vec<T> {
     let [i] = f.vars[..] else { return vec![] };
@@ -392,8 +431,17 @@ struct Printer {
     ids: HashMap<T, String>,
     text: String,
     arrays: bool,
+    seqs: Vec<u32>,
 }
 impl Printer {
+    /// A sequence is a function that nothing is known about, apart from what `unfold` says.
+    fn sequence(&mut self, d: u32) -> usize {
+        self.seqs.iter().position(|x| *x == d).unwrap_or_else(|| {
+            self.text += &format!("(declare-fun s{} ((_ BitVec 64)) (_ BitVec 64))\n", self.seqs.len());
+            self.seqs.push(d);
+            self.seqs.len() - 1
+        })
+    }
     fn put(&mut self, t: T) -> String {
         if let Some(s) = self.ids.get(&t) {
             return s.clone();
@@ -432,6 +480,8 @@ impl Printer {
                     N::Ite(..) => "ite".into(),
                     N::Store(..) => "store".into(),
                     N::Sel(..) => "select".into(),
+                    N::Lshr(..) => "bvlshr".into(),
+                    N::Seq(d, _) => format!("s{}", self.sequence(d)),
                     N::MulHigh(..) => String::new(),
                     _ => unreachable!(),
                 };
@@ -462,10 +512,15 @@ impl Printer {
 const ARR: &str = "(Array (_ BitVec 64) (_ BitVec 8))";
 
 pub fn smt(asserts: &[T], show: &[T]) -> (String, Vec<String>) {
-    let mut p = Printer { ids: HashMap::new(), text: String::new(), arrays: false };
+    let mut p = Printer { ids: HashMap::new(), text: String::new(), arrays: false, seqs: vec![] };
     let names: Vec<String> = asserts.iter().map(|a| p.put(*a)).collect();
     let shown = show.iter().map(|a| p.put(*a)).collect();
-    let logic = if p.arrays { "QF_ABV" } else { "QF_BV" };
+    let logic = match (p.arrays, p.seqs.is_empty()) {
+        (true, true) => "QF_ABV",
+        (false, true) => "QF_BV",
+        (true, false) => "QF_AUFBV",
+        (false, false) => "QF_UFBV",
+    };
     let mut s = format!("(reset)\n(set-option :rlimit {RLIMIT})\n(set-logic {logic})\n{}", p.text);
     for n in names {
         s += &format!("(assert {n})\n");

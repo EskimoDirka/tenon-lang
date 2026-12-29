@@ -1,4 +1,5 @@
 //! Breaks a block in small ways and sees whether its contract notices (SPEC section 7, check 4).
+use crate::check::in_parallel;
 use crate::contract::*;
 use crate::flow::{self, Flow, Know};
 use crate::interp::{self, Done, Input};
@@ -182,12 +183,16 @@ pub fn input_json(rs: &[Region], i: &Input) -> Vec<(&'static str, J)> {
 /// `b` must already pass its own contract on these inputs; none if it does not.
 pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Option<Score> {
     let rs = regions(b);
-    let mut base: Vec<(&Input, Done)> = vec![];
-    let short: Vec<Input> = generated.iter().filter(|i| i.mem.iter().map(|m| m.len()).sum::<usize>() <= 48).cloned().collect();
+    let mut base: Vec<(&Input, Done, Seqs)> = vec![];
+    let size = |i: &Input| i.mem.iter().map(|m| m.len()).sum::<usize>();
+    // Short ones, or the shortest there are: regions may have a fixed size.
+    let most = generated.iter().map(size).min().unwrap_or(0).max(48);
+    let short: Vec<Input> = generated.iter().filter(|i| size(i) <= most).cloned().collect();
     for i in spread(small, 50).into_iter().chain(spread(&short, 50)) {
         // An input that takes too long says nothing about the mutants.
-        if let Some(r) = interp::run_with(b, flow, i, false) {
-            base.push((i, r.ok()?));
+        let seqs = Seqs::default();
+        if let Some(r) = interp::run_again(b, flow, i, &seqs) {
+            base.push((i, r.ok()?, seqs));
         }
     }
     let mut sc = Score::default();
@@ -206,12 +211,14 @@ pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Op
         obj(kv)
     };
 
-    for m in mutants(b, flow) {
-        sc.code += 1;
+    // In fixed pieces, each with its own store of sequences.
+    let all = mutants(b, flow);
+    let pieces: Vec<&[Mutant]> = all.chunks(all.len().div_ceil(16).max(1)).collect();
+    let try_one = |m: &Mutant, base: &[(&Input, Done, Seqs)]| {
         let mut worst: (Diff, Option<(usize, Done)>) = (Diff::Same, None);
         let ok = flow::analyze(&m.b, &flow.callees).is_ok_and(|f| {
-            base.iter().enumerate().all(|(k, (i, was))| {
-                let Some(Ok(d)) = interp::run_with(&m.b, &f, i, false) else { return false };
+            base.iter().enumerate().all(|(k, (i, was, seqs))| {
+                let Some(Ok(d)) = interp::run_again(&m.b, &f, i, seqs) else { return false };
                 // A contract line that could not be tried has not noticed anything, nor missed it.
                 let df = if d.skipped { Diff::Same } else { diff(i, was, &d.outs, &d.mem) };
                 if df != Diff::Same && worst.0 != Diff::Fixed && df != worst.0 {
@@ -220,16 +227,25 @@ pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Op
                 true
             })
         });
-        sc.note(ok.then_some(worst.0), || {
-            let (k, d) = worst.1.as_ref().unwrap();
-            example(base[*k].0, &base[*k].1, &d.outs, &d.mem, Some(&m))
+        (ok.then_some(worst.0), worst.1)
+    };
+    let shared: Vec<(&Input, Done)> = base.iter().map(|x| (x.0, x.1.clone())).collect();
+    let found = in_parallel(pieces.len(), |k| {
+        let base: Vec<(&Input, Done, Seqs)> = shared.iter().map(|x| (x.0, x.1.clone(), Seqs::default())).collect();
+        pieces[k].iter().map(|m| try_one(m, &base)).collect::<Vec<_>>()
+    });
+    for (m, (verdict, worst)) in all.iter().zip(found.into_iter().flatten()) {
+        sc.code += 1;
+        sc.note(verdict, || {
+            let (k, d) = worst.as_ref().unwrap();
+            example(base[*k].0, &base[*k].1, &d.outs, &d.mem, Some(m))
         });
     }
 
-    for (i, was) in &base {
+    for (i, was, seqs) in &base {
         let mut attempt = |outs: &[(String, u64)], mem: &[Vec<u8>]| {
             let get = |n: &str| i.ints.iter().chain(outs).find(|x| x.0 == n).map(|x| x.1);
-            let w = World { b, regions: &rs, ints: &get, reg: &|_| None, now: mem, entry: &i.mem };
+            let w = World { b, regions: &rs, ints: &get, reg: &|_| None, now: mem, entry: &i.mem, seqs };
             let seen: Vec<_> = b.give.iter().map(|c| w.truth(&c.e)).collect();
             let ok = seen.iter().all(|t| *t == Ok(true));
             if !ok && seen.iter().all(|t| matches!(t, Ok(true) | Err(NoValue::TooLong))) {

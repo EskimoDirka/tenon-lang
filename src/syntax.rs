@@ -20,6 +20,15 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shr,
+}
+impl BinOp {
+    pub fn compares(self) -> bool {
+        matches!(self, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+    }
 }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Expr {
@@ -28,7 +37,10 @@ pub enum Expr {
     Name(String),
     Reg(Reg),
     Elem { old: bool, region: String, ix: Box<Expr> },
+    /// Elements `lo` to `hi - 1` of a `u64` region as one number, the first element lowest.
+    Wide { old: bool, region: String, lo: u64, hi: u64 },
     Bin(BinOp, Box<Expr>, Box<Expr>),
+    If(Box<Expr>, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
     Implies(Box<Expr>, Box<Expr>),
     Forall { var: String, lo: Box<Expr>, hi: Box<Expr>, body: Box<Expr> },
@@ -62,6 +74,17 @@ pub struct Clause {
 pub struct Loose {
     pub name: String,
     pub range: Option<(Expr, Expr)>,
+    pub line: usize,
+}
+
+/// `seq name[0] = first, name[var + 1] = step, var < end`. In `step`, the element before is `name[var]`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Seq {
+    pub name: String,
+    pub var: String,
+    pub first: Expr,
+    pub step: Expr,
+    pub end: Expr,
     pub line: usize,
 }
 
@@ -131,14 +154,17 @@ pub struct Block {
     pub stack_line: usize,
     pub defs: Vec<(String, Clause)>,
     pub need: Vec<Clause>,
+    pub seqs: Vec<Seq>,
     pub give: Vec<Clause>,
     pub loose: Vec<Loose>,
+    /// `in` names whose contents may not show in the running time, with their lines.
+    pub secret: Vec<(String, usize)>,
     pub body: Vec<Item>,
 }
 
-const KEYWORDS: [&str; 17] = [
-    "MAX", "block", "byte", "clobber", "dec", "def", "dword", "flags", "forall", "give", "in", "inv", "loop", "loose",
-    "old", "qword", "word",
+const KEYWORDS: [&str; 22] = [
+    "MAX", "block", "byte", "clobber", "dec", "def", "dword", "else", "flags", "forall", "give", "if", "in", "inv", "loop",
+    "loose", "old", "qword", "secret", "seq", "then", "word",
 ];
 const CONDS: [(&str, Cond); 10] = [
     ("e", Cond::E),
@@ -224,9 +250,9 @@ enum Tok {
     Num(u64),
     Sym(&'static str),
 }
-const SYMS: [&str; 26] = [
-    "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "=", "<", ">", "+", "-", "*", "!", "(", ")", "[", "]", "{", "}",
-    ":", ";", ",", "@", "&",
+const SYMS: [&str; 29] = [
+    ">>", "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "=", "<", ">", "+", "-", "*", "!", "(", ")", "[", "]", "{", "}",
+    ":", ";", ",", "@", "&", "|", "^",
 ];
 
 struct Line {
@@ -352,11 +378,18 @@ impl Line {
         if self.eat("forall") {
             let var = self.name()?;
             self.want("in")?;
-            let lo = Box::new(self.sum()?);
+            let lo = Box::new(self.bits()?);
             self.want("..")?;
-            let hi = Box::new(self.sum()?);
+            let hi = Box::new(self.bits()?);
             self.want(":")?;
             return Ok(Expr::Forall { var, lo, hi, body: Box::new(self.expr()?) });
+        }
+        if self.eat("if") {
+            let c = Box::new(self.or()?);
+            self.want("then")?;
+            let a = Box::new(self.expr()?);
+            self.want("else")?;
+            return Ok(Expr::If(c, a, Box::new(self.expr()?)));
         }
         let a = self.or()?;
         if self.eat("=>") {
@@ -382,11 +415,24 @@ impl Line {
         if self.eat("!") {
             return Ok(Expr::Not(Box::new(self.cmp()?)));
         }
-        let a = self.sum()?;
+        let a = self.bits()?;
         for (o, s) in RELS {
             if self.eat(s) {
-                return Ok(Expr::Bin(o, Box::new(a), Box::new(self.sum()?)));
+                return Ok(Expr::Bin(o, Box::new(a), Box::new(self.bits()?)));
             }
+        }
+        Ok(a)
+    }
+    fn bits(&mut self) -> R<Expr> {
+        let mut a = self.sum()?;
+        let mut first = None;
+        while let Some((o, s)) = BITS.iter().find(|b| self.is(b.1)) {
+            if first.is_some_and(|f| f != *o) {
+                return err(self.no, format!("put brackets around one side of `{s}`; `&`, `|`, `^` and `>>` do not mix without them"));
+            }
+            first = Some(*o);
+            self.at += 1;
+            a = Expr::Bin(*o, Box::new(a), Box::new(self.sum()?));
         }
         Ok(a)
     }
@@ -422,6 +468,9 @@ impl Line {
         if self.eat("MAX") {
             return Ok(Expr::Max);
         }
+        if self.is("if") {
+            return err(self.no, "put brackets around `if .. then .. else ..` here");
+        }
         let old = self.eat("old");
         if !old {
             if let Some(Tok::Word(w)) = self.peek() {
@@ -434,9 +483,15 @@ impl Line {
         let n = self.name()?;
         if old || self.is("[") {
             self.want("[")?;
-            let ix = Box::new(self.sum()?);
+            let ix = self.bits()?;
+            if self.eat("..") {
+                let hi = self.num("a number; the ends of a range of elements are written out")?;
+                self.want("]")?;
+                let Expr::Num(lo) = ix else { return err(self.no, "the ends of a range of elements must be numbers") };
+                return Ok(Expr::Wide { old, region: n, lo, hi });
+            }
             self.want("]")?;
-            return Ok(Expr::Elem { old, region: n, ix });
+            return Ok(Expr::Elem { old, region: n, ix: Box::new(ix) });
         }
         Ok(Expr::Name(n))
     }
@@ -467,6 +522,37 @@ impl Line {
             "u64" => Ok(64),
             _ => err(self.no, format!("`{w}` is not a type; use u8 u16 u32 u64, &[T; len] or &mut [T; len]")),
         }
+    }
+    fn seq(&mut self) -> R<Seq> {
+        let line = self.no;
+        let name = self.name()?;
+        let again = |l: &Line, n: &str| if n == name { Ok(()) } else { l.fail(&format!("`{name}` again")) };
+        self.want("[")?;
+        if self.num("0")? != 0 {
+            return err(line, "a sequence starts at index 0");
+        }
+        self.want("]")?;
+        self.want("=")?;
+        let first = self.expr()?;
+        self.want(",")?;
+        again(self, &self.toks.get(self.at).map_or(String::new(), |t| if let Tok::Word(w) = t { w.clone() } else { String::new() }))?;
+        self.name()?;
+        self.want("[")?;
+        let var = self.name()?;
+        self.want("+")?;
+        if self.num("1")? != 1 {
+            return err(line, "each element comes from the one before: `k + 1`");
+        }
+        self.want("]")?;
+        self.want("=")?;
+        let step = self.expr()?;
+        self.want(",")?;
+        if self.name()? != var {
+            return err(line, format!("the last part gives the range: `{var} < END`"));
+        }
+        self.want("<")?;
+        let end = self.bits()?;
+        Ok(Seq { name, var, first, step, end, line })
     }
     fn bind(&mut self) -> R<Bind> {
         let reg = self.reg()?;
@@ -665,6 +751,8 @@ const RELS: [(BinOp, &str); 6] = [
     (BinOp::Gt, ">"),
 ];
 
+const BITS: [(BinOp, &str); 4] = [(BinOp::BitAnd, "&"), (BinOp::BitOr, "|"), (BinOp::BitXor, "^"), (BinOp::Shr, ">>")];
+
 /// Parse a whole file. Stops at the first error.
 pub fn parse(src: &str) -> R<Vec<Block>> {
     let mut lines = vec![];
@@ -707,8 +795,10 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         stack_line: 0,
         defs: vec![],
         need: vec![],
+        seqs: vec![],
         give: vec![],
         loose: vec![],
+        secret: vec![],
         body: vec![],
     };
     l.end()?;
@@ -764,14 +854,16 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
                 b.defs.push((n, Clause { e: l.expr()?, line: l.no }));
             }
             "need" => b.need.push(Clause { e: l.expr()?, line: l.no }),
+            "seq" => b.seqs.push(l.seq()?),
             "give" => b.give.push(Clause { e: l.expr()?, line: l.no }),
+            "secret" => b.secret.push((l.name()?, l.no)),
             "loose" => {
                 let name = l.name()?;
                 let mut range = None;
                 if l.eat("[") {
-                    let lo = l.sum()?;
+                    let lo = l.bits()?;
                     l.want("..")?;
-                    range = Some((lo, l.sum()?));
+                    range = Some((lo, l.bits()?));
                     l.want("]")?;
                 }
                 b.loose.push(Loose { name, range, line: l.no });
@@ -833,16 +925,17 @@ fn num(v: u64) -> String {
 
 fn level(e: &Expr) -> u8 {
     match e {
-        Expr::Forall { .. } | Expr::Implies(..) => 0,
+        Expr::Forall { .. } | Expr::Implies(..) | Expr::If(..) => 0,
         Expr::Not(_) => 3,
         Expr::Bin(o, ..) => match o {
             BinOp::Or => 1,
             BinOp::And => 2,
-            BinOp::Add | BinOp::Sub => 4,
-            BinOp::Mul => 5,
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shr => 4,
+            BinOp::Add | BinOp::Sub => 5,
+            BinOp::Mul => 6,
             _ => 3,
         },
-        _ => 6,
+        _ => 7,
     }
 }
 fn at_level(e: &Expr, min: u8) -> String {
@@ -861,6 +954,8 @@ pub fn print_expr(e: &Expr) -> String {
         Expr::Elem { old, region, ix } => {
             format!("{}{region}[{}]", if *old { "old " } else { "" }, at_level(ix, 4))
         }
+        Expr::Wide { old, region, lo, hi } => format!("{}{region}[{}..{}]", if *old { "old " } else { "" }, num(*lo), num(*hi)),
+        Expr::If(c, a, b) => format!("if {} then {} else {}", at_level(c, 1), at_level(a, 1), print_expr(b)),
         Expr::Not(a) => format!("!{}", at_level(a, 3)),
         Expr::Implies(a, b) => format!("{} => {}", at_level(a, 1), print_expr(b)),
         Expr::Forall { var, lo, hi, body } => {
@@ -870,9 +965,13 @@ pub fn print_expr(e: &Expr) -> String {
             let (s, l, r) = match o {
                 BinOp::Or => ("||", 1, 2),
                 BinOp::And => ("&&", 2, 3),
-                BinOp::Add => ("+", 4, 5),
-                BinOp::Sub => ("-", 4, 5),
-                BinOp::Mul => ("*", 5, 6),
+                BinOp::Add => ("+", 5, 6),
+                BinOp::Sub => ("-", 5, 6),
+                BinOp::Mul => ("*", 6, 7),
+                BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shr => {
+                    let chain = matches!(&**a, Expr::Bin(p, ..) if p == o);
+                    (BITS.iter().find(|r| r.0 == *o).unwrap().1, if chain { 4 } else { 5 }, 5)
+                }
                 o => (RELS.iter().find(|r| r.0 == *o).unwrap().1, 4, 4),
             };
             format!("{} {s} {}", at_level(a, l), at_level(b, r))
@@ -951,6 +1050,11 @@ pub fn print_loose(l: &Loose) -> String {
         Some((a, b)) => format!("loose {}[{}..{}]", l.name, at_level(a, 4), at_level(b, 4)),
     }
 }
+pub fn print_seq(q: &Seq) -> String {
+    // At level 1, so that no comma or `=>` is left bare.
+    let e = |e: &Expr| if let Expr::If(..) = e { print_expr(e) } else { at_level(e, 1) };
+    format!("seq {n}[0] = {}, {n}[{v} + 1] = {}, {v} < {}", e(&q.first), e(&q.step), at_level(&q.end, 4), n = q.name, v = q.var)
+}
 /// Registers in the order the spec lists them.
 pub const LISTED: [u8; 15] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
@@ -968,8 +1072,10 @@ pub fn print_header(b: &Block) -> String {
     s += &format!("  clobber {}\n  stack {}\n", c.join(", "), num(b.stack));
     b.defs.iter().for_each(|(n, c)| s += &format!("  def {n} = {}\n", print_expr(&c.e)));
     b.need.iter().for_each(|c| s += &format!("  need {}\n", print_expr(&c.e)));
+    b.seqs.iter().for_each(|q| s += &format!("  {}\n", print_seq(q)));
     b.give.iter().for_each(|c| s += &format!("  give {}\n", print_expr(&c.e)));
     b.loose.iter().for_each(|l| s += &format!("  {}\n", print_loose(l)));
+    b.secret.iter().for_each(|x| s += &format!("  secret {}\n", x.0));
     s
 }
 pub fn print_block(b: &Block) -> String {
