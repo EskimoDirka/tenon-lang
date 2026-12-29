@@ -297,11 +297,18 @@ fn enter(
         for (r, off, n) in m.touches(&b.body[i].kind).into_iter().filter(|_| !b.live.is_empty()) {
             let w = World { b, regions: &rs, ints: &get, reg: &|_| None, now: &m.mem, entry: &input.mem, seqs };
             let Some(l) = b.live.iter().find(|l| l.region == rs[r].name) else { continue };
+            if let (Kind::Rep { .. }, V::Ptr(to, _), true) = (&b.body[i].kind, m.regs[model::RDI as usize], n > 1) {
+                let mut read = vec![];
+                regions_read(&l.rule, &mut read);
+                if read.contains(&rs[to].name) {
+                    return fail(&m, "E-LIVE", line, None, Some(format!("`{}` reads", print_live(l))));
+                }
+            }
             let elem = rs[r].elem as usize;
             for k in off / elem..(off + n).div_ceil(elem) {
                 match w.live(l, k as u64) {
                     Ok(true) => {}
-                    Ok(false) => return fail(&m, "E-LIVE", line, Some((r, off as u64, n.min(255) as u8)), Some(String::new())),
+                    Ok(false) => return fail(&m, "E-LIVE", line, Some((r, off as u64, n.min(255) as u8)), Some(format!("`{}` can be false", print_live(l)))),
                     Err(_) => return fail(&m, "C-UNDEF", l.line, None, None),
                 }
             }
@@ -567,7 +574,7 @@ impl Machine {
                 let mut read = vec![];
                 regions_read(&l.rule, &mut read);
                 let changed = |j: &usize| rs[*j].mutable && !parts[*j].is_empty() && read.contains(&ours[at[*j].0].name);
-                if let Some(j) = (0..rs.len()).find(changed) {
+                if let Some(j) = (0..rs.len()).filter(|_| !parts[k].is_empty()).find(changed) {
                     return dead(format!("because it can change `{}`, which that line reads", rs[j].name));
                 }
             }

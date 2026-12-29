@@ -591,6 +591,7 @@ loop @next
 - The line reads memory as it is at each access, not as on entry. So it cannot use `old`, nor a `def` that reads memory, nor `forall`. It must make sense for each `i` below the region's length, whatever memory holds: write `i >> 3 < n && link[i >> 3] == MAX`, else `C-UNDEF`. One line for each region.
 - The allocator's header has the line, and each block that calls it must have one that means the same, else `E-LIVE`. So it cannot be forgotten: copy the callee's line, with your names.
 - A callee without such a line may get only elements that are live, such as the 64 bytes at `p`, and not what the line reads as `&mut`.
+- A `rep` of more than one byte may not write what the line of its region, or of its source, reads.
 - In a loop, say in `inv` which elements are still in use: `inv link[b] == MAX`.
 - It is a claim about the code like `give`, so it needs L2 and is no part of L0. Contract lines may speak of any element, live or not.
 - After a second `pool_alloc` has handed out the same place again, the line is true there again. A pointer kept from before then leads to the new owner's memory, and only `give` lines about its contents notice that.

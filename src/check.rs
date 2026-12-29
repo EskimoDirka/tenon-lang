@@ -634,7 +634,13 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
     let outs: Vec<T> = b.outs.iter().flat_map(|o| [na[&o.name], nb[&o.name]]).collect();
     for (name, g) in goals {
         let why = match sv.prove_shifted(&facts, &g, &outs) {
-            Verdict::Proved => continue,
+            Verdict::Proved => {
+                // What is fixed helps to show the rest.
+                if g.vars.is_empty() {
+                    facts.push(Fact::new(g));
+                }
+                continue;
+            }
             Verdict::Unknown(why) => {
                 let m = format!("could not decide whether the contract fixes `{name}`: {why}");
                 return ("unknown", vec![Diag::new("E-UNKNOWN", b.give[0].line, m).into()]);

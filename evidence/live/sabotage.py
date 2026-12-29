@@ -34,6 +34,8 @@ BUGS = [
     ("src/contract.rs", "            out.push(region.clone());\n            regions_read(ix, out)", "            regions_read(ix, out)", "what a line reads is not known"),
     ("src/interp.rs", "for (r, off, n) in m.touches(&b.body[i].kind).into_iter().filter(|_| !b.live.is_empty())", "for (r, off, n) in m.touches(&b.body[i].kind).into_iter().filter(|_| false)", "runs do not notice"),
     ("src/interp.rs", "                if we != they {\n", "                if false && we != they {\n", "runs do not notice at calls"),
+    ("src/symex.rs", "Formula::plain(ult(n, b64(2)))", "{ let _ = n; Formula::plain(bool(true)) }", "`rep` may change the line under way"),
+    ("src/interp.rs", "filter(|_| !parts[k].is_empty()).find(changed)", "find(changed)", "an empty part counts"),
 ]
 
 

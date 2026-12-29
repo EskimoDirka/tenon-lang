@@ -526,6 +526,7 @@ impl Exec<'_> {
     fn rep(&mut self, st: &mut State, copy: bool, line: usize) {
         let count = (model::RCX, 64);
         let n = self.int(st, count);
+        let to = self.at(st, model::RDI).0;
         let mut part = |x: &mut Self, r: u8| {
             let (p, off) = x.at(st, r);
             let goal = Formula::plain(model::range_fits(off, n, x.e.bytes[p]));
@@ -533,10 +534,19 @@ impl Exec<'_> {
             x.ob(st, true, Diag::new("E-BOUNDS", line, text), goal.clone(), &[count]);
             st.facts.push(Fact::new(goal));
             x.touch_all(st, p, off, n, line);
+            // Written byte by byte, so the line may change under way.
+            if let Some(l) = x.b.live.iter().find(|l| l.region == x.e.regions[p].name) {
+                let mut read = vec![];
+                regions_read(&l.rule, &mut read);
+                if read.contains(&x.e.regions[to].name) {
+                    let text = format!("a `rep` of more than one byte may not write what `{}` reads", print_live(l));
+                    x.ob(st, false, Diag::new("E-LIVE", line, text), Formula::plain(ult(n, b64(2))), &[count]);
+                }
+            }
             st.regs[r as usize] = Val::Ptr(p, add(off, n));
             (p, off)
         };
-        let (to, at) = part(self, model::RDI);
+        let (_, at) = part(self, model::RDI);
         let new = if copy {
             let (from, src) = part(self, model::RSI);
             if from == to {

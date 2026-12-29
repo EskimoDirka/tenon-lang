@@ -884,10 +884,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Choice:** (c), `live heap[i]: i >> 3 < n && link[i >> 3] == MAX`. Each access must meet only elements for which the line is true at that moment, else `E-LIVE`.
 - **Why not (a):** as in D87: the set of regions would change while a block runs, and every trusted part would have to follow.
 - **Why not (b):** the heap is one region, so code reaches the same bytes by index or through a copy of the pointer in another register. A rule about one pointer proves nothing about those.
+- **`rep` writes byte by byte,** so it could end its own right half way. With more than one byte it may not write what the line reads. Found by an automated review.
 - **It cannot be forgotten:** a block that calls an allocator must have a line that means the same as the allocator's, for whatever memory holds. So the rule goes up through all callers to the C boundary, where the header's comment says it.
 - **A callee without a line** may touch all that it gets, at any time. So it may get only live elements, and may not change what the line reads.
 - **Not a part of L0.** The line depends on what memory holds, and L0 may not rest on contents. A block that breaks it is still memory-safe and not `ok`. Nothing else in the checker relies on a `live` line, so a mistake in this part cannot make an unsafe program pass.
 - **Memory as it is, not as on entry:** so `old`, and a `def` that reads memory, are refused in the line. The line must make sense for every element whatever memory holds, because it is also asked later.
 - **What it does not notice** (`GAPS.md`): a pointer kept until its block was handed out again. And code that writes the allocator's records itself can make the line true.
 - **Cost for everyday Tenon:** none without an allocator. The short reference grew by half a sentence, the rest is in `tenon help pointers`.
-- **Result** (tested): the arena and the pool are L2 with their lines, both solvers, 1.3 s for the file. Reading a block after `pool_free` is refused, with a run as example. Of 22 mistakes planted in this code the tests notice all.
+- **Result** (tested): the arena and the pool are L2 with their lines, both solvers, 1.3 s for the file. Reading a block after `pool_free` is refused, with a run as example. Of 24 mistakes planted in this code the tests notice all.
+- **Beside it:** the check that a contract allows one result only now uses a result that it has just shown to be fixed when it asks about the next. Without that, the contract of an allocator that finds the first free place ran out of steps (tested).
