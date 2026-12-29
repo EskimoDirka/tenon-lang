@@ -199,6 +199,15 @@ The block is checked once with a new server, then with one line changed at rando
 | `three_fields` | 4.7, 0.5 s; 5.3, 0.7 s | 4.7, 0.44 s |
 | three vector blocks | 9 edits, 0.1 to 14.8 s; 0.01 to 13.2 s | 7.6 to 9.1, 0.1 to 0.5 s |
 
+Vector blocks again on 2026-12-29, after D83 to D90, four random edits each, with a server:
+
+| Block | First check, unchanged | Edits |
+|---|---|---|
+| `find_byte` | 10.2, 0.49 s | 1.0, 0.1, 0.5, 0.3 s |
+| `find_crlf` | 2.7, 0.27 s | 2.7, 0.3, 0.3, 0.6 s |
+| `copy_bytes` | 1.5, 0.19 s | 0.6, 0.3, 1.5, 2.1 s |
+| `find_difference` | 8.3, 0.43 s | 5.9, 10.2, 0.6, 0.4 s |
+
 ## Not measured
 
 - Blood's own speed. Its claims in D61 are **sourced**. We read its source, but its compiler was not run: the session's safety check blocked that.
