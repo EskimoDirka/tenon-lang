@@ -17,6 +17,7 @@ tenon known FILE LINE                   what the checker knows just before this 
 tenon list FILE BLOCK                   show the exact bytes of each instruction
 tenon read FILE [BLOCK [--header]]      text and fingerprints, without checking
 tenon edit FILE BLOCK WHO --base REV|new [--uses NAME=CREV,...] [--why TEXT]   new block text on standard input
+tenon repair FILE BLOCK N WHO --base REV [--why TEXT]   apply the N-th repair of the block's report
 tenon remove FILE BLOCK WHO --base REV --why TEXT
 tenon review FILE                       open proposals and challenges
 tenon approve|reject|dismiss FILE N --id KEYFILE --why TEXT
@@ -244,6 +245,7 @@ C can call a block whose inputs are in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, i
 - `tenon read FILE` lists each block's `rev`; with a block name it adds the text. `tenon edit` replaces one whole block, header included, and must name the `rev` it was based on, or `new` to add a block at the end. If the block has changed, the edit fails with `E-STALE` and returns the `current` text and `rev`; edits to other blocks do not matter.
 - `tenon read` also lists `calls` and `called_by`. For one block, `calls` holds each callee's `crev` and header, which is all you need to edit it. Hand those `crev`s back with `--uses copy=42081effccd7e7f3`: if one of these headers has changed since, the edit fails with `E-STALE-DEP` and returns the `current` header.
 - An edit under an unchanged header is stored at once (`"applied":true`), even if the block then fails its checks. The answer includes the block's report in `block`; its line numbers count from the block's own first line. No other block needs checking, since callers rely on the header alone.
+- `tenon repair FILE BLOCK N WHO --base REV` stores the N-th repair of the block's report, counted from 1 (section 11).
 - `tenon check FILE BLOCK...` checks only the named blocks. `ok` then speaks for those alone, and `unchecked` lists the rest. If one of them calls a block that was not checked, `assumes` names it, and the level holds only if that block is L2. A changed header, proposed or approved, is also checked against its direct callers, whose reports are in `callers`. Check the whole file before relying on it.
 - **Any header change, any `loose` line and any removal needs approval** by an agent who has not written any version of the block. Give `--why`; the change is then stored as a numbered proposal and the file stays as it was. `tenon review` shows it, `tenon approve FILE N` applies it, `reject` closes it. If the block changed in the meantime, approval fails with `E-STALE`; propose again. A new block without `loose` needs no approval, unless a block of that name was removed before.
 - A block that is still called cannot be removed (`E-CALL`).
@@ -284,6 +286,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 - If a block fails L0, only its L0 errors and contract errors are shown.
 - `example.kind` is `run` when executing the block on that input really fails, or `step` when the solver only found a loop state that your `inv` lines allow. A `step` usually means a missing `inv`. The tool looks for the smallest `run` first.
 - A repair is one or two edits. After all of its edits the whole block passes; this was checked. It never edits a header. No `repairs` field means none was found, not that none exists.
+- `tenon repair FILE BLOCK N WHO --base REV` applies the N-th repair, counted from 1, and stores it like an edit. It makes the report again first, so only a repair that was just tested can go in, and it refuses with `E-STALE` if the block has changed. Read a repair before you apply it: it makes the block fit its contract, and a contract can be wrong.
 
 | Code | Meaning | Usual fix |
 |---|---|---|

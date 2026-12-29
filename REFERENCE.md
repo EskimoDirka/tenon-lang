@@ -102,7 +102,7 @@ loop @next
 
 ## When check says no
 
-`example` is an input that breaks the rule: kind `run` really fails, kind `step` is a loop state that your `inv` lines allow, so one is missing. `repairs` are edits that were checked to work.
+`example` is an input that breaks the rule: kind `run` really fails, kind `step` is a loop state that your `inv` lines allow, so one is missing. `repairs` are edits that were checked to work; `tenon help 9` tells how to apply one by number.
 
 | Code | Usual fix |
 |---|---|

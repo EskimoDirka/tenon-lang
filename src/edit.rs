@@ -37,6 +37,11 @@ pub fn rev(b: &Block) -> String {
 pub fn crev(b: &Block) -> String {
     crate::log::sha(&print_header(b))[..16].into()
 }
+/// The answer to a change that was based on another version of `b`.
+pub fn stale(b: &Block) -> Refusal {
+    let d = Diag::new("E-STALE", 1, format!("`{}` changed since you read it; redo your change on this text", b.name));
+    Refusal { d, more: vec![("rev", s(rev(b))), ("current", s(print_block(b)))] }
+}
 /// Who makes a change: a claimed name, or a key with a certificate.
 #[derive(Clone, Copy)]
 pub enum Who<'a> {
@@ -162,8 +167,7 @@ impl Open {
         };
         let now = rev(&self.blocks[i]);
         if now != base {
-            let d = Diag::new("E-STALE", 1, format!("`{id}` changed since you read it; redo your change on this text"));
-            return Err(Refusal { d, more: vec![("rev", s(now)), ("current", s(print_block(&self.blocks[i])))] });
+            return Err(stale(&self.blocks[i]));
         }
         Ok(i)
     }
@@ -323,6 +327,21 @@ pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, t
     o.save()?;
     let kv = [("applied", J::Bool(true))].into_iter().chain(respelled).collect();
     Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, new_header })
+}
+
+/// The block's text with one of its repairs. Only the body can change.
+pub fn repaired(b: &Block, edits: &[(usize, String, String)]) -> Option<String> {
+    let mut lines: Vec<String> = print_block(b).lines().map(String::from).collect();
+    for (line, from, to) in edits {
+        let l = lines.get_mut(line.checked_sub(1)?)?;
+        if l.trim() != from {
+            return None;
+        }
+        *l = l.replacen(from.as_str(), to, 1);
+    }
+    let text = lines.join("\n") + "\n";
+    let new = one_block(&b.name, &text).ok()?;
+    (print_header(&new) == print_header(b)).then_some(text)
 }
 
 /// Propose to take a block out.
