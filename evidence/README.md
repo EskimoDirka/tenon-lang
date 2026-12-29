@@ -25,3 +25,7 @@ Needs Python 3 with `z3-solver` and `bitwuzla`, plus `nasm` and `gcc` on x86-64 
 
 - `milestone3/sabotage.py`: breaks the code for calls, stack use and the new instructions on purpose to test the tests
 - `focus/`: time of a whole-file check and of a one-block edit
+
+## Pointers into a region
+
+- `pointers/sabotage.py`: breaks the code for `ptr` on purpose to test the tests (24 of 24 noticed on 2026-12-29, 3 of them only after tests were added)

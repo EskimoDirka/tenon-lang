@@ -84,7 +84,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 |---|---|
 | All speeds against Rust were measured on Intel, so limits such as 1024 bytes for `rep` could have been wrong on AMD (D84) | Measured on a Ryzen 5 7600X (`evidence/speed/README.md`). The limit fits |
 | The instruction model was tested on one CPU type (D14) | Online runs on three AMD and four Intel server CPUs, counted in D14. Tests: `tests/hardware.rs`, `tests/vectors.rs`, `tests/rep.rs` |
-| No block could return a pointer or take one back, so no allocator could be written for C (D13) | `ptr REGION` (D87), `programs/alloc.tn`. Tests: `tests/pointers.rs` |
+| No block could return a pointer or take one back, so no allocator could be written for C (D13) | `ptr REGION` (D87), `programs/alloc.tn`. Tests: `accepted`, `rejected`, `allocators_are_proven_and_used`, `c_calls_the_allocators` in `tests/pointers.rs` |
 | Contracts could not describe checksums, running totals, bit operations or numbers over 64 bits | D53. Tests: `real_routines_are_proven`, `both_readings_agree`, `sequences_describe_loops` |
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |

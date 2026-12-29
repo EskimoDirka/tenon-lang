@@ -132,6 +132,7 @@ fn rejected() {
         ("null moved before the test", format!("{D} / in rdx = p: ptr d / clobber rdx, flags / stack 0 / give 0 == 0"), "add rdx, 1 / ret", &[], "E-NULL"),
         ("null moved by lea", format!("{D} / in rdx = p: ptr d / {r}").replace(", flags", ""), "lea rax, [rdx + 1] / ret", &[], "E-NULL"),
         ("distance from null", format!("{D} / in rdx = p: ptr d / clobber rdx, flags / stack 0 / give 0 == 0"), "sub rdx, rdi / ret", &[], "E-NULL"),
+        ("distance to null", format!("{D} / in rdx = p: ptr d / clobber rax, flags / stack 0 / give 0 == 0"), "mov rax, rdi / sub rax, rdx / ret", &[], "E-NULL"),
         ("null handed over as a region", format!("{D} / in rdx = i: u64 / clobber rax, rdi, flags / stack 8 / give 0 == 0"), "call find / mov rdi, rax / xor esi, esi / call first / ret".replace("xor esi, esi / ", "").leak(), &["find", "first"], "E-NULL"),
         ("a test of another copy that has changed since", format!("{D} / in rdx = i: u64 / clobber rax, rcx, rdx, flags / stack 8 / need i < 9 / give 0 == 0"), "call find / mov rcx, rax / add rdx, 1 / call find / test rax, rax / je @no / movzx eax, byte [rcx + 100] / @no: / ret", &["find"], "E-BOUNDS"),
         ("a loop forgets that it was tested", format!("{D} / in rdx = i: u64 / clobber rax, rcx, flags / stack 8 / give 0 == 0"), "call find / test rax, rax / je @no / xor ecx, ecx / loop @l / inv rcx < 2 / dec 2 - rcx / movzx r8d, byte [rax] / call find / add rcx, 1 / cmp rcx, 2 / jb @l / @no: / ret".replace("movzx r8d, byte [rax]", "cmp byte [rax], 0").leak(), &["find"], "E-NULL"),
@@ -141,6 +142,9 @@ fn rejected() {
         ("before the region", format!("{p} / clobber flags / stack 0 / need n > 0 / give 0 == 0"), "mov rax, rdi / sub rax, 1 / ret", &[], "E-OUT"),
         ("the middle of an element", format!("{W} / out rax = p: ptr d / clobber none / stack 0 / need n > 1 / give 0 == 0"), "lea rax, [rdi + 4] / ret", &[], "E-OUT"),
         ("a number other than 0", format!("{p} / clobber none / stack 0 / give 0 == 0"), "mov eax, 1 / ret", &[], "E-OUT"),
+        // No run can show these two: the inputs would be too long.
+        ("a number that is 0 for short inputs", format!("{p} / clobber flags / stack 0 / give 0 == 0"), "mov rax, rsi / shr rax, 40 / ret", &[], "E-OUT"),
+        ("another pointer, but only in long regions", format!("{D} / in rdx = p: ptr d / in rcx = q: ptr d / clobber none / stack 0 / need p == q || p > 0x10000000 / give 0 == 0"), "mov rdx, rcx / ret", &[], "E-CLOBBER"),
         ("an input number as a pointer", format!("{p} / clobber none / stack 0 / give 0 == 0"), "mov rax, rsi / ret", &[], "E-OUT"),
         ("a position read from memory", "in rdi = d: &[u64; n] / in rsi = n: u64 / out rax = p: ptr d / clobber none / stack 0 / need n > 0 / need d[0] < n / give p == d[0]".into(), "mov rax, qword [rdi] / lea rax, [rdi + rax*8] / ret", &[], "E-OUT"),
         ("another region", format!("{two} / out rax = p: ptr d / clobber none / stack 0 / need n > 0 / give 0 == 0"), "mov rax, rbx / ret", &[], "E-PTR"),
