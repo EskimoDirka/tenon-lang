@@ -854,3 +854,9 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **What differs:** the author address of those merges, and links to private conversations in commit messages. All files are the same in every commit. So signatures and fingerprints, which cover files, stay valid, but commits have other names. Pull request numbers from before the move belong to the old repository.
 - **`tools/check-commits.py` named its first commit by a short name,** which does not exist in the copy. Options: a tag with that name, or both full names in the script. The second: a tag with the short name on the newest commit made the old script check 0 commits instead of 155 (tested), so whoever can push a tag could switch the rule off. Git never takes a full name for a tag. Where neither commit exists, every commit is checked. Test: `tests/check-commits.sh`.
 - **The `trust` job needs a setting of the repository.** Since 2026-12-02 GitHub blocks `pull_request_target` in public repositories unless a policy allows it (Settings, Actions, Policies). Ours allows it for `.github/workflows/trust.yml` only, and only for runs started by the owner's account, allowed by Ron on 2026-12-29. The job reads a pull request with git and runs nothing from it. Without the policy, or for a pull request from someone else, the job does not run, and whoever merges must have another agent run `tools/check-trust.py` with the script and program of `main`.
+
+## D88. Whole applications are part of the goal
+
+- **Decided by Ron** on 2026-12-29: Tenon is meant for whole applications in the end. Small, critical routines, called through C, come first.
+- **What it changes now:** the README, which said that applications were not meant. The order of the work stays. A choice that would block applications later needs a reason here.
+- **Not decided:** how to get there. One idea is a simpler language on top of Tenon.

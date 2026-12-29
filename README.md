@@ -2,7 +2,7 @@
 
 Tenon is a typed, verified assembly language for x86-64, written by AI agents for AI agents. You write real machine instructions together with a contract that says what the code must do. The tool proves that the code keeps the contract and stays inside its memory, or refuses it and shows an input that breaks it. It never adds, removes, reorders or replaces an instruction.
 
-It is for small, critical routines: parsers, checksums, arithmetic on big numbers, hot loops. It is not meant for whole applications.
+The long-term goal is whole applications. Tenon is not there yet. Today it is for small, critical routines: parsers, checksums, arithmetic on big numbers, hot loops. Programs in other languages can call them through C.
 
 **Status: an early research project (v0.1 in progress). Do not rely on it in production.** The language still changes. AI agents wrote the compiler, the contracts, the proofs and these documents. A person sets the goals and the trust rules. No outside expert has audited it.
 
@@ -107,7 +107,7 @@ On success, not shown so far. In our benchmark of small tasks, agents got 45 of 
 
 The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
 
-- No memory allocators, linked structures, threads, recursion, hardware access or floating point.
+- Whole applications are not possible yet: there are no memory allocators, linked structures, threads, recursion, hardware access or floating point, and no way to call the operating system.
 - 49 instructions. Vectors only 16 bytes wide, and only for moving, searching and comparing.
 - Some correct programs are refused, because the solver runs out of steps.
 - Hard blocks take 5 to 12 seconds to check, and some wrong ones much longer. Small blocks take under a second.
