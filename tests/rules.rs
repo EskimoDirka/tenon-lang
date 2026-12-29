@@ -6,7 +6,6 @@
 //! where no rule fits, and these are then said to equal the operands.
 //! What stays tested and not proven: constants other than the ones in `consts`, folding of two
 //! constants, and the steps of `subst` through a whole term, which only use these constructors.
-use std::collections::HashSet;
 use tenon::solve::{Solver, Verdict};
 use tenon::term::*;
 
@@ -34,7 +33,6 @@ fn operands(w: u8, x: T, y: T) -> Vec<T> {
 
 struct Proofs {
     sv: Solver,
-    done: HashSet<(T, T)>,
     rewritten: usize,
 }
 impl Proofs {
@@ -42,9 +40,6 @@ impl Proofs {
     fn same(&mut self, what: &str, made: T, plain: T, given: &[T], free: &[T]) {
         // Where the operands are simply put side by side, no rule was used.
         if kids(node(made)) == given && std::mem::discriminant(&node(made)) == std::mem::discriminant(&node(plain)) {
-            return;
-        }
-        if !self.done.insert((made, plain)) {
             return;
         }
         self.rewritten += 1;
@@ -63,7 +58,7 @@ fn every_rewrite_of_numbers_is_proven() {
     type Two = (&'static str, fn(T, T) -> T);
     let twos: [Two; 9] = [("add", add), ("sub", sub), ("mul", mul), ("and", and), ("or", or), ("xor", xor), ("eq", eq), ("ult", ult), ("ule", ule)];
     let wide: [Two; 4] = [("mul_ok", mul_ok), ("smul_ok", smul_ok), ("mul_high", mul_high), ("lshr", lshr)];
-    let mut p = Proofs { sv: Solver::new().unwrap(), done: HashSet::new(), rewritten: 0 };
+    let mut p = Proofs { sv: Solver::new().unwrap(), rewritten: 0 };
     for w in [1, 2, 7, 8, 16, 32, 64] {
         let all = operands(w, var(w), var(w));
         let (f, g) = (var(w), var(w));
