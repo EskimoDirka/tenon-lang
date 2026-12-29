@@ -76,7 +76,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Copying out of a ring buffer was refused with `E-UNKNOWN` (D45) | D52. Test: `reading_a_ring_buffer_is_proven` |
 | A lost issuer key would have meant starting all logs again (D33) | D51. Test: `a_lost_issuer_can_be_replaced` |
 | `tenon.trust` could be replaced together with a log, and a program could be merged without a log (D27, D33) | `tools/check-trust.py` in CI (D51). Test: `tests/check-trust.sh` |
-| One agent could change trusted code alone (D30) | Signed review (D51). Tests: `trusted_code_needs_another_agent`, `tests/check-trust.sh` |
+| One agent could change trusted code alone (D30) | Signed review (D51), judged by the code from before the change. Tests: `trusted_code_needs_another_agent`, `tests/check-trust.sh` |
 | `forall i in pos..len: buf[i + 1] == old buf[i]` was not shown to allow one result | D44. Test: `shifted_elements_count_as_fixed` |
 | Proven code in another spelling had to be sent again in full (6 of 13 refusals in the second pilot) | `tenon fmt` (D44). Test: `another_spelling_is_rewritten_not_refused` |
 | A loop fact with a subtraction used up the solver's budget beside facts about memory | D44. Test: `numbers_are_decided_without_memory` |

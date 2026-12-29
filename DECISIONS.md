@@ -499,8 +499,10 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Who may add an issuer:** only Ron, decided by Ron on 2026-12-29. No tool can tell Ron from an agent with the same account, so CI fails on every change of `tenon.trust`, and it is merged only after Ron's yes.
 - **Trusted code, options:** (a) a review on GitHub; (b) a signed line over a fingerprint of all trusted files, by another certified agent than the author; (c) signed commits.
 - **Choice:** (b), decided by Ron on 2026-12-29 (that a review is required). Agents here share one GitHub account, so (a) and (c) cannot tell them apart. It uses the log and the rules of D27 and D33, with the fingerprint in place of a block.
-- **The review is judged by the program built from the old code** wherever that can do it, so a change cannot bring its own judge. The first such change has no old judge.
-- **Not covered:** a pull request could change the CI workflow itself. It is one of the trusted files, so it needs a review too, but only as long as the check runs. The one who merges looks at the check by name.
+- **No change brings its own judge.** A workflow of its own, `trust.yml`, takes itself, the script and the program from the branch that the change wants to join, and only reads the change with git. A first version ran the script of the change itself, after its tests; the reviewer showed three ways to use that. The first change with this rule has no old judge, so its check is run by hand and by the reviewer.
+- **Every file is trusted, except a short list** (tests, evidence, samples, benchmark, programs, documents). The first version listed the trusted files instead and forgot `.cargo/config.toml`, `build.rs` and others that a build reads.
+- **An approval counts once.** It must be new in the change, or going back to an old version with a known fault would need no review. The change must also contain the current state of the branch it joins, so what was reviewed is what is merged.
+- **Not covered:** trusted code that includes or links to a file on the short list. The reviewer must refuse that. And the check runs only as long as GitHub runs it, so the one who merges looks at it by name.
 
 ## D52. Faster and stronger proofs without new trust in the solver
 
@@ -594,7 +596,7 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
 | Encoder, and the C convention in what `build` writes | `src/encode.rs`, `src/cabi.rs` |
 | Solver link, Z3 5.5.0, and for `build` Bitwuzla 0.11.1, which must agree | `src/solve.rs`, `tools/get-z3.sh`, `tools/get-bitwuzla.sh` |
-| What CI enforces | `tools/check-commits.py`, `tools/check-trust.py`, `.github/workflows/test.yml` |
+| What CI enforces | `tools/check-commits.py`, `tools/check-trust.py`, `.github/workflows/` |
 | Native runner, when its results are used as evidence | `src/native.rs` |
 
 Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating system and the CPU. For what `build` writes, so are the assembler and linker. Callers outside Tenon are trusted to pass valid regions and to keep every `need`.
