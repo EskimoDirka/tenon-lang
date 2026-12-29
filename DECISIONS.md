@@ -557,6 +557,12 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Result:** 2 to 3.5 s on four cores. The rest is the check itself, about 1 to 2 s, because the solver needs half a second for each counterexample.
 - **Rejected:** no repairs unless asked. They saved agents attempts, which comes before speed.
 
+## D58. What moves on from milestone 5
+
+- **Done:** three real routines, proven, called from C, re-checked in under 1 s after a correct edit.
+- **Moved to milestone 6:** the rows in GAPS.md that need another machine or a new comparison of agents (with its own token limit from Ron), those that no real routine has hit, and the solver's limits. For the last, two of four benchmark cases are proven by now, and one form of the ring buffer write.
+- **Why not first:** none of them can let a wrong program pass. They cost refusals, time or certainty of a measurement.
+
 ## D60. The speed goal: match or beat Rust on small, critical routines
 
 - **Decided by Ron** on 2026-12-29. The order of priorities stays, so speed never weakens soundness, control, agent success or fast feedback. **His rule:** a speed feature goes in only if tests show that it does not make everyday Tenon harder for agents to write.

@@ -15,7 +15,7 @@
 - `r` may not overlap `a`, `b` or `m`, and `v` may not overlap the text. The header says so with `&mut`, a C caller must know it.
 - `parse_u64` may read all `n` bytes, also after the number ends. `n` must be the true length.
 
-The challengers saw the headers as they are now. They had one attempt each, with `claude-opus-5-6`, the model that wrote the headers.
+The challengers saw the headers as they are now. They had one attempt each, with `claude-opus-5-6`, the model that wrote the headers. Three more, with the same task and `sonnet` as the model, tried 19 wrong programs. None was accepted, and they found no mismatch between contract and task.
 
 **Not claimed:** speed. `crc32` works bit by bit, and nothing here is compared with other libraries.
 
