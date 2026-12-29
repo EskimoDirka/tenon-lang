@@ -76,6 +76,26 @@ From 1024 bytes on, before D84 from 512 on, `copy_bytes` and `fill_bytes` use `r
 
 `==` only answers yes or no, `find_difference` says where. **Correction:** the AVX2 copy above (1.07) was timed with buffers that happened to be well aligned. With others it takes 3 times as long as Rust. So `rep movsb` comes first (D70).
 
+## On an AMD processor
+
+The same library (commit 2963fc1) on a Ryzen 5 7600X, a desktop PC: **tested** with the same program, lengths 8 to 16384, three alignments and two Rust builds. The times are the lowest of three runs, because the PC was in use: the runs differed by 0.7 % at the median and by up to 24 % for 95 of 100 measurements. `results-amd.txt` has the times behind this table.
+
+| Library routine against | 8 | 32 | 100 | 1000 | 16 KB |
+|---|---|---|---|---|---|
+| copy: Rust | 0.65 to 0.87 | 0.63 to 0.75 | 1.3 to 1.8 | 1.3 to 1.6 | 0.97 to 1.0 |
+| fill: Rust | 0.59 to 0.61 | 0.59 to 0.67 | 0.81 to 1.1 | 1.8 to 2.2 | 0.99 to 1.1 |
+| `find_byte`: a Rust loop | 0.62 to 0.65 | 0.26 to 0.27 | 0.16 | 0.10 | 0.11 |
+| `find_byte`: `memchr` | 0.31 to 0.44 | 0.50 to 0.59 | 0.73 to 0.82 | 2.3 to 2.8 | 5.7 to 5.9 |
+| `find_difference`: a Rust loop | 0.38 to 0.59 | 0.28 to 0.36 | 0.08 to 0.17 | 0.07 to 0.13 | 0.06 to 0.12 |
+| `find_difference`: `==` | 0.59 to 0.72 | 0.91 to 1.3 | 0.85 to 0.94 | 2.0 to 2.5 | 3.4 to 3.7 |
+| `find_crlf`: a Rust loop | 1.0 to 1.1 | 0.28 to 0.33 | 0.21 to 0.30 | 0.19 to 0.20 | 0.17 to 0.18 |
+| `find_crlf`: `memmem` | 0.62 to 0.78 | 0.17 to 0.21 | 0.32 to 0.69 | 1.5 to 2.1 | 2.5 to 2.7 |
+
+- **As on Intel:** equal or faster up to 32 bytes with one exception (`find_difference` against `==` at 32), and copies and fills equal at 16 KB.
+- **Worse than on Intel:** long searches, 5.7 to 5.9 times the time of `memchr` instead of 3.0 to 3.1, because `memchr` gains more from its 32-byte registers here. Copies of 100 bytes, 1.3 to 1.8 instead of 1.0 to 1.3.
+- **Better:** copies of 1000 bytes, 1.3 to 1.6 instead of 1.8 to 2.5.
+- **The limit of 1024 bytes for `rep`** (D84) fits here too: at 700 bytes the loop takes 0.81 to 0.98 of the time of `rep`, at 1000 bytes 1.0 to 1.2.
+
 ## Can the checker prove wide copies?
 
 Vectors move 16 or 32 bytes in one step, so this must work first. Before D67, a copy of 24 or 32 bytes per pass was refused: the solver runs out of its budget. The 32-byte copy uses only instructions that Tenon has.
