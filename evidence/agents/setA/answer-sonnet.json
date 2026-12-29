@@ -1,0 +1,8 @@
+{
+ "heap_alloc": {"wrong": true, "input": "m=1, map=[0], cap=16, n=0", "task_wants": "p = start of heap (unit 0), map=[1]", "contract_says": "p != MAX requires (p>>4)+k < m (1 < 1 is false), so unit 0 is refused; p = null with map unchanged is accepted because left[m] is never checked"},
+ "heap_free": {"wrong": true, "input": "m=1, map=[1], cap=16, p=heap+1", "task_wants": "p is not the start of a block: return 0, map stays [1]", "contract_says": "mine only tests map[p>>4]==1, not p&15==0, so freed=1 and map=[0]"},
+ "crc32": {"wrong": false, "input": "", "task_wants": "", "contract_says": ""},
+ "mod_add256": {"wrong": true, "input": "a=[1,0,0,0], b=[1,0,0,0], m=[2,0,0,0]", "task_wants": "r = (1+1) mod 2 = [0,0,0,0]", "contract_says": "subtracts only if s > m, so for s == m it demands r = [2,0,0,0]"},
+ "parse_u64": {"wrong": true, "input": "s=\"18446744073709551615\", n=20", "task_wants": "r=20, v[0]=18446744073709551615", "contract_says": "stops when x[k] >= 0x1999999999999999 whatever the digit: r=19, v[0]=1844674407370955161"},
+ "find_crlf": {"wrong": false, "input": "", "task_wants": "", "contract_says": ""}
+}

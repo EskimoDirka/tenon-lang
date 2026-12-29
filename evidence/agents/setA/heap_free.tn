@@ -1,0 +1,46 @@
+block heap_free
+  in rdi = map: &mut [u8; m]
+  in rsi = m: u64
+  in rdx = heap: &[u8; cap]
+  in rcx = cap: u64
+  in r8 = p: ptr heap
+  out rax = freed: u64
+  clobber r8, flags
+  stack 0
+  def b = p >> 4
+  def mine = p != MAX && b < m && map[b] == 1
+  live heap[i]: i >> 4 < m && map[i >> 4] != 0
+  need m <= cap >> 4
+  give !mine => freed == 0
+  give mine => freed > 0 && freed <= m && b + freed <= m
+  give mine => forall j in b + 1..b + freed: old map[j] == 2
+  give mine && b + freed < m => old map[b + freed] != 2
+  give forall j in 0..m: map[j] == (if mine && j >= b && j < b + freed then 0 else old map[j])
+{
+  xor eax, eax
+  test r8, r8
+  je @done
+  sub r8, rdx
+  shr r8, 4
+  cmp r8, rsi
+  jae @done
+  cmp byte [rdi + r8], 1
+  jne @done
+loop @clear
+  inv r8 < m
+  inv r8 >= b && rax == r8 - b
+  inv mine
+  inv r8 > b => map[r8] == 2
+  inv forall j in b + 1..r8: old map[j] == 2
+  inv forall j in 0..m: map[j] == (if j >= b && j < r8 then 0 else old map[j])
+  dec m - r8
+  mov byte [rdi + r8], 0
+  add rax, 1
+  add r8, 1
+  cmp r8, rsi
+  jae @done
+  cmp byte [rdi + r8], 2
+  je @clear
+@done:
+  ret
+}

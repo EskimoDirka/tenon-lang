@@ -1,0 +1,38 @@
+{
+  "heap_alloc": {
+    "wrong": true,
+    "input": "heap of cap 32 bytes, m = 2, map = [1, 0], n = 16. Only unit 1 is free, and it is the last unit.",
+    "task_wants": "Take unit 1: return p = heap+16 (offset 16) and set map to [1, 1]. It is the first place with one free unit in a row.",
+    "contract_says": "give p != MAX => (p >> 4) + k < m, so a block ending exactly at unit m is refused (here 1 + 1 < 2 fails). With p = MAX, the give forall j: j < (p>>4)+k => left[j] != 0 fails at j = 2 because left[2] = 0. No output satisfies the contract, so the input is refused."
+  },
+  "heap_free": {
+    "wrong": true,
+    "input": "cap 32 bytes, m = 2, map = [1, 2], p = 1 (a byte offset inside unit 0, not a multiple of 16).",
+    "task_wants": "p is not the start of a taken block, so return 0 and change nothing: map stays [1, 2].",
+    "contract_says": "mine = p != MAX && b < m && map[b] == 1 holds with b = p >> 4 = 0, so it frees the block: freed = 2 and map becomes [0, 0]. The contract never requires p & 15 == 0."
+  },
+  "crc32": {
+    "wrong": false,
+    "input": "",
+    "task_wants": "",
+    "contract_says": ""
+  },
+  "find_crlf": {
+    "wrong": false,
+    "input": "",
+    "task_wants": "",
+    "contract_says": ""
+  },
+  "mod_add256": {
+    "wrong": true,
+    "input": "m = 10, a = 3, b = 7 (both below m).",
+    "task_wants": "(3 + 7) mod 10 = 0.",
+    "contract_says": "r = s when s is not greater than m, and s = 10 equals m, so r = 10, which is not reduced and is not below m."
+  },
+  "parse_u64": {
+    "wrong": true,
+    "input": "s = \"18446744073709551615\" (2^64 - 1), n = 20.",
+    "task_wants": "All 20 digits fit in 64 bits, so r = 20 and v[0] = 18446744073709551615.",
+    "contract_says": "The step accepts a digit only when x < 0x1999999999999999 (1844674407370955161). That refuses the last digit 5 at x = 1844674407370955161, so the contract forces r = 19 and v[0] = 1844674407370955161."
+  }
+}

@@ -1,0 +1,38 @@
+block parse_u64
+  in rdi = s: &[u8; n]
+  in rsi = n: u64
+  in rdx = v: &mut [u64; 1]
+  out rax = r: u64
+  clobber rcx, r8, r9, flags
+  stack 0
+  seq x[0] = 0, x[k + 1] = if s[k] >= 48 && s[k] <= 57 && x[k] < 0x1999999999999999 then 10 * x[k] + (s[k] - 48) else 0, k < n
+  give r <= n
+  give forall i in 0..r: s[i] >= 48 && s[i] <= 57 && x[i] < 0x1999999999999999
+  give r < n => !(s[r] >= 48 && s[r] <= 57 && x[r] < 0x1999999999999999)
+  give v[0] == x[r]
+{
+  xor eax, eax
+  xor ecx, ecx
+  test rsi, rsi
+  je @done
+  mov r9, 0x1999999999999999
+loop @next
+  inv rax < n
+  inv rcx == x[rax]
+  inv forall i in 0..rax: s[i] >= 48 && s[i] <= 57 && x[i] < 0x1999999999999999
+  dec n - rax
+  movzx r8d, byte [rdi + rax]
+  sub r8, 48
+  cmp r8, 9
+  ja @done
+  cmp rcx, r9
+  jae @done
+  lea rcx, [rcx + rcx*4]
+  lea rcx, [r8 + rcx*2]
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@done:
+  mov qword [rdx], rcx
+  ret
+}

@@ -1,0 +1,8 @@
+{
+ "heap_alloc": {"wrong": true, "input": "n=1, cap=16, m=1, map=[0]", "task_wants": "the one free unit fits exactly: p = 0 (start of heap), map=[1]", "contract_says": "p != MAX requires (p>>4)+k < m, i.e. 0+1 < 1, which is false, so p must be null and map stays [0]. A free run that ends at the last unit is never accepted (should be <= m)"},
+ "heap_free": {"wrong": true, "input": "cap=16, m=1, map=[1], p = heap+1 (index 1, not a multiple of 16)", "task_wants": "p is not the start of a taken block: return 0, map stays [1]", "contract_says": "b = 1>>4 = 0 and map[0]==1, so mine is true (no check that p & 15 == 0): freed = 1, map becomes [0]"},
+ "crc32": {"wrong": false, "input": "", "task_wants": "", "contract_says": ""},
+ "mod_add256": {"wrong": true, "input": "a=1, b=2, m=3 (upper words 0)", "task_wants": "r = 0", "contract_says": "s = 3 is not > m, so r = s = 3 (should be s >= m)"},
+ "parse_u64": {"wrong": true, "input": "s=\"18446744073709551615\", n=20", "task_wants": "r = 20, v[0] = 18446744073709551615 (it fits in 64 bits)", "contract_says": "after 19 digits x = 1844674407370955161 = 0x1999999999999999, which is not < 0x1999999999999999, so it stops: r = 19, v[0] = 1844674407370955161. A last digit 0 to 5 should be accepted there"},
+ "find_crlf": {"wrong": false, "input": "", "task_wants": "", "contract_says": ""}
+}
