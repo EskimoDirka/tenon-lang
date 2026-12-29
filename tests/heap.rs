@@ -1,9 +1,12 @@
 //! The allocator for blocks of any size in `programs/heap.tn`.
 use std::path::Path;
 use std::process::Command;
+use std::sync::Mutex;
 use tenon::check::{check_source, in_parallel, Checked, Level};
 use tenon::solve::Solver;
 
+/// One test at a time: `build` gives Bitwuzla 30 s for a question, and the others use every core.
+static ALONE: Mutex<()> = Mutex::new(());
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/programs/heap.tn");
 
 fn check(src: &str) -> Checked {
@@ -102,6 +105,7 @@ const SCRATCH: &str = "block scratch
 
 #[test]
 fn the_allocator_is_proven_and_used() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let lib = std::fs::read_to_string(FILE).unwrap();
     let c = check(&format!("{REUSE}\n{SCRATCH}\n{lib}"));
     let left: Vec<(&str, usize)> = c.reports.iter().flat_map(|r| r.problems.iter().map(|p| (p.d.code, p.d.line))).collect();
@@ -133,6 +137,7 @@ fn the_allocator_is_proven_and_used() {
 /// Each breaks a rule that a caller relies on.
 #[test]
 fn broken_versions_are_refused() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let lib = std::fs::read_to_string(FILE).unwrap();
     let cases = [
         ("heap_alloc", "  sub r8, 1\n  shr", "  shr"),              // one unit too many for 16 bytes
@@ -164,6 +169,7 @@ fn broken_versions_are_refused() {
 
 #[test]
 fn c_calls_the_allocator() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let d = std::env::temp_dir().join(format!("tenon-heap-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let run = |c: &mut Command| {
