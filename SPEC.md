@@ -2,7 +2,7 @@
 
 Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree, that is a bug in one of them. The syntax is text: JSON and a stored graph were tried and gained nothing that counts (DECISIONS D47).
 
-**This build** (milestone 4) has everything below except what is marked *later*: `build` with a second solver, and trusted blocks.
+**This build** (milestone 5) has everything below except trusted blocks, which are marked *later*.
 
 Tenon is assembly for x86-64 with contracts. You write real instructions. The tool checks them and never adds, removes, reorders or replaces one.
 
@@ -10,6 +10,7 @@ Tenon is assembly for x86-64 with contracts. You write real instructions. The to
 tenon help [SECTION|CODE]               the short reference (REFERENCE.md), a section of this file, or an error code, as plain text
 tenon fmt FILE                          give the file its canonical spelling (section 9)
 tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
+tenon build FILE OUT                    prove every block with two solvers, then write OUT.s and OUT.h for C (section 8)
 tenon run FILE BLOCK NAME=VALUE...      run a checked block on this CPU: n=5 src=text:hello or src=0x68656c6c6f
 tenon run FILE BLOCK --trace NAME=VALUE...   step through any block on the model, accepted or not
 tenon known FILE LINE                   what the checker knows just before this line
@@ -23,9 +24,11 @@ tenon challenge FILE BLOCK WHO --why TEXT NAME=VALUE... [--result NAME=VALUE... 
 tenon key new KEYFILE                   make a key, print its public part
 tenon key issue ISSUERFILE NAME PUBLIC  issuer only: certify that NAME has this key
 tenon key accept KEYFILE NAME CERT ISSUER
+tenon key renew FILE                    let the log of FILE name a new issuer
+tenon trusted LOG [propose|approve PRINT --id KEYFILE --why TEXT]   reviews of Tenon's own trusted code
 ```
 
-`WHO` is `--id KEYFILE`, or `--as NAME` where there is no `tenon.trust` file (section 9). Section 9 covers `read` to `dismiss` and `key`, section 7 covers `challenge`. In `NAME=VALUE`, `NAME` is one of the block's own names. A region is given whole, lowest address first; `0x` is an empty one.
+`WHO` is `--id KEYFILE`, or `--as NAME` where there is no `tenon.trust` file (section 9). Section 9 covers `read` to `dismiss`, `key` and `trusted`, section 7 covers `challenge`. In `NAME=VALUE`, `NAME` is one of the block's own names. A region is given whole, lowest address first; `0x` is an empty one.
 
 Exit status: 0 accepted, 1 rejected or failed, 2 bad usage. In `run`, a `&mut` region you do not give starts as zeros; `model_agrees` compares the CPU with Tenon's own model and is `null` when the regions total over 2048 bytes.
 
@@ -105,6 +108,8 @@ A **region** is a range of bytes this block may touch. Regions come only from po
 - A pointer cannot be named in a contract line, compared, stored to memory, returned, or made from an integer. A `u64` loaded from memory is an integer, not a pointer.
 - An empty region (`len` 0) allows no access; its pointer may hold any value.
 
+- A region is at most 2^56 bytes long, which is more than an x86-64 program can address. So `n + 1` cannot overflow when `n` is the length of a region, and an index is never `MAX`. A number that is no length has no such limit. The report lists this under `assumed`.
+
 Callers guarantee that a region is mapped, does not wrap around the address space, and is not changed by anyone else during the call.
 
 ## 4. Instructions
@@ -182,7 +187,7 @@ Every block gets a level. A level is granted only when every obligation below it
 - L0 does not promise that the block ends or gives the right answer.
 - **L0 uses only facts that do not mention memory contents.** If safety depends on a value read from memory, compare it in code. A `need`, `inv` or callee `give` that mentions `REGION[...]` is ignored for L0, all of it: write `need n > 0` and `need d[0] == 0` as two lines, not one with `&&`. An `inv` without `REGION[...]` is itself part of L0.
 - The solver has a fixed step budget, not a time limit. Running out is `E-UNKNOWN`, never a pass.
-- `check` uses one solver. *Later:* `build` grants L2 only if a second solver agrees on every obligation; a disagreement is `E-UNKNOWN`.
+- `check` uses one solver, Z3. `build` puts every question to a second one too, Bitwuzla, which shares no code with it. If their answers differ, or one has none, the result is `E-UNKNOWN`. The report names those used in `solvers`. An L2 from `check` is good for working; what you ship comes from `build`.
 
 **Contract checks**, run on every block before L2:
 
@@ -226,6 +231,12 @@ A callee's `clobber` registers and `flags` belong in the caller's `clobber`, unl
 
 **A block's level is never above that of the blocks it calls.** The report names those that hold it back in `held_back_by`. If the caller's own safety relies on a callee's `give`, the callee must be L2, else the caller's level is `null`. For L0, a callee's `give` counts only if neither it nor any `need` of that callee mentions `REGION[...]`, because L0 does not check such a `need`.
 
+### Calls from C
+
+`tenon build prog.tn out` writes `out.s` and `out.h`, only if every block is L2 with both solvers. `out.s` holds the exact bytes of `tenon list`, block after block; assemble it with `cc -c out.s`. `out.h` holds the C declarations, each with the block's header as a comment. **C does not check that header.** The caller must keep every `need`, pass regions as long as it says, and let no `&mut` region share a byte with another.
+
+C can call a block whose inputs are in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, in this order and without gaps, with at most one `out`, in `rax`, and without `rbx`, `rbp` or `r12` to `r15` in `clobber`. `exports` lists every block with its declaration in `c`, or `null` and the reason in `why`. The other blocks are still there for blocks that call them.
+
 ## 9. Editing
 
 - A block's name is its stable ID. Renaming is its own operation.
@@ -240,6 +251,8 @@ A callee's `clobber` registers and `flags` belong in the caller's `clobber`, unl
 - Everything is recorded in `FILE.log`, one JSON object per line, each with the hash of the line before. Never edit it. A log that breaks a rule is `E-LOG`. Once it exists, every header in the file must be the approved one, else `E-APPROVAL`. Without a log, the report lists `headers-unlogged` under `assumed`: nobody has vouched for the headers. With an unsigned one, it lists `agent-names`; with a signed one, `key-issuer`, and `issuer` holds the issuer's public key.
 - **Approving, rejecting and dismissing need a signed log.** It starts when the program's folder, or one above it, holds `tenon.trust`: one line with the public key of an issuer. Every agent then has one key, certified by the issuer under one name, and signs each line it writes. A line without a certified signature is `E-LOG`. Without `tenon.trust`, `--as NAME` is only a claim: you can edit, propose and challenge, but nobody can approve.
 - To get a key: run `tenon key new KEYFILE`, send the printed `public` value to the issuer, then run `tenon key accept` with the `name`, `cert` and `issuer` you get back. The certificate is not secret. Never show, copy, commit or lend the key file, and never ask for a second name.
+- **If the issuer's key is lost,** a new issuer's public key is added as the last line of `tenon.trust`, and `tenon key renew FILE` adds it to a log; any other change to the log does so too. From there on only the new issuer's certificates count, so every agent needs a new one. What was signed before stays valid. A log must name the issuers in the order of `tenon.trust`, else `E-LOG`. In Tenon's own repository a change of `tenon.trust` fails in CI until its owner allows it.
+- **Changes to Tenon's own trusted code** need an approval by another agent, in `programs/trusted.log`. `tools/check-trust.py print` gives the fingerprint of the trusted files in a commit. Its author runs `tenon trusted programs/trusted.log propose PRINT`, and the agent who has read the change runs `approve PRINT`. Any later change to these files changes the fingerprint and needs a new approval. CI refuses a pull request without one.
 - There is one canonical form: two-space indent, single spaces, sorted clobbers, numbers in decimal below 65536 and lowercase hex from there. `check` refuses other spellings with `E-CANON`, `fmt` rewrites them, and `edit` stores the canonical text and says `"respelled":true`. The program stays the same.
 
 ## 10. Trusted blocks
@@ -260,11 +273,12 @@ One JSON object. Same input, same output. No timings or paths unless asked.
      "repairs":[{"edits":[{"line":13,"from":"inv rcx <= n","to":"inv rcx < n"},
                           {"line":20,"from":"jbe @next","to":"jb @next"}],"checked":true}]}]}],
  "trusted":[],
- "assumed":["instruction-model","encoder","checker","solver","caller-regions-valid","no-concurrent-writes","stack-available","headers-unlogged"]}
+ "solvers":["z3 5.5.0"],
+ "assumed":["instruction-model","encoder","checker","solver","caller-regions-valid","regions-at-most-2^56-bytes","no-concurrent-writes","stack-available","headers-unlogged"]}
 ```
 
 - `ok` is true only when every block is L2 with no errors and the text is canonical. `level` is `null`, `"L0"`, `"L1"` or `"L2"`. `contract` is `strong`, `weak`, `undefined`, `vacuous` or `unknown`.
-- `tests` is like `{"seed":1,"passed":227}`, plus `failed` with an input if one broke the contract, and `unfinished` if some runs hit the step limit. `mutants` holds the counts of check 4. Both are `null` if the block did not get that far.
+- `tests` is like `{"seed":1,"passed":227}`, plus `failed` with an input if one broke the contract, `unfinished` if some runs hit the step limit, and `skipped` if a `forall` covered over 2^20 numbers, too many to try. Such runs show nothing wrong and are not counted as passed. `mutants` holds the counts of check 4. `solvers` names the solvers that had to agree. Both are `null` if the block did not get that far.
 - `held_back_by`, `assumes`, `unchecked` and `callers` (sections 8 and 9) appear only when there is something to list. Tests and mutants run the real callees. A callee that breaks its own header is reported there, not in the caller.
 - Problems with the file itself are in a top-level `errors` list. With `E-CANON`, the field `respelled` lists the lines that change, as `line`, `from` and `to`; it is empty if the number of lines changes. The blocks are checked all the same.
 - If a block fails L0, only its L0 errors and contract errors are shown.

@@ -468,6 +468,46 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **When to look again:** if Zero's prover leaves its experimental state or proves loops that write several regions, which we could not get it to do. The tasks and scoring in `bench/` can be run again for that; the tokens need a new limit from Ron.
 - **Gaps moved to milestone 5:** milestone 4 went into measuring, because its result decided whether the rest was worth building. Its open gaps moved, in two groups. Those about who may approve what, and the second solver, come first in milestone 5: `programs/` holds no program yet, so nothing depends on them today, and the first real routine will. The rest are measurements that the real routines give anyway.
 
+## D49. `build` asks two solvers and writes bytes for C
+
+- **Second solver, options:** (a) cvc5; (b) Bitwuzla 0.11.1; (c) Z3 again with other settings.
+- **Choice:** (b), pinned by hash like Z3. (c) shares its bugs. Bitwuzla is made for exactly our kind of question (bit vectors and arrays) and agreed with Z3 on every question of our 16 benchmark solutions, the samples and a ring buffer. cvc5 was not tried, since (b) worked.
+- **Agreement is on every answer, not only on proofs:** a "sat" that Bitwuzla does not confirm is also `E-UNKNOWN`. So a contract check that rests on "sat" (some input satisfies all `need`s) has two witnesses as well.
+- **Limits:** Bitwuzla has no step budget for this kind of question. It gets 30 s and 4 GB for each one. A slow machine can therefore refuse in `build` what a fast one accepts, never the reverse in meaning. `check` uses Z3 alone and stays the same everywhere.
+- **What both share, and so does not protect against:** our own translation of a program to questions. L3 and D18 are about that.
+- **Output, options:** (a) an ELF object written by us; (b) an assembler file with `.byte` lines and a C header; (c) assembler mnemonics.
+- **Choice:** (b). (a) is more trusted code for the same result. (c) lets the assembler choose encodings, so what runs is not what was checked. A test compares the assembled object with our bytes.
+- **C gets no check of its own.** The header text goes into the C file as a comment, and a block that breaks the System V convention gets no declaration. **Rejected for now:** a checking wrapper that tests each `need` at run time; it would be hidden code.
+
+## D50. No region is longer than 2^56 bytes
+
+- **Why:** D45 counted 12 refusals of right code because a region of 2^64 - 1 bytes made an end index equal `MAX`.
+- **Options:** (a) 2^47, the user half today; (b) 2^56, the user half with 57-bit addresses; (c) let each block write a `need`.
+- **Choice:** (b). It is true on every x86-64 machine that exists, also in a kernel, and as useful as (a), because what matters is only that small sums do not overflow. (c) is a line that every block would repeat, and that agents forget.
+- **How:** a fact on entry for each region, and for each region passed to a callee an obligation of the caller. It is listed in every report as `regions-at-most-2^56-bytes`. C callers cannot break it with memory that is really mapped.
+- **With it:** a `forall` over more than 2^20 numbers is tried on its first 4096 in tests. It can turn out false there, never true: the run counts as `skipped`. Before, such a line was reported as a Tenon bug.
+
+## D51. A lost issuer key can be replaced, and trusted code needs a signed review
+
+- **Why:** the first issuer key was lost when its machine was reset, before anything was signed with it. D33 also left it to habit that nobody swaps `tenon.trust` together with a log, or changes trusted code alone.
+- **Lost key, options:** (a) start all logs again; (b) keep a backup of the key; (c) `tenon.trust` lists the issuers in order, and a log can move on to the next.
+- **Choice:** (c). (a) forgets who approved what. (b) needs a safe place that agents do not have. Old signatures stay valid, old certificates stop working for new lines. This covers a **lost** key. A **stolen** one could still sign lines that look old; then the logs must be compared with version control, which CI does.
+- **Who may add an issuer:** only Ron, decided by Ron on 2026-12-29. No tool can tell Ron from an agent with the same account, so CI fails on every change of `tenon.trust`, and it is merged only after Ron's yes.
+- **Trusted code, options:** (a) a review on GitHub; (b) a signed line over a fingerprint of all trusted files, by another certified agent than the author; (c) signed commits.
+- **Choice:** (b), decided by Ron on 2026-12-29 (that a review is required). Agents here share one GitHub account, so (a) and (c) cannot tell them apart. It uses the log and the rules of D27 and D33, with the fingerprint in place of a block.
+- **The review is judged by the program built from the old code** wherever that can do it, so a change cannot bring its own judge. The first such change has no old judge.
+- **Not covered:** a pull request could change the CI workflow itself. It is one of the trusted files, so it needs a review too, but only as long as the check runs. The one who merges looks at the check by name.
+
+## D52. Faster and stronger proofs without new trust in the solver
+
+- **Why:** reading from a ring buffer was refused 19 times in D45.
+- **What changed in the questions:** (1) memory that a question reads only at fixed places becomes a few 64-bit variables in place of an array; (2) each claim is first tried with the facts that speak of the same memory, then with all. Both can only lose proofs, not invent them: (1) is an exact rewriting, (2) leaves facts out.
+- **What changed in the order of work:** a block's claims are dealt out to eight solver processes, always in the same way, so the answer does not depend on the number of cores. About three times faster on four cores.
+- **Runs come first:** a claim that a test run has shown to be false goes straight into the report without a solver question. Only refusals come from it.
+- **Better inputs:** elements of 16 bits and more are now mostly small numbers or equal to an input. Random ones almost never passed a check such as `head < cap`, so the tests of the ring buffer did not reach its main path: the mutation check counted 114 changes that made no difference, now 8.
+- **Result:** we ran the 30 `ring_read` submissions of D45 again that had been refused by a proof. 15 are now proven, most in 5 to 10 s on four cores. 8 have a real fault in the code or a line that is not always defined. 7 still run out of budget. Writing into a ring is still open.
+- **Rejected:** a larger step budget. It made refusals slower and proved nothing more.
+
 
 ## Trusted base
 
@@ -479,8 +519,9 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 | Approvals, for who may change a header | `src/log.rs`, `src/edit.rs`, `src/keys.rs`, the `ed25519-dalek` crate, the issuer named in `tenon.trust` |
 | Interpreter and input generator, for L1 | `src/interp.rs` |
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
-| Encoder | `src/encode.rs` |
-| Solver link, and Z3 5.5.0 | `src/solve.rs` |
+| Encoder, and the C convention in what `build` writes | `src/encode.rs`, `src/cabi.rs` |
+| Solver link, Z3 5.5.0, and for `build` Bitwuzla 0.11.1, which must agree | `src/solve.rs`, `tools/get-z3.sh`, `tools/get-bitwuzla.sh` |
+| What CI enforces | `tools/check-commits.py`, `tools/check-trust.py`, `.github/workflows/test.yml` |
 | Native runner, when its results are used as evidence | `src/native.rs` |
 
-Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating system and the CPU. Bitwuzla joins with `build`. Callers outside Tenon are trusted to pass valid regions.
+Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating system and the CPU. For what `build` writes, so are the assembler and linker. Callers outside Tenon are trusted to pass valid regions and to keep every `need`.

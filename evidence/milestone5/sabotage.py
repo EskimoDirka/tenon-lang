@@ -1,0 +1,85 @@
+"""Break the first part of milestone 5 on purpose (second solver, C output, region limit, signed reviews),
+one line at a time, in a copy under /tmp, and see whether the tests notice.
+
+With words as arguments, only the bugs whose description contains one of them."""
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parents[2]
+WORK = Path("/tmp/sab5")
+BUILD = ["--test", "build"]
+TERMS = ["--test", "terms", "--", "fixed_places"]
+KEYS = ["--test", "changes", "--", "issuer", "another_agent", "second_name"]
+
+
+def programs(*names):
+    return ["--test", "programs", "--", *names]
+
+
+BUGS = [
+    ("src/solve.rs", "if got != want {", "if false {", BUILD, "the second solver is asked but not heard"),
+    ("src/solve.rs", "if got != want {", "if got == \"sat\" && want == \"unsat\" {", BUILD, "a second solver without an answer counts as agreement"),
+    ("src/solve.rs", "        pinned(\"Bitwuzla\", &path, 0, BITWUZLA_VERSION)?;\n", "", BUILD, "any version of the second solver will do"),
+    ("src/solve.rs", "let k = 8 * (i % 8) as u8;", "let k = 0;", TERMS, "bytes of a word are mixed up"),
+    ("src/solve.rs", "word.entry((a, i / 8))", "word.entry((a, 0))", TERMS, "all words of a region are one"),
+    ("src/main.rs", "Solver::both()", "Solver::new()", BUILD, "build uses one solver"),
+    ("src/main.rs", "    if c.ok {\n        let all: Vec<&Block>", "    if true {\n        let all: Vec<&Block>", BUILD, "build writes unproven code"),
+    ("src/cabi.rs", "const ARGS: [u8; 6] = [7, 6, 2, 1, 8, 9];", "const ARGS: [u8; 6] = [7, 6, 1, 2, 8, 9];", BUILD, "two C arguments swapped"),
+    ("src/cabi.rs", "[o] if o.reg.0 == crate::model::RAX =>", "[o] =>", BUILD, "a result in another register"),
+    ("src/cabi.rs", "const KEPT: [u8; 6] = [3, 5, 12, 13, 14, 15];", "const KEPT: [u8; 5] = [5, 12, 13, 14, 15];", BUILD, "C's rbx is lost"),
+    ("src/contract.rs", "return Err(TooLong);", "{}", programs("long_ranges"), "a long forall counts as tested"),
+    ("src/check.rs", "Some(Ok(d)) if d.skipped => t.skipped += 1,", "", programs("long_ranges"), "a skipped run counts as passed"),
+    ("src/check.rs", ".skip(k - 1).step_by(PARTS)", ".skip(k).step_by(PARTS)", programs("every_claim"), "the first claim is never proved"),
+    ("src/check.rs", "if flow.is_ok() { PARTS + 1 } else { 1 }", "if flow.is_ok() { PARTS } else { 1 }", programs("every_claim"), "one part of the claims is dropped"),
+    ("src/check.rs", "is_some_and(|p| o.d.msg.ends_with(p.as_str()))", "is_some_and(|_| true)", programs("ring_buffer"), "a failed run is blamed on another place"),
+    ("src/keys.rs", "return if once && ", "return if ", KEYS, "an issuer may be listed twice"),
+    ("src/edit.rs", "log.issuers.iter().all(|i| rest.any(|k| k == i))", "log.issuers.iter().all(|i| known.contains(i))", KEYS, "issuers in any order"),
+    ("src/edit.rs", "if log.lines > 0 && (!in_order ||", "if log.lines > 0 && (false ||", KEYS, "a log may name an unknown issuer"),
+    ("src/log.rs", "self.issuer = Some(issuer.clone());", "self.issuer.get_or_insert(issuer.clone());", KEYS, "old certificates still count"),
+    ("src/log.rs", "(self.lines > 0 && self.issuer.is_none())", "false", KEYS, "an unsigned log becomes signed later"),
+    ("tools/check-trust.py", "if fingerprint(base) != fingerprint(head):", "if False:", None, "trusted code may change without review"),
+    ("tools/check-trust.py", "and show(base, f) != show(head, f):", "and False:", None, "the issuer may change without Ron"),
+    ("tools/check-trust.py", "if log[0][\"do\"] != \"trust\":", "if False:", None, "a program may have an unsigned log"),
+    ("tools/check-trust.py", "fingerprint(head) in json", "json", None, "any approval will do"),
+]
+
+
+def run(d, bugs):
+    out = []
+    for f, a, b, tests, why in bugs:
+        p = d / f
+        old = p.read_text()
+        assert old.count(a) == 1, (f, a, old.count(a))
+        p.write_text(old.replace(a, b))
+        if tests:
+            r = subprocess.run(["cargo", "test", "--locked", "--no-fail-fast", *tests], cwd=d, capture_output=True, text=True, timeout=600)
+            fails = re.findall(r"^test (\S+) \.\.\. FAILED", r.stdout, re.M)
+        else:
+            subprocess.run(["cargo", "build", "--locked"], cwd=d, check=True, capture_output=True)
+            r = subprocess.run(["tests/check-trust.sh", "target/debug/tenon"], cwd=d, capture_output=True, text=True)
+            fails = ["check-trust.sh"] if r.returncode else []
+        out.append(("COMPILE?" if "could not compile" in r.stderr else "CAUGHT" if fails else "MISSED", why, fails[:3]))
+        print(*out[-1], flush=True)
+        p.write_text(old)
+    return out
+
+
+if __name__ == "__main__":
+    n = 2
+    if sys.argv[1:]:
+        BUGS = [b for b in BUGS if any(w in b[4] for w in sys.argv[1:])]
+    dirs = []
+    for k in range(n):
+        d = WORK / str(k)
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.copytree(SRC, d, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+        dirs.append(d)
+    with ThreadPoolExecutor(n) as ex:
+        res = sum(ex.map(run, dirs, [BUGS[k::n] for k in range(n)]), [])
+    print(sum(r[0] == "CAUGHT" for r in res), "of", len(res), "caught")
+    shutil.rmtree(WORK)
+    sys.exit(any(r[0] != "CAUGHT" for r in res))

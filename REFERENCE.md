@@ -5,6 +5,7 @@ x86-64 assembly with contracts. The tool checks every instruction and adds none.
 ```text
 tenon fmt FILE                          fix the spelling; run it before check
 tenon check FILE                        done when it prints "ok":true, with every block at L2
+tenon build FILE OUT                    once it is ok: prove it with two solvers, write OUT.s and OUT.h for C
 tenon run FILE BLOCK --trace n=2 buf=0x0102   step through a block, also one that fails
 tenon known FILE LINE                   what is known just before a line
 ```
@@ -57,6 +58,7 @@ loop @next
 - `forall x in A..B: EXPR` covers `A <= x < B`. It starts a line or follows `=>` or another `forall ..:`, never `&&`, `||` or `!`.
 - Operators `=> || && ! == != < <= > >= + - *`, constant `MAX` = 2^64 - 1, element `d[i]` now, `old d[i]` on entry. `old` works only on `&mut` regions.
 - All values are unsigned 64-bit. **Nothing may wrap or index outside a region, for any input,** else `C-UNDEF`. The left side of `=>` and `&&` protects the right side, and each line may rely on those above it. So write `n > 0 && d[n - 1] == 0`, and `give r <= n` before `forall i in 0..r: ...`.
+- A region is at most 2^56 bytes, so its length plus 1 never wraps and an index is never `MAX`.
 - Register names are allowed only in `inv` and `dec`, for registers that hold a number.
 
 ## Body
