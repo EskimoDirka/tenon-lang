@@ -1062,3 +1062,10 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Options:** (a) let such facts count for L0; (b) explain it in SPEC.md only; (c) ask the solver once more with all facts and say so in the message. (c): (a) would let safety rest on contracts that may be only tested, and (b) is read only by those who know what to look for.
 - This changes a message about a claim that has already failed, never an answer. It is one question with a short budget per refused line, and none in the search for repairs.
 - The same block showed that one claim about a whole region after two calls ran out of budget, and the same claim in parts (`0..a`, `a..b`) did not. SPEC.md now says so at `E-UNKNOWN`.
+
+## D108. The issuer key leaves the temporary machines
+
+- **Why:** three issuer keys in a row were lost, because the machines that held them are reset without notice. Each loss needs a new line in `programs/tenon.trust`, a merge past a check that fails on purpose, and new certificates for all agents.
+- **Options:** (a) a secret of GitHub Actions that certifies on request; (b) a key on Ron's own computer, used only in sessions that Ron allows; (c) go on and replace it after each loss. (a) lets anyone who may start a workflow certify a name, and (c) makes replacing the key a habit, which is the change that deserves the most attention. Ron chose (b).
+- **What stays the same:** the key never leaves that computer, old signatures stay valid, and new ones need a certificate from the last line of `tenon.trust`.
+- **The price:** a new agent can only sign after Ron has allowed one session.
