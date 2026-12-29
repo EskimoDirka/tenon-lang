@@ -3,6 +3,7 @@
 //!
 //! TRUSTED. The assembler only wraps the bytes; it chooses nothing. The
 //! calling convention is the System V one for x86-64.
+use crate::contract::{points_into, regions};
 use crate::encode::Placed;
 use crate::syntax::*;
 
@@ -28,14 +29,18 @@ pub fn prototype(b: &Block) -> Result<String, String> {
     if C_CALLS.contains(&b.name.as_str()) {
         return Err(format!("C compilers call `{}` on their own and expect their library's", b.name));
     }
+    let rs = regions(b);
     let used: Vec<u8> = b.ins.iter().map(|x| x.reg.0).collect();
     let order = ARGS.get(..used.len()).filter(|a| a.iter().all(|r| used.contains(r)));
     let Some(order) = order else {
         return Err("C passes arguments in rdi, rsi, rdx, rcx, r8, r9, in this order and without gaps".into());
     };
+    let pointer = |t: &Ty| format!("uint{}_t *", 8 * points_into(&rs, t).map_or(1, |k| rs[k].elem));
     let ret = match &b.outs[..] {
-        [] => "void".into(),
-        [o] if o.reg.0 == crate::model::RAX => format!("uint{}_t", o.reg.1),
+        [] => "void ".into(),
+        // Without `const`, as `strchr` does: whether C may write there is up to C.
+        [o] if o.reg.0 == crate::model::RAX && matches!(o.ty, Ty::Ptr(_)) => pointer(&o.ty),
+        [o] if o.reg.0 == crate::model::RAX => format!("uint{}_t ", o.reg.1),
         _ => return Err("C takes one result, in rax".into()),
     };
     if let Some(r) = b.clobber.iter().find(|r| KEPT.contains(r)) {
@@ -46,12 +51,17 @@ pub fn prototype(b: &Block) -> Result<String, String> {
         let name = if C_WORDS.contains(&x.name.as_str()) { format!("{}_", x.name) } else { x.name.clone() };
         match &x.ty {
             Ty::Int(w) => format!("uint{w}_t {name}"),
-            Ty::Region { mutable: true, elem, .. } => format!("uint{}_t *restrict {name}", 8 * elem),
+            Ty::Region { mutable: true, elem, .. } => {
+                // Another argument may lead into the same region.
+                let shared = b.ins.iter().any(|y| y.ty == Ty::Ptr(x.name.clone()));
+                format!("uint{}_t *{}{name}", 8 * elem, if shared { "" } else { "restrict " })
+            }
             Ty::Region { elem, .. } => format!("const uint{}_t *{name}", 8 * elem),
+            Ty::Ptr(_) => format!("const {}{name}", pointer(&x.ty)),
         }
     };
     let args: Vec<String> = order.iter().map(arg).collect();
-    Ok(format!("{ret} {}({});", b.name, if args.is_empty() { "void".into() } else { args.join(", ") }))
+    Ok(format!("{ret}{}({});", b.name, if args.is_empty() { "void".into() } else { args.join(", ") }))
 }
 
 /// Every block, in the order of the file and with nothing in between.
