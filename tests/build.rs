@@ -194,6 +194,13 @@ fn c_callers_can_be_checked() {
             ("three, 0", "exists i in 0..n: a[i] == 3"),
             ("up, 4", "n > 1 => forall i in 1..n: forall j in i..n: a[i] >= a[j]"),
         ]),
+        // Nor are names that the checks use themselves.
+        ("in rdi = tenon_end_0: &[u8; n] / in rsi = n: u64 / need exists tenon_met in 0..n: tenon_end_0[tenon_met] == 3 && tenon_met == 0", vec!["three, 3"], vec![
+            ("up + 1, 3", "exists tenon_met in 0..n"),
+        ]),
+        ("in rdi = int: &[u8; uint64_t] / in rsi = uint64_t: u64 / in rdx = int_: u64 / need forall UINT64_MAX in 0..uint64_t: int[UINT64_MAX] != int_", vec!["three, 3, 2"], vec![
+            ("three, 3, 1", "forall UINT64_MAX in 0..uint64_t"),
+        ]),
         ("in rdi = x: u64 / in rsi = y: u64 / need y != 0 && x ÷ y == 3 && x % y == 1 / need (if y > 2 then x >> 1 else (x & 1) | (6 ^ 1)) == 5 / need !(x * 2 == 22) / need x + 1 <= MAX", vec!["10, 3"], vec![
             ("10, 0", "y != 0 && x / y == 3 && x % y == 1"),
             ("7, 2", "(if y > 2 then x >> 1 else"),
@@ -247,10 +254,10 @@ int main(void) {{
     let o = Command::new(&exe).output().unwrap();
     assert_eq!(text(&o.stdout), "all right\n");
     // By default the program ends, and says why.
-    let main = d.put("one.c", "#define TENON_CHECK\n#include \"f.h\"\nint main(void) { f7(10, 0); return 0; }\n");
+    let main = d.put("one.c", "#define TENON_CHECK\n#include \"f.h\"\nint main(void) { f9(10, 0); return 0; }\n");
     run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-o"]).arg(&exe).arg(&main).arg(&stubs));
     let o = Command::new(&exe).output().unwrap();
-    assert!(!o.status.success() && text(&o.stderr) == "f7: the caller breaks `y != 0 && x / y == 3 && x % y == 1`\n", "{}", text(&o.stderr));
+    assert!(!o.status.success() && text(&o.stderr) == "f9: the caller breaks `y != 0 && x / y == 3 && x % y == 1`\n", "{}", text(&o.stderr));
 }
 
 /// Which blocks C can call, by header.

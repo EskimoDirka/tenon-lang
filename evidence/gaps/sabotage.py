@@ -25,6 +25,7 @@ REP = ["--test", "rep"]
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
+    ("src/cabi.rs", " || n.starts_with(\"tenon_\")", "", ["--test", "build", "--", "checked"], "a name of the contract hides a variable of the C checks"),
     ("src/check.rs", "if o.d.msg.contains(\"exists \") {", "if false {", SOME, "a true `exists` that nothing names is called false"),
     ("src/check.rs", "o.l0 && step && helps && sv", "false && step && helps && sv", HINT, "a refused line does not name memory as the reason"),
     ("src/check.rs", "step && helps && sv.proved_by_all(&o.facts, &o.goal, &o.cands)", "step && helps", HINT, "memory is blamed for every refused line"),

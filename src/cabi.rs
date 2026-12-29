@@ -21,8 +21,12 @@ const C_WORDS: [&str; 45] = [
 /// place in the whole C program, under a contract that the compiler does not know.
 const C_CALLS: [&str; 6] = ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"];
 
+/// The name in C. An added `_` keeps it apart from words of C, what the header uses and its own
+/// variables, which start with `tenon_` and do not end in `_`. No two names become the same one.
 fn c_name(n: &str) -> String {
-    if C_WORDS.contains(&n) { format!("{n}_") } else { n.into() }
+    let used = ["UINT64_C", "UINT64_MAX", "TENON_FAIL"];
+    let word = n.trim_end_matches('_');
+    if C_WORDS.contains(&word) || used.contains(&word) || word.ends_with("_t") || n.starts_with("tenon_") { format!("{n}_") } else { n.into() }
 }
 
 /// The C declaration of a block, or why C cannot call it.
@@ -169,10 +173,11 @@ impl Values<'_> {
             Expr::Implies(a, b) => format!("if ({}) {{ {} }}", self.expr(a)?, self.line(b, bad)?),
             Expr::Forall { some, var, lo, hi, body } => {
                 let (lo, hi, v) = (self.expr(lo)?, self.expr(hi)?, c_name(var));
+                let end = format!("tenon_end_{}", self.vars.len());
                 self.vars.push(var.clone());
                 let inner = if *some { self.expr(body) } else { self.line(body, bad) };
                 self.vars.pop();
-                let each = format!("for (uint64_t {v} = {lo}, tenon_end_{var} = {hi}; {v} < tenon_end_{var}; {v}++)");
+                let each = format!("for (uint64_t {v} = {lo}, {end} = {hi}; {v} < {end}; {v}++)");
                 match (some, inner?) {
                     (false, s) => format!("{each} {{ {s} }}"),
                     (true, s) => format!("{{ int tenon_met = 0; {each} if ({s}) {{ tenon_met = 1; break; }} if (!tenon_met) {bad}; }}"),
