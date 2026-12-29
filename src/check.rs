@@ -262,7 +262,7 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
         let e = symex::entry(b);
         match &flow {
             _ if k == 0 => {
-                let (c, found) = contract_checks(b, &e, &inputs.small, &mut sv);
+                let (c, found) = contract_checks(b, &e, &inputs.all, &mut sv);
                 (part.contract, part.found) = (c, found.into_iter().map(|p| (0, true, p)).collect());
             }
             Ok(f) => match symex::run(b, f, &e) {
@@ -510,7 +510,7 @@ fn run_model(b: &Block, flow: &Flow, model: &[(String, u64)], d: &Diag) -> Optio
 
 // ---- contract checks, SPEC section 7 ----
 
-fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&'static str, Vec<Problem>) {
+fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (&'static str, Vec<Problem>) {
     let first = b.need.first().map_or(b.line, |c| c.line);
     // 2. Defined, for `need`. First, so the next check reads them as written.
     let mut undefined = vec![];
@@ -543,7 +543,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
             let d = Diag::new("C-VACUOUS", first, "no input satisfies every `need` line");
             return ("vacuous", vec![d.into()]);
         }
-        Verdict::Refuted(_) if !quantified || !small.is_empty() => {}
+        Verdict::Refuted(_) if !quantified || !inputs.is_empty() => {}
         _ => {
             let d = Diag::new("E-UNKNOWN", first, "could not find an input that satisfies every `need` line");
             return ("unknown", vec![d.into()]);

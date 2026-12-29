@@ -87,11 +87,17 @@ pub fn allowed(b: &Block, rs: &[Region], i: &Input) -> Option<()> {
     (pointers_fit(b, rs, &i.ints) && b.need.iter().all(|c| w.truth(&c.e) == Ok(true))).then_some(())
 }
 
+/// The `style` of fresh memory: every byte is 0. Chance would not find that.
+const ZERO: u64 = u64::MAX;
+
 /// Memory for given integers, or none if a region would be too large.
 pub fn fill(rs: &[Region], ints: &[(String, u64)], rng: &mut Rng, style: u64) -> Option<Vec<Vec<u8>>> {
     rs.iter()
         .map(|r| {
             let n = byte_len(r, ints)?;
+            if style == ZERO {
+                return Some(vec![0; n]);
+            }
             let mut m: Vec<u8> = (0..n).map(|_| if style % 2 == 0 { rng.next() % 4 } else { rng.next() % 256 } as u8).collect();
             // Wide elements are often lengths and positions, so most are small or equal to an input.
             for e in m.chunks_mut(r.elem as usize).filter(|e| style % 2 == 0 && e.len() > 1) {
@@ -126,10 +132,14 @@ pub fn small_inputs(b: &Block) -> Vec<Input> {
     };
     picks.sort_by_key(|p| p.iter().sum::<u64>());
     let mut out = vec![];
-    for p in picks {
-        let ints: Vec<(String, u64)> = names.iter().zip(&p).map(|(n, v)| (n.0.to_string(), low(*v, n.1))).collect();
+    let used = if k == 0 { 60 } else { 3 };
+    for (p, zero) in picks.iter().map(|p| (p, false)).chain(picks.iter().map(|p| (p, true))) {
+        if zero && !out.is_empty() {
+            break;
+        }
+        let ints: Vec<(String, u64)> = names.iter().zip(p).map(|(n, v)| (n.0.to_string(), low(*v, n.1))).collect();
         // Without numbers among the inputs, only the contents of memory can differ.
-        for style in 0..if k == 0 { 60 } else { 3 } {
+        for style in if zero { ZERO..=ZERO } else { 0..=used - 1 } {
             let Some(mem) = fill(&rs, &ints, &mut rng, style) else { continue };
             let i = Input { ints: ints.clone(), mem };
             if !out.contains(&i) && allowed(b, &rs, &i).is_some() {
@@ -175,8 +185,10 @@ pub fn generated(b: &Block, seed: u64, want: usize) -> Vec<Input> {
     let turns = turning_points(b);
     let mut rng = Rng(seed);
     let mut out: Vec<Input> = vec![];
-    for t in 0..want as u64 * 10 {
-        if out.len() == want {
+    let tries = want as u64 * 10;
+    for t in 0..2 * tries {
+        let zero = t >= tries;
+        if out.len() == want || t == tries && !out.is_empty() {
             break;
         }
         let mut ints: Vec<(String, u64)> = vec![];
@@ -200,7 +212,7 @@ pub fn generated(b: &Block, seed: u64, want: usize) -> Vec<Input> {
             };
             ints.push((x.name.clone(), low(v, w)));
         }
-        let Some(mem) = fill(&rs, &ints, &mut rng, t) else { continue };
+        let Some(mem) = fill(&rs, &ints, &mut rng, if zero { ZERO } else { t }) else { continue };
         let i = Input { ints, mem };
         if cheap(&i) && !out.contains(&i) && allowed(b, &rs, &i).is_some() {
             out.push(i);

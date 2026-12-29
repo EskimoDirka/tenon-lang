@@ -892,4 +892,5 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **What it does not notice** (`GAPS.md`): a pointer kept until its block was handed out again. And code that writes the allocator's records itself can make the line true.
 - **Cost for everyday Tenon:** none without an allocator. The short reference grew by half a sentence, the rest is in `tenon help pointers`.
 - **Result** (tested): the arena and the pool are L2 with their lines, both solvers, 1.3 s for the file. Reading a block after `pool_free` is refused, with a run as example. Of 24 mistakes planted in this code the tests notice all.
+- **Fresh memory:** `need forall i in 0..n: map[i] == 0` was refused with `E-UNKNOWN`, because no input drawn by chance fits. If none does, inputs with memory full of zeros are tried now, and larger inputs count too (tested).
 - **Beside it:** the check that a contract allows one result only now uses a result that it has just shown to be fixed when it asks about the next. Without that, the contract of an allocator that finds the first free place ran out of steps (tested).
