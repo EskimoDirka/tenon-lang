@@ -40,6 +40,13 @@ WRONG = [
     ("tenon", "insert_sorted", "  jbe @put\n", "  jb @put\n", "tool"),
     ("tenon", "copy_line", "  cmp r8, 9\n", "  cmp r8, 10\n", "tool"),
     ("tenon", "three_fields", "  lea rsi, [r9 + 3]\n", "  lea rsi, [r9 + 2]\n", "tool"),
+    ("tenon", "split_time", "  give out[2] == secs % 60\n", "", "tool"),
+    ("tenon", "any_byte", "  give r == 1 => exists i in 0..n: buf[i] == v\n", "", "tool"),
+    ("tenon", "mul128", "  adc r11, 0\n", "", "tool"),
+    ("tenon", "join", "  mov rdx, r8\n  mov rcx, r9\n  call put\n", "", "tool"),
+    ("tenon", "two_pieces", "  mov r10, rax\n  call arena_alloc\n  test rax, rax\n  je @no\n", "  mov r10, rax\n  call arena_alloc\n", "tool"),
+    ("tenon", "new_cell", "  lea rax, [rsi + rcx*8]\n", "  mov rax, rsi\n", "tool"),
+    ("tenon", "use_block", "  live heap[i]: i >> 3 < n && link[i >> 3] == MAX\n", "", "tool"),
     ("zero", "insert_sorted", "76 09 ", "72 09 ", "examples"),
     ("zero-proof", "take_slot", "c6 04 07 01", "c6 04 07 02", "tool"),
     ("zero-proof", "take_slot", "rank 07: n - reg(rax:u64)", "rank 07: n", "tool"),
@@ -83,9 +90,11 @@ WRONG += [
 
 
 def source(lang, name):
-    if lang in FORMS:
-        return FORMS[lang]((SOL / "tenon" / f"{name}.tn").read_text(), name)
-    return next((SOL / lang).glob(name + ".*")).read_text()
+    text = next((SOL / ("tenon" if lang in FORMS else lang)).glob(name + ".*")).read_text()
+    for block in LANGS["tenon"].library(TASKS[name]):  # a submission is without these
+        assert block in text
+        text = text.replace(block, "").rstrip("\n") + "\n"
+    return FORMS[lang](text, name) if lang in FORMS else text
 
 
 def judge(lang, task, text):

@@ -67,6 +67,8 @@ class Lang:
 
     def base(self, task):
         """The code to change, for a task that has some."""
+        if task.base == "broken":
+            return (HERE / f"broken/{task.id}.tn").read_text()
         return next((HERE / "solutions" / self.name).glob(task.base + ".*")).read_text()
 
     def judge(self, task, d):
@@ -118,12 +120,19 @@ class Tenon(Lang):
             else:
                 out.append(f"  in {reg if p.bits == 64 else LOW[reg]} = {p.name}: u{p.bits}")
         if task.ret:
-            out.append(f"  out rax = {task.ret}: u64")
+            out.append(f"  out rax = {task.ret}: " + (f"ptr {task.points}" if task.points else "u64"))
         return out, [f"  need {n}" for n in task.needs]
 
     def start(self, task):
         a, b = self.interface(task)
-        return "\n".join(a + (["  (your clobber and stack lines)"] + b if b else [])) + "\n"
+        lib = [t.split("\n{")[0] + "\n{ .. }\n" for t in self.library(task)]
+        more = "\nThese blocks stand behind yours in the file. Call them, but leave them out of what you submit:\n\n" + "\n".join(lib) if lib else ""
+        return "\n".join(a + (["  (your clobber and stack lines)"] + b if b else [])) + "\n" + more
+
+    def library(self, task):
+        """The text of the blocks that the task offers."""
+        texts = [(re.search(rf"^block {n}\n.*?^\}}\n", (ROOT / f).read_text(), re.S | re.M)[0]) for f, names in task.lib.items() for n in names]
+        return texts
 
     def reference(self):
         code, out = sh([TENON, "help"], ROOT)
@@ -154,6 +163,17 @@ class Tenon(Lang):
             return False, "the `in` and `out` lines must be the given ones"
         if [x.strip() for x in got[1]] != [x.strip() for x in needs]:
             return False, f"the `need` lines of `{task.id}` must be exactly the given ones ({len(needs)})"
+        lib = self.library(task)
+        names = [x.split("\n")[0][6:] for x in lib]
+        if twice := [n for n in names if re.search(rf"^block {n}$", text, re.M)]:
+            return False, f"leave out `{twice[0]}`; it stands behind your blocks already"
+        body = text[block.end() :].split("\n}")[0]
+        for name, most in task.calls.items():
+            made = [x for x in re.findall(r"^  call (\w+)$", body, re.M) if x == name or name == "own" and x not in names]
+            if len(made) < most:
+                return False, f"`{task.id}` must call " + (f"`{name}`" if name != "own" else "a block of your own") + (" twice" if most == 2 else "")
+        if lib:
+            (d / self.file).write_text(text.rstrip("\n") + "\n\n" + "\n".join(lib))
         code, out = sh([TENON, "check", self.file], d)
         return code == 0, out
 

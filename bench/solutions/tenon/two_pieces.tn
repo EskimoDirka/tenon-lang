@@ -1,0 +1,100 @@
+block two_pieces
+  in rdi = used: &mut [u64; 1]
+  in rsi = heap: &mut [u8; cap]
+  in rdx = cap: u64
+  in rcx = n: u64
+  out rax = r: u64
+  clobber r8, r9, r10, flags
+  stack 8
+  def u = used[0]
+  def a = u + 15 & 0xfffffffffffffff0
+  def one = u <= cap && n > 0 && a <= cap && n <= cap - a
+  def b = a + n + 15 & 0xfffffffffffffff0
+  def two = one && b <= cap && n <= cap - b
+  live heap[i]: i < used[0]
+  give r == (if two then 1 else 0)
+  give used[0] == (if two then b + n else if one then a + n else u)
+  give two => forall i in 0..n: heap[a + i] == 1
+  give two => forall i in 0..n: heap[b + i] == 2
+  give two => forall i in 0..a: heap[i] == old heap[i]
+  give two => forall i in a + n..b: heap[i] == old heap[i]
+  give two => forall i in b + n..cap: heap[i] == old heap[i]
+  give !two => forall i in 0..cap: heap[i] == old heap[i]
+{
+  call arena_alloc
+  test rax, rax
+  je @no
+  mov r10, rax
+  call arena_alloc
+  test rax, rax
+  je @no
+  mov r9d, 1
+  call fill
+  mov r10, rax
+  mov r9d, 2
+  call fill
+  mov eax, 1
+  ret
+@no:
+  xor eax, eax
+  ret
+}
+
+block fill
+  in r10 = p: &mut [u8; n]
+  in rcx = n: u64
+  in r9b = v: u8
+  clobber r8, flags
+  stack 0
+  give forall i in 0..n: p[i] == v
+{
+  xor r8d, r8d
+  test rcx, rcx
+  je @done
+loop @next
+  inv r8 < n
+  inv forall i in 0..r8: p[i] == v
+  dec n - r8
+  mov byte [r10 + r8], r9b
+  add r8, 1
+  cmp r8, rcx
+  jb @next
+@done:
+  ret
+}
+
+block arena_alloc
+  in rdi = used: &mut [u64; 1]
+  in rsi = heap: &[u8; cap]
+  in rdx = cap: u64
+  in rcx = n: u64
+  out rax = p: ptr heap
+  clobber r8, r9, flags
+  stack 0
+  def at = used[0] + 15 & 0xfffffffffffffff0
+  def ok = used[0] <= cap && n > 0 && at <= cap && n <= cap - at
+  live heap[i]: i < used[0]
+  give p == MAX || n <= cap - p
+  give ok => p == at && used[0] == at + n
+  give !ok => p == MAX && used[0] == old used[0]
+{
+  mov r8, qword [rdi]
+  cmp r8, rdx
+  ja @full
+  test rcx, rcx
+  je @full
+  add r8, 15
+  and r8, -16
+  mov r9, rdx
+  sub r9, r8
+  jb @full
+  cmp rcx, r9
+  ja @full
+  lea rax, [rsi + r8]
+  add r8, rcx
+  mov qword [rdi], r8
+  ret
+@full:
+  xor eax, eax
+  ret
+}
