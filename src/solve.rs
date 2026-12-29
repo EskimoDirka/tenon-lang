@@ -5,8 +5,9 @@ use crate::contract::Formula;
 use crate::symex::Fact;
 use crate::term::*;
 use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -83,14 +84,16 @@ pub struct Solver {
     pub remembered: usize,
 }
 
-fn find(name: &str, var: &str) -> String {
+fn find(name: &str, var: &str) -> Result<String, String> {
     let p = std::env::var(var).unwrap_or_else(|_| near(name));
-    full(&p).unwrap_or(p)
+    full(&p).ok_or_else(|| format!("cannot find `{p}` as a program; run tools/get-{name}.sh, or give its path in {var}"))
 }
 /// The full path of the file that would run under this name. The same name can mean
 /// another file later, or in another directory.
 fn full(name: &str) -> Option<String> {
-    let runs = |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0);
+    // SAFETY: the name ends in a zero byte and outlives the call.
+    let may = |p: &CString| unsafe { libc::faccessat(libc::AT_FDCWD, p.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0;
+    let runs = |p: &PathBuf| p.is_file() && CString::new(p.as_os_str().as_bytes()).is_ok_and(|p| may(&p));
     let at = if name.contains('/') {
         name.into()
     } else {
@@ -119,13 +122,13 @@ fn pinned(name: &str, path: &str, nth: usize, want: &str) -> Result<(), String> 
 
 impl Solver {
     pub fn new() -> Result<Solver, String> {
-        let path = find("z3", "TENON_Z3");
+        let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
         Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0 })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
-        let path = find("bitwuzla", "TENON_BITWUZLA");
+        let path = find("bitwuzla", "TENON_BITWUZLA")?;
         pinned("Bitwuzla", &path, 0, BITWUZLA_VERSION)?;
         Ok(Solver { second: Some(path), ..Solver::new()? })
     }
@@ -322,7 +325,10 @@ impl Solver {
     /// indexes in play, which can miss a proof but never invent one.
     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
         // By what was written first: after a copy, going by what was read asks about twice as many bytes.
-        if self.prove_written(facts, l0, goal, cands) || self.prove_cases(facts, l0, goal, cands) {
+        let written = self.prove_written(facts, l0, goal, cands);
+        // If one of those bytes fails, the bytes read cannot help. The values of `bsf` still could.
+        let more = written.is_none() || facts.iter().any(|f| f.small.is_some());
+        if written == Some(true) || more && self.prove_cases(facts, l0, goal, cands) {
             return Verdict::Proved;
         }
         self.prove_at(facts, l0, goal, cands, show, false)
@@ -362,10 +368,11 @@ impl Solver {
 
     /// A claim about every element, right after a run of bytes was written: ask
     /// for each written byte alone, then for all other places. The solver runs
-    /// out of its budget when it has to find these cases itself.
-    fn prove_written(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> bool {
+    /// out of its budget when it has to find these cases itself. `Some(false)` if one of the
+    /// written bytes fails, `None` if this way does not fit or does not decide the claim.
+    fn prove_written(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> Option<bool> {
         if goal.vars.len() != 1 {
-            return false;
+            return None;
         }
         let t = var(64);
         let g = goal.at(&[t]);
@@ -381,17 +388,17 @@ impl Solver {
         }
         at.sort_by_key(|j| base_plus(*j).1);
         if at.len() < 8 || !(1..at.len()).all(|k| at[k] == add(at[0], b64(k as u64))) {
-            return false;
+            return None;
         }
         if !at.iter().all(|j| self.prove_at(facts, l0, &goal.at(&[*j]), cands, &[], false) == Verdict::Proved) {
-            return false;
+            return Some(false);
         }
         // `at` is every number from at[0] to at[0] + len - 1, also past 2^64. So where
         // `inside` is false, `t` is none of them and each read sees the memory below.
         let inside = ult(sub(t, at[0]), b64(at.len() as u64));
         let mut below: HashMap<T, T> = read.iter().map(|(r, m, _)| (*r, sel(*m, t))).collect();
         let rest = Formula { vars: vec![t], m: disj(inside, subst(g.m, &mut below)), idx: g.idx };
-        self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved
+        (self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved).then_some(true)
     }
 
     /// `prove`, but a goal about numbers alone is first tried without the facts
