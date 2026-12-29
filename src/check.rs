@@ -376,7 +376,7 @@ fn tests_json(r: &Report, t: &Tests, blocks: &[Block]) -> J {
 }
 
 fn int_names(b: &Block) -> Vec<&str> {
-    b.ins.iter().filter(|x| matches!(x.ty, Ty::Int(_))).map(|x| x.name.as_str()).collect()
+    b.ins.iter().filter(|x| x.ty.number().is_some()).map(|x| x.name.as_str()).collect()
 }
 fn nums(kv: impl IntoIterator<Item = (String, u64)>) -> J {
     J::Obj(kv.into_iter().map(|(k, v)| (k, J::Num(v))).collect())
@@ -564,6 +564,10 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
     let mut facts = e.facts.clone();
     let mut later = vec![];
     for (names, now, first) in [(&na, &ma, true), (&nb, &mb, false)] {
+        // `ret` checks this at L0.
+        for (o, k) in b.outs.iter().filter_map(|o| Some((o, points_into(&e.regions, &o.ty)?))) {
+            facts.push(Fact::new(Formula::plain(pointer_fits(names[&o.name], len_term(&e.regions[k].len, &e.names)))));
+        }
         for c in &b.give {
             let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem, view: &[] };
             let (f, def) = cx.formula(&c.e);
@@ -790,7 +794,7 @@ fn edits(b: &Block) -> Vec<(Edit, Block)> {
 /// One or two edits after which the whole block passes. Headers are never touched.
 fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solver) -> Vec<Vec<Edit>> {
     const TRIES: usize = 12;
-    let body_codes = ["E-BOUNDS", "E-INV", "E-DEC", "E-GIVE", "E-CALL"];
+    let body_codes = ["E-BOUNDS", "E-NULL", "E-INV", "E-DEC", "E-GIVE", "E-CALL"];
     if r.contract != Some("strong") || !r.problems.iter().all(|p| body_codes.contains(&p.d.code)) {
         return vec![];
     }
@@ -1044,9 +1048,10 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     let timing = blocks.iter().any(|b| !b.secret.is_empty()).then_some("timing-independent-of-values");
     // The C ABI promises it. Only `rep` looks at it.
     let up = blocks.iter().any(|b| b.body.iter().any(|i| matches!(i.kind, Kind::Rep { .. }))).then_some("direction-flag-clear");
+    let null = blocks.iter().any(|b| b.ins.iter().chain(&b.outs).any(|x| matches!(x.ty, Ty::Ptr(_)))).then_some("no-region-holds-address-0");
     let served = sv.is_served().then_some("tenon-serve");
     kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(served).chain([headers]).map(s).collect())));
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(null).chain(served).chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));
     }

@@ -271,6 +271,10 @@ pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Op
         let mut attempt = |outs: &[(String, u64)], mem: &[Vec<u8>]| {
             let get = |n: &str| i.ints.iter().chain(outs).find(|x| x.0 == n).map(|x| x.1);
             let w = World { b, regions: &rs, ints: &get, reg: &|_| None, now: mem, entry: &i.mem, seqs };
+            // No code can return such a pointer.
+            if !pointers_fit(b, &rs, &[&i.ints[..], outs].concat()) {
+                return;
+            }
             let seen: Vec<_> = b.give.iter().map(|c| w.truth(&c.e)).collect();
             let ok = seen.iter().all(|t| *t == Ok(true));
             if !ok && seen.iter().all(|t| matches!(t, Ok(true) | Err(NoValue::TooLong))) {

@@ -147,6 +147,7 @@ fn way(e: &Entry, known: &crate::flow::Kinds, st: &State, tx: &mut Text) -> J {
             Some(0) => format!("&{}", e.regions[*r].name),
             _ => format!("&{} + {}", e.regions[*r].name, tx.sub(*off)),
         },
+        (Val::Near(r, null, off), _) => format!("null if {}, else &{} + {}", tx.go(*null).0, e.regions[*r].name, tx.sub(*off)),
     };
     let mut regs = vec![];
     for r in LISTED {

@@ -675,6 +675,7 @@ fn spec_examples() {
         ("copy_over", Some("E-BOUNDS")),
         ("read_msg_trusting", Some("E-CALL")),
         ("find_byte", None), // with vectors
+        ("arena_alloc", None), // and a block that uses it
     ];
     assert_eq!(programs.len(), want.len());
     for (p, (name, code)) in programs.iter().zip(want) {

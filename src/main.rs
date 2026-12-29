@@ -522,9 +522,10 @@ fn run(file: &str, block: &str, args: &[&str]) {
             kv.push(("signal", J::Num(n as u64)));
             false
         }
-        Outcome::Ret { after, mem, .. } => {
+        Outcome::Ret { before, after, mem } => {
+            let out = |o: &Bind| native::output(&b, &before, &after, o);
             let outs = b.outs.iter().map(|o| {
-                (o.name.clone(), J::Num(after.r[o.reg.0 as usize] & tenon::term::mask(o.reg.1)))
+                (o.name.clone(), out(o).map_or(J::Null, J::Num))
             });
             kv.push(("out", J::Obj(outs.collect())));
             let m = rs.iter().zip(&mem).filter(|x| x.0.mutable).map(|(r, m)| (r.name.clone(), s(hex(m))));
@@ -535,7 +536,7 @@ fn run(file: &str, block: &str, args: &[&str]) {
                 Some(Ok(d)) => {
                     let outs = d.outs.iter().zip(&b.outs);
                     d.mem == mem
-                        && outs.into_iter().all(|(x, o)| x.1 == after.r[o.reg.0 as usize] & tenon::term::mask(o.reg.1))
+                        && outs.into_iter().all(|(x, o)| Some(x.1) == out(o))
                 }
                 // Too large to interpret: say nothing rather than guess.
                 None => {

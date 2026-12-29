@@ -7,7 +7,7 @@ Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree,
 Tenon is assembly for x86-64 with contracts. You write real instructions. The tool checks them and never adds, removes, reorders or replaces one.
 
 ```text
-tenon help [SECTION|vectors|CODE]       the short reference (REFERENCE.md), a section of this file, or an error code, as plain text
+tenon help [SECTION|vectors|pointers|CODE]   the short reference (REFERENCE.md), a section of this file, or an error code, as plain text
 tenon fmt FILE                          give the file its canonical spelling (section 9)
 tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
 tenon serve [--stop]                    remember solver answers in the background, or stop doing so
@@ -111,10 +111,12 @@ A **region** is a range of bytes this block may touch. Regions come only from po
 - Address forms: `[base]`, `[base + d]`, `[base + index]`, `[base + index*s + d]`, with `s` 2, 4 or 8. `base` is a pointer and comes first, `index` a 64-bit integer, `d` a number from 1 to 2^31 - 1.
 - Always write the size: `byte`, `word`, `dword`, `qword`.
 - **Bounds rule.** An access of `s` bytes at offset `off` in a region of `B` bytes is legal only if `s <= B` and `off <= B - s`. This is proved for every input. There is no hidden run-time check.
-- A pointer cannot be named in a contract line, compared, stored to memory, returned, or made from an integer. A `u64` loaded from memory is an integer, not a pointer.
+- The register of a region cannot be named in a contract line, compared, stored to memory, or made from an integer. A `u64` loaded from memory is an integer, not a pointer.
 - An empty region (`len` 0) allows no access; its pointer may hold any value.
 
 - A region is at most 2^56 bytes long, which is more than an x86-64 program can address. So `n + 1` cannot overflow when `n` is the length of a region, and an index is never `MAX`. A number that is no length has no such limit. The report lists this under `assumed`.
+
+A block can also return a pointer into one of its regions, or take one back: section 15.
 
 Callers guarantee that a region is mapped, does not wrap around the address space, and is not changed by anyone else during the call.
 
@@ -234,12 +236,13 @@ Checks 1 to 4 cannot tell that a strong contract asks for the wrong thing. Only 
 - each `in` register of the callee holds what its type asks for: a pointer for a region (else `E-PTR`), a known value (else `E-JUNK`);
 - each region passed fits: offset plus length stays inside the caller's region, counted in bytes, so 8 elements of `[u8; 8]` may be passed as `[u64; 1]`. An empty region may point anywhere;
 - a `&mut` region comes from a `&mut` region (else `E-WRITE`) and shares no byte with any other region passed;
+- a `ptr` of the callee leads into the region that the callee gets under that name, to the start of an element (else `E-CALL`; another region or a number is `E-PTR`), or is null;
 - the callee's `need` lines hold, with its names standing for the values passed;
 - the callee exists and does not lead back to this block. Recursion is not allowed.
 
 A failure without a code above is `E-CALL`. Afterwards:
 
-- the callee's `out` registers and `give` lines are known. Its `old d[i]` means just before this call;
+- the callee's `out` registers and `give` lines are known. A `ptr` it returns leads into your region, at the place where the part you passed begins plus `p` elements. The callee's `old d[i]` means just before this call;
 - its `clobber` registers are junk and the flags are unknown, even if it does not list `flags`. Its other registers are as before;
 - the bytes passed as `&mut` are known only through its `give` lines. All other memory is unchanged: say nothing about it.
 
@@ -250,6 +253,8 @@ A callee's `clobber` registers and `flags` belong in the caller's `clobber`, unl
 ### Calls from C
 
 `tenon build prog.tn out` writes `out.s` and `out.h`, only if every block is L2 with both solvers; otherwise it removes older ones. `out.s` holds the exact bytes of `tenon list`, block after block; assemble it with `cc -c out.s`. `out.h` holds the C declarations, each with the block's header as a comment. **C does not check that header.** The caller must keep every `need`, pass regions as long as it says, and let no `&mut` region share a byte with another.
+
+A `ptr` is a C pointer, `NULL` for null. A result has no `const`, as with `strchr`, even if the region is `&`.
 
 C can call a block whose inputs are in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, in this order and without gaps, with at most one `out`, in `rax`, and without `rbx`, `rbp` or `r12` to `r15` in `clobber`. The names `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp` and `strlen` are not exported, because C compilers call them on their own. Any other name replaces a function of the same name in a C library, as in C itself. `exports` lists every block with its declaration in `c`, or `null` and the reason in `why`. The other blocks are still there for blocks that call them.
 
@@ -309,10 +314,11 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-CANON` | valid, but not the canonical spelling | run `tenon fmt FILE` |
 | `E-INSTR` | instruction or form not in section 4 | rewrite with listed ones |
 | `E-JUNK` `E-FLAG` | reads an unknown register or flag, or `bsf` of a number that can be 0 | set it first, or save it before the `call` |
-| `E-PTR` | pointer used in a way section 3 forbids | keep pointers in registers |
+| `E-PTR` | pointer used in a way section 3 or 15 forbids | keep pointers in registers |
 | `E-BOUNDS` | access may leave its region | fix the compare, or add an `inv` |
 | `E-WRITE` | write to a `&` region, or passes one as `&mut` | write elsewhere |
-| `E-CLOBBER` `E-STACK` `E-OUT` | header does not match what the body does, or `push` and `pop` do not pair up | save the register, or propose a header change |
+| `E-NULL` | a pointer that can be null is used or moved | `test rax, rax` and `je` first |
+| `E-CLOBBER` `E-STACK` `E-OUT` | header does not match what the body does, a `ptr` result leads to no element, or `push` and `pop` do not pair up | save the register, check the size first, or propose a header change |
 | `E-FLOW` | jump breaks section 5 | use `loop` for backward jumps |
 | `E-INV` | `inv` false on entry or after a pass | the report says which |
 | `E-SECRET` | a jump, address or call argument depends on a `secret` | compute both results and choose with `cmov` |
@@ -493,7 +499,7 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory, linked structures, allocation and ownership transfer (so no allocators yet), trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
+Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole, trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
 
 ## 14. Vectors
 
@@ -566,3 +572,87 @@ loop @next
   ret
 }
 ```
+
+## 15. Pointers into a region
+
+`ptr NAME` is the type of a pointer that a block returns or takes back: `out rax = p: ptr heap`, `in r9 = p: ptr heap`. `NAME` is a region of the same header. The register holds an address or 0, which is null.
+
+- In contract lines `p` is a number: the index of the element that it leads to, or `MAX` for null. So `heap[p]` is that element. That `p` is `MAX` or below the region's length holds by itself; no `need` or `give` has to say so.
+- **It may be null.** Before you use it as an address, move it with `add`, `sub` or `lea`, or pass it as a region, it must be shown not to be null, else `E-NULL`. Write `test rax, rax` and `je @none`, or rely on a `give` that rules `MAX` out. Of the flags, that `test` sets only `zf`.
+- At `ret`, an `out` of this type is 0 or leads to the first byte of an element inside the region, else `E-OUT`. The end of the region is no element. Give null a `ret` of its own: a register that holds a pointer on one way to a label and 0 on the other is junk there.
+- `sub rcx, rdi` with two pointers into the same region gives their distance in bytes, as a number. The flags are then unknown.
+- A pointer into a region that you got as `&` may only be read through. It gives the right to nothing that the region itself does not allow, and nothing ends that right: that a block gave a piece of memory back is a matter for contracts.
+- It cannot be `secret`. No region holds address 0; the report then lists `no-region-holds-address-0` under `assumed`.
+
+**An allocator, and a block that uses it.** Both are L2. `arena_alloc` cuts `n` bytes off the unused end of `heap`, at a multiple of 16, or returns null. It takes `heap` as `&`, so its callers know that it changes nothing there. That the two pieces of `two` do not overlap follows from `used`, which the first call moved. `programs/alloc.tn` also has a pool of 64-byte blocks with `pool_alloc` and `pool_free`.
+
+```tenon
+block arena_alloc
+  in rdi = used: &mut [u64; 1]
+  in rsi = heap: &[u8; cap]
+  in rdx = cap: u64
+  in rcx = n: u64
+  out rax = p: ptr heap
+  clobber r8, r9, flags
+  stack 0
+  def at = used[0] + 15 & 0xfffffffffffffff0
+  def ok = used[0] <= cap && n > 0 && at <= cap && n <= cap - at
+  give p == MAX || n <= cap - p
+  give ok => p == at && used[0] == at + n
+  give !ok => p == MAX && used[0] == old used[0]
+{
+  mov r8, qword [rdi]
+  cmp r8, rdx
+  ja @full
+  test rcx, rcx
+  je @full
+  add r8, 15
+  and r8, -16
+  mov r9, rdx
+  sub r9, r8
+  jb @full
+  cmp rcx, r9
+  ja @full
+  lea rax, [rsi + r8]
+  add r8, rcx
+  mov qword [rdi], r8
+  ret
+@full:
+  xor eax, eax
+  ret
+}
+
+block two
+  in rdi = used: &mut [u64; 1]
+  in rsi = heap: &mut [u8; cap]
+  in rdx = cap: u64
+  out rax = r: u64
+  clobber rcx, r8, r9, r10, flags
+  stack 8
+  need cap >= 100
+  need used[0] == 0
+  give r == 7
+  give used[0] == 26
+  give heap[9] == 7
+  give heap[25] == 9
+  give forall i in 0..cap: i != 9 && i != 25 => heap[i] == old heap[i]
+{
+  mov ecx, 10
+  call arena_alloc
+  test rax, rax
+  je @no
+  mov r10, rax
+  mov byte [r10 + 9], 7
+  call arena_alloc
+  test rax, rax
+  je @no
+  mov byte [rax + 9], 9
+  movzx eax, byte [r10 + 9]
+  ret
+@no:
+  mov eax, 7
+  ret
+}
+```
+
+**Rejected, `E-NULL`.** `two` without the second `test` and `je`: `[rax + 9]` can then be address 9.

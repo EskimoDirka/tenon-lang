@@ -2,7 +2,7 @@
 //! Used to confirm counterexamples and to cross-check accepted blocks.
 use crate::calls::regs_written;
 use crate::contract::*;
-use crate::flow::{target, Flow};
+use crate::flow::{followed, target, Flow};
 use crate::model::{self, Flags, Op};
 use crate::syntax::*;
 use crate::term::{as_bool, as_const, b64, bv, zx};
@@ -84,7 +84,7 @@ fn byte_len(r: &Region, ints: &[(String, u64)]) -> Option<usize> {
 pub fn allowed(b: &Block, rs: &[Region], i: &Input) -> Option<()> {
     let ints = |n: &str| i.ints.iter().find(|x| x.0 == n).map(|x| x.1);
     let w = World { b, regions: rs, ints: &ints, reg: &|_| None, now: &i.mem, entry: &i.mem, seqs: &Default::default() };
-    b.need.iter().all(|c| w.truth(&c.e) == Ok(true)).then_some(())
+    (pointers_fit(b, rs, &i.ints) && b.need.iter().all(|c| w.truth(&c.e) == Ok(true))).then_some(())
 }
 
 /// Memory for given integers, or none if a region would be too large.
@@ -113,7 +113,7 @@ pub fn small_inputs(b: &Block) -> Vec<Input> {
     let names: Vec<(&str, u8)> = b
         .ins
         .iter()
-        .filter_map(|x| if let Ty::Int(w) = x.ty { Some((x.name.as_str(), w)) } else { None })
+        .filter_map(|x| Some((x.name.as_str(), x.ty.number()?)))
         .collect();
     let k = names.len() as u32;
     let mut rng = Rng(1);
@@ -180,12 +180,16 @@ pub fn generated(b: &Block, seed: u64, want: usize) -> Vec<Input> {
         }
         let mut ints: Vec<(String, u64)> = vec![];
         for x in &b.ins {
-            let Ty::Int(w) = x.ty else { continue };
+            let Some(w) = x.ty.number() else { continue };
             let len = rs.iter().any(|r| matches!(&r.len, Len::Name(n) if *n == x.name));
+            let ptr = matches!(x.ty, Ty::Ptr(_));
             let r = rng.next();
             let v = match r >> 32 & 7 {
                 // Equal values matter: a full buffer, two equal lengths.
                 0 | 1 if !ints.is_empty() => ints[r as usize % ints.len()].1,
+                2..=4 if ptr => u64::MAX,
+                // One that leads past the region is thrown away below.
+                _ if ptr => r % 40,
                 2..=6 if len => r % 40,
                 _ if len => r % 200,
                 2 | 3 => EDGE[r as usize % EDGE.len()],
@@ -223,12 +227,17 @@ pub fn run_traced(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Op
 fn launch(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Option<&mut Vec<Step>>, seqs: &Seqs) -> Option<Result<Done, Box<Fail>>> {
     let mut rng = Rng(input.mem.iter().map(|m| m.len() as u64).sum());
     let mut start: Regs = std::array::from_fn(|r| if r < 16 { V::Int(rng.next()) } else { V::Vec((rng.next() as u128) << 64 | rng.next() as u128) });
+    let rs = regions(b);
     let (mut p, mut n) = (0, 0);
     for x in &b.ins {
         let r = &mut start[x.reg.0 as usize];
         match (x.ty.clone(), *r) {
             (Ty::Int(w), V::Int(junk)) => {
                 *r = V::Int(junk & !crate::term::mask(w) | input.ints[n].1);
+                n += 1;
+            }
+            (Ty::Ptr(_), _) => {
+                *r = pointer(&rs, x, 0, input.ints[n].1);
                 n += 1;
             }
             _ => {
@@ -239,6 +248,20 @@ fn launch(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Option<&mu
     }
     let mut fuel = 20_000 + 64 * input.mem.iter().map(|m| m.len()).sum::<usize>();
     enter(b, flow, input, start, proofs, &mut fuel, trace, seqs)
+}
+
+/// What the register of a `ptr` name holds, if its region starts at byte `from`.
+fn pointer(rs: &[Region], x: &Bind, from: u64, v: u64) -> V {
+    let k = points_into(rs, &x.ty).expect("`resolve` finds the region");
+    if v == u64::MAX {
+        V::Int(0)
+    } else {
+        V::Ptr(k, from + v * rs[k].elem as u64)
+    }
+}
+/// The index of the element at `off`, in a region of `bytes` bytes.
+fn element(off: u64, elem: u8, bytes: u64) -> Option<u64> {
+    (off < bytes && off % elem as u64 == 0).then(|| off / elem as u64)
 }
 
 /// Run `b` from these registers. Calls share the step budget of their caller.
@@ -257,7 +280,7 @@ fn enter(
     let mut active: Vec<(usize, u64)> = vec![];
     let mut i = 0;
     let fail = |m: &Machine, code: &'static str, line, access, place: Option<String>| {
-        let l0 = ["E-BOUNDS", "E-CLOBBER", "E-JUNK"].contains(&code);
+        let l0 = ["E-BOUNDS", "E-CLOBBER", "E-JUNK", "E-NULL", "E-OUT"].contains(&code);
         Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, place, callee: None })))
     };
     while *fuel > 0 {
@@ -266,6 +289,9 @@ fn enter(
         active.retain(|a| a.0 <= i && i <= flow.loops[a.0].as_ref().unwrap().end);
         let was = trace.is_some().then(|| (m.regs, m.flags, m.mem.clone()));
         let mut next = i + 1;
+        if followed(&flow.at[i], &b.body[i].kind, &flow.callees).iter().any(|r| m.regs[*r as usize] == V::Int(0)) {
+            return fail(&m, "E-NULL", line, None, Some(String::new()));
+        }
         match &b.body[i].kind {
             Kind::Label(_) => {}
             Kind::Jmp(l) => next = target(b, l)?,
@@ -330,8 +356,20 @@ fn enter(
                         return fail(&m, "E-CLOBBER", first?.line, None, None);
                     }
                 }
-                let outs: Option<Vec<_>> = b.outs.iter().map(|o| Some((o.name.clone(), m.int(o.reg)?))).collect();
-                let outs = outs?;
+                let mut outs = vec![];
+                for o in &b.outs {
+                    let v = match (points_into(&rs, &o.ty), m.regs[o.reg.0 as usize]) {
+                        (None, _) => m.int(o.reg)?,
+                        (Some(_), V::Int(0)) => u64::MAX,
+                        (Some(k), at) => {
+                            let bytes = m.mem[k].len() as u64;
+                            let it = if let V::Ptr(p, off) = at { element(off, rs[k].elem, bytes).filter(|_| p == k) } else { None };
+                            let Some(v) = it else { return fail(&m, "E-OUT", o.line, None, Some(format!(" on line {line}"))) };
+                            v
+                        }
+                    };
+                    outs.push((o.name.clone(), v));
+                }
                 let ints = |n: &str| input.ints.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
                 let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &m.mem, entry: &input.mem, seqs };
                 let mut skipped = m.skipped;
@@ -432,6 +470,8 @@ impl Machine {
         for x in &c.ins {
             match self.regs[x.reg.0 as usize] {
                 V::Ptr(r, off) if matches!(x.ty, Ty::Region { .. }) => at.push((r, off)),
+                // Below, once the regions are known.
+                _ if matches!(x.ty, Ty::Ptr(_)) => ints.push((x.name.clone(), u64::MAX)),
                 _ => ints.push((x.name.clone(), self.int(x.reg)?)),
             }
         }
@@ -457,6 +497,12 @@ impl Machine {
                 }
             }
         }
+        for x in &c.ins {
+            let (Some(k), V::Ptr(p, off)) = (points_into(&rs, &x.ty), self.regs[x.reg.0 as usize]) else { continue };
+            let rel = element(off.wrapping_sub(at[k].1), rs[k].elem, parts[k].len() as u64).filter(|_| p == at[k].0);
+            let Some(v) = rel else { return fail(true) };
+            ints.iter_mut().find(|i| i.0 == x.name)?.1 = v;
+        }
         let mem: Vec<Vec<u8>> = at.iter().zip(&parts).map(|((p, _), r)| self.mem[*p][r.clone()].to_vec()).collect();
         let input = Input { ints, mem };
         let mut skipped = false;
@@ -473,6 +519,9 @@ impl Machine {
         let mut start = self.regs.map(|v| if let V::Ptr(..) = v { V::Int(JUNK) } else { v });
         let pointers = c.ins.iter().filter(|x| matches!(x.ty, Ty::Region { .. }));
         pointers.enumerate().for_each(|(k, x)| start[x.reg.0 as usize] = V::Ptr(k, 0));
+        for x in c.ins.iter().filter(|x| matches!(x.ty, Ty::Ptr(_))) {
+            start[x.reg.0 as usize] = pointer(&rs, x, 0, get(&x.name)?);
+        }
         let inner = |f: Box<Fail>| {
             let callee = Some((name.to_string(), f));
             Some(Err(Box::new(Fail { code: "", line: 0, regs: self.regs, access: None, l0: false, place: None, callee })))
@@ -491,6 +540,8 @@ impl Machine {
         }
         for r in c.clobber.iter().copied().chain(c.outs.iter().map(|o| o.reg.0)) {
             self.regs[r as usize] = match d.regs[r as usize] {
+                // `flow` lets nobody look at a pointer that is not an output.
+                V::Ptr(k, off) if c.outs.iter().any(|o| o.reg.0 == r) => V::Ptr(at[k].0, at[k].1.wrapping_add(off)),
                 V::Ptr(..) => V::Int(JUNK),
                 v => v,
             };
@@ -555,6 +606,19 @@ impl Machine {
 
     pub fn step(&mut self, x: &Ins) -> Result<(), Bad> {
         let w = x.width();
+        if let (Op::Test, Opnd::Reg((r, 64)), true) = (x.op, x.dst, x.dst == x.src) {
+            if let V::Ptr(..) = self.regs[r as usize] {
+                self.flags = Flags { zf: Some(crate::term::bool(false)), ..Flags::default() };
+                return Ok(());
+            }
+        }
+        if let (Op::Sub, Opnd::Reg((d, 64)), Opnd::Reg((s, 64))) = (x.op, x.dst, x.src) {
+            if let (V::Ptr(_, a), V::Ptr(_, b)) = (self.regs[d as usize], self.regs[s as usize]) {
+                self.regs[d as usize] = V::Int(a.wrapping_sub(b));
+                self.flags = Flags::default();
+                return Ok(());
+            }
+        }
         if let (Opnd::Reg((d, 64)), true) = (x.dst, x.op.writes_dst()) {
             let d = d as usize;
             match (x.op, x.src, self.regs[d]) {
