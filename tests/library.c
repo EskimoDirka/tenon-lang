@@ -1,0 +1,53 @@
+/* Calls the library of fast routines and compares it with plain loops and with the C library.
+   Each buffer ends or starts right beside a page that may not be touched. */
+#define _DEFAULT_SOURCE
+#include "bytes.h"
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s (n = %zu, at = %zu)\n", __LINE__, #x, n, at); return 1; } } while (0)
+
+/* A page to use between two pages that stop the program. */
+static uint8_t *page(size_t size) {
+  uint8_t *p = mmap(0, 3 * size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED || mprotect(p + size, size, PROT_READ | PROT_WRITE)) return 0;
+  return p + size;
+}
+static uint8_t byte(size_t i) { return i * 7 % 251; }
+
+int main(void) {
+  size_t size = sysconf(_SC_PAGESIZE), n = 0, at = 0;
+  uint8_t *a = page(size), *b = page(size);
+  CHECK(a && b);
+  for (n = 0; n <= 300; n++)
+    for (size_t k = 0; k < 18; k++) {
+      /* Up to 8 bytes from the start of the page, or from its end. */
+      at = k < 9 ? k : size - n - (k - 9);
+      size_t bt = k < 9 ? (k * 5) % 9 : size - n - (k * 5) % 9;
+      uint8_t *d = a + at, *s = b + bt;
+      for (size_t i = 0; i < size; i++) b[i] = byte(i);
+      memset(a, 0xee, size);
+      copy_bytes(d, s, n);
+      CHECK(!memcmp(d, s, n));
+      for (size_t i = 0; i < size; i++) CHECK((i >= at && i < at + n) || a[i] == 0xee);
+      for (size_t i = 0; i < size; i++) CHECK(b[i] == byte(i));
+
+      CHECK(find_difference(d, s, n) == n);
+      CHECK(find_byte(d, n, 0xff) == n);
+      for (size_t i = 0; i < n; i += 1 + i / 40) {
+        uint8_t was = d[i];
+        d[i] = 0xff;
+        if (i + 3 < n) d[i + 3] = 0xff;
+        CHECK(find_byte(d, n, 0xff) == i && find_difference(d, s, n) == i);
+        d[i] = was;
+        if (i + 3 < n) d[i + 3] = s[i + 3];
+      }
+
+      memset(a, 0xee, size);
+      fill_bytes(d, n, (uint8_t)(n + k));
+      for (size_t i = 0; i < size; i++) CHECK(a[i] == (i >= at && i < at + n ? (uint8_t)(n + k) : 0xee));
+    }
+  puts("all right");
+  return 0;
+}

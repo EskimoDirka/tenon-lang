@@ -1,229 +1,323 @@
-# copy: L2
-# fill: L2
-# find_byte: L2
-# find_crlf: L2
-# reverse: L2
-# insert_byte: L2
-# add192: L2
-# copy_words: L2
-# copy_words2: L2
-# copy_words4: L2
-# find_byte_words: L2
+# samples/copy.tn copy: L2
+# samples/fill.tn fill: L2
+# samples/find_byte.tn find_byte: L2
+# bench/solutions/tenon/find_crlf.tn find_crlf: L2
+# bench/solutions/tenon/reverse.tn reverse: L2
+# bench/solutions/tenon/insert_byte.tn insert_byte: L2
+# bench/solutions/tenon/add192.tn add192: L2
+# bench/speed/tenon/copy_words.tn copy_words: L2
+# bench/speed/tenon/copy_words2.tn copy_words2: L2
+# bench/speed/tenon/copy_words4.tn copy_words4: L2
+# bench/speed/tenon/find_byte_words.tn find_byte_words: L2
+# programs/bytes.tn copy_bytes: L2
+# programs/bytes.tn fill_bytes: L2
+# programs/bytes.tn find_byte: L2
+# programs/bytes.tn find_difference: L2
 # Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
-copy	8	rust	4.57	1.00
-copy	8	tenon bytes	5.49	1.20
-copy	8	tenon words	3.06	0.67
-copy	8	tenon 16/pass	5.93	1.30
-copy	8	tenon 32/pass	7.77	1.70
-copy	8	sse2 sketch	7.34	1.61
-copy	8	avx2 sketch	3.10	0.68
-find_byte	8	rust	6.26	1.00
-find_byte	8	rust memchr	8.68	1.39
-find_byte	8	tenon bytes	6.26	1.00
-find_byte	8	tenon words	3.64	0.58
-find_byte	8	sse2 sketch	9.06	1.45
-find_byte	8	avx2 sketch	6.96	1.11
-fill	4	rust	4.06	1.00
-fill	4	tenon	4.73	1.17
-find_crlf	8	rust	5.38	1.00
-find_crlf	8	tenon	8.26	1.54
-reverse	8	rust	5.07	1.00
-reverse	8	tenon	4.87	0.96
-insert_byte	8	rust	6.75	1.00
-insert_byte	8	tenon	6.12	0.91
-copy	32	rust	3.27	1.00
-copy	32	tenon bytes	11.22	3.43
-copy	32	tenon words	3.69	1.13
-copy	32	tenon 16/pass	2.70	0.83
-copy	32	tenon 32/pass	2.44	0.75
-copy	32	sse2 sketch	2.11	0.64
-copy	32	avx2 sketch	3.71	1.14
-find_byte	32	rust	11.25	1.00
-find_byte	32	rust memchr	4.80	0.43
-find_byte	32	tenon bytes	11.23	1.00
-find_byte	32	tenon words	4.23	0.38
-find_byte	32	sse2 sketch	2.37	0.21
-find_byte	32	avx2 sketch	2.07	0.18
-fill	16	rust	2.59	1.00
-fill	16	tenon	7.11	2.75
-find_crlf	32	rust	11.95	1.00
-find_crlf	32	tenon	22.08	1.85
-reverse	32	rust	5.34	1.00
-reverse	32	tenon	11.43	2.14
-insert_byte	32	rust	5.70	1.00
-insert_byte	32	tenon	10.95	1.92
-copy	100	rust	2.99	1.00
-copy	100	tenon bytes	31.35	10.49
-copy	100	tenon words	7.14	2.39
-copy	100	tenon 16/pass	5.53	1.85
-copy	100	tenon 32/pass	6.26	2.10
-copy	100	sse2 sketch	5.94	1.99
-copy	100	avx2 sketch	5.22	1.75
-find_byte	100	rust	31.37	1.00
-find_byte	100	rust memchr	4.74	0.15
-find_byte	100	tenon bytes	31.35	1.00
-find_byte	100	tenon words	9.73	0.31
-find_byte	100	sse2 sketch	6.81	0.22
-find_byte	100	avx2 sketch	4.59	0.15
-fill	50	rust	4.01	1.00
-fill	50	tenon	16.84	4.20
-find_crlf	100	rust	34.07	1.00
-find_crlf	100	tenon	77.98	2.29
-reverse	100	rust	8.93	1.00
-reverse	100	tenon	27.78	3.11
-insert_byte	100	rust	8.08	1.00
-insert_byte	100	tenon	34.13	4.22
-copy	1000	rust	10.70	1.00
-copy	1000	tenon bytes	333.67	31.18
-copy	1000	tenon words	43.68	4.08
-copy	1000	tenon 16/pass	27.38	2.56
-copy	1000	tenon 32/pass	27.37	2.56
-copy	1000	sse2 sketch	28.23	2.64
-copy	1000	avx2 sketch	12.80	1.20
-find_byte	1000	rust	340.09	1.00
-find_byte	1000	rust memchr	11.96	0.04
-find_byte	1000	tenon bytes	340.01	1.00
-find_byte	1000	tenon words	82.46	0.24
-find_byte	1000	sse2 sketch	34.66	0.10
-find_byte	1000	avx2 sketch	19.04	0.06
-fill	500	rust	12.76	1.00
-fill	500	tenon	156.93	12.30
-find_crlf	1000	rust	311.33	1.00
-find_crlf	1000	tenon	597.29	1.92
-reverse	1000	rust	91.16	1.00
-reverse	1000	tenon	317.85	3.49
-insert_byte	1000	rust	16.05	1.00
-insert_byte	1000	tenon	333.17	20.76
-copy	16384	rust	125.60	1.00
-copy	16384	tenon bytes	5338.55	42.50
-copy	16384	tenon words	674.65	5.37
-copy	16384	tenon 16/pass	388.10	3.09
-copy	16384	tenon 32/pass	346.25	2.76
-copy	16384	sse2 sketch	344.60	2.74
-copy	16384	avx2 sketch	136.45	1.09
-find_byte	16384	rust	5307.20	1.00
-find_byte	16384	rust memchr	142.55	0.03
-find_byte	16384	tenon bytes	5312.70	1.00
-find_byte	16384	tenon words	1334.30	0.25
-find_byte	16384	sse2 sketch	518.25	0.10
-find_byte	16384	avx2 sketch	267.05	0.05
-fill	8192	rust	178.60	1.00
-fill	8192	tenon	2664.40	14.92
-find_crlf	16384	rust	5313.25	1.00
-find_crlf	16384	tenon	10557.35	1.99
+copy	8	rust	3.54	1.00
+copy	8	tenon bytes	4.31	1.22
+copy	8	tenon words	2.37	0.67
+copy	8	tenon 16/pass	4.61	1.30
+copy	8	tenon 32/pass	6.48	1.83
+copy	8	tenon library	2.72	0.77
+copy	8	sse2 sketch	4.57	1.29
+copy	8	rep sketch	3.54	1.00
+copy	8	avx2 sketch	2.07	0.59
+find_byte	8	rust	4.68	1.00
+find_byte	8	rust memchr	6.30	1.35
+find_byte	8	tenon bytes	4.69	1.00
+find_byte	8	tenon words	3.24	0.69
+find_byte	8	tenon library	2.59	0.55
+find_byte	8	sse2 sketch	5.00	1.07
+find_byte	8	avx2 sketch	5.01	1.07
+fill	4	rust	2.06	1.00
+fill	4	tenon	3.42	1.66
+fill_bytes	8	rust	3.29	1.00
+fill_bytes	8	tenon library	2.95	0.90
+fill_bytes	8	rep sketch	3.53	1.08
+difference	8	rust	4.56	1.00
+difference	8	rust ==	3.24	0.71
+difference	8	tenon library	2.06	0.45
+find_crlf	8	rust	3.98	1.00
+find_crlf	8	tenon	6.77	1.70
+reverse	8	rust	3.12	1.00
+reverse	8	tenon	3.40	1.09
+insert_byte	8	rust	5.40	1.00
+insert_byte	8	tenon	4.00	0.74
+copy	32	rust	3.25	1.00
+copy	32	tenon bytes	11.26	3.47
+copy	32	tenon words	4.00	1.23
+copy	32	tenon 16/pass	2.67	0.82
+copy	32	tenon 32/pass	2.40	0.74
+copy	32	tenon library	3.43	1.06
+copy	32	sse2 sketch	3.40	1.05
+copy	32	rep sketch	3.55	1.09
+copy	32	avx2 sketch	3.99	1.23
+find_byte	32	rust	12.01	1.00
+find_byte	32	rust memchr	5.02	0.42
+find_byte	32	tenon bytes	11.58	0.96
+find_byte	32	tenon words	5.82	0.48
+find_byte	32	tenon library	4.20	0.35
+find_byte	32	sse2 sketch	3.43	0.29
+find_byte	32	avx2 sketch	2.27	0.19
+fill	16	rust	2.40	1.00
+fill	16	tenon	7.14	2.98
+fill_bytes	32	rust	3.78	1.00
+fill_bytes	32	tenon library	3.72	0.98
+fill_bytes	32	rep sketch	3.56	0.94
+difference	32	rust	11.49	1.00
+difference	32	rust ==	3.56	0.31
+difference	32	tenon library	3.39	0.30
+find_crlf	32	rust	11.98	1.00
+find_crlf	32	tenon	22.09	1.84
+reverse	32	rust	5.26	1.00
+reverse	32	tenon	11.29	2.15
+insert_byte	32	rust	6.24	1.00
+insert_byte	32	tenon	12.02	1.93
+copy	100	rust	3.59	1.00
+copy	100	tenon bytes	34.50	9.60
+copy	100	tenon words	8.11	2.26
+copy	100	tenon 16/pass	6.06	1.69
+copy	100	tenon 32/pass	5.67	1.58
+copy	100	tenon library	5.17	1.44
+copy	100	sse2 sketch	6.52	1.81
+copy	100	rep sketch	3.91	1.09
+copy	100	avx2 sketch	7.19	2.00
+find_byte	100	rust	35.36	1.00
+find_byte	100	rust memchr	5.36	0.15
+find_byte	100	tenon bytes	35.67	1.01
+find_byte	100	tenon words	11.05	0.31
+find_byte	100	tenon library	9.71	0.27
+find_byte	100	sse2 sketch	6.87	0.19
+find_byte	100	avx2 sketch	5.03	0.14
+fill	50	rust	4.37	1.00
+fill	50	tenon	18.77	4.30
+fill_bytes	100	rust	4.49	1.00
+fill_bytes	100	tenon library	4.90	1.09
+fill_bytes	100	rep sketch	3.69	0.82
+difference	100	rust	35.85	1.00
+difference	100	rust ==	4.69	0.13
+difference	100	tenon library	6.69	0.19
+find_crlf	100	rust	34.42	1.00
+find_crlf	100	tenon	72.87	2.12
+reverse	100	rust	8.94	1.00
+reverse	100	tenon	29.07	3.25
+insert_byte	100	rust	7.27	1.00
+insert_byte	100	tenon	34.47	4.74
+copy	1000	rust	8.83	1.00
+copy	1000	tenon bytes	333.43	37.77
+copy	1000	tenon words	43.82	4.96
+copy	1000	tenon 16/pass	27.03	3.06
+copy	1000	tenon 32/pass	27.45	3.11
+copy	1000	tenon library	26.28	2.98
+copy	1000	sse2 sketch	26.41	2.99
+copy	1000	rep sketch	21.54	2.44
+copy	1000	avx2 sketch	12.22	1.38
+find_byte	1000	rust	339.03	1.00
+find_byte	1000	rust memchr	12.03	0.04
+find_byte	1000	tenon bytes	339.59	1.00
+find_byte	1000	tenon words	82.20	0.24
+find_byte	1000	tenon library	82.64	0.24
+find_byte	1000	sse2 sketch	34.60	0.10
+find_byte	1000	avx2 sketch	19.02	0.06
+fill	500	rust	13.94	1.00
+fill	500	tenon	171.23	12.28
+fill_bytes	1000	rust	12.48	1.00
+fill_bytes	1000	tenon library	24.27	1.94
+fill_bytes	1000	rep sketch	18.80	1.51
+difference	1000	rust	341.10	1.00
+difference	1000	rust ==	13.73	0.04
+difference	1000	tenon library	42.75	0.13
+find_crlf	1000	rust	339.69	1.00
+find_crlf	1000	tenon	655.24	1.93
+reverse	1000	rust	94.18	1.00
+reverse	1000	tenon	331.02	3.51
+insert_byte	1000	rust	15.41	1.00
+insert_byte	1000	tenon	343.29	22.28
+copy	16384	rust	104.10	1.00
+copy	16384	tenon bytes	5484.45	52.68
+copy	16384	tenon words	698.35	6.71
+copy	16384	tenon 16/pass	362.05	3.48
+copy	16384	tenon 32/pass	355.70	3.42
+copy	16384	tenon library	358.90	3.45
+copy	16384	sse2 sketch	364.90	3.51
+copy	16384	rep sketch	101.50	0.98
+copy	16384	avx2 sketch	133.20	1.28
+find_byte	16384	rust	5483.60	1.00
+find_byte	16384	rust memchr	146.90	0.03
+find_byte	16384	tenon bytes	5488.35	1.00
+find_byte	16384	tenon words	1383.80	0.25
+find_byte	16384	tenon library	1383.15	0.25
+find_byte	16384	sse2 sketch	555.05	0.10
+find_byte	16384	avx2 sketch	275.00	0.05
+fill	8192	rust	178.70	1.00
+fill	8192	tenon	2673.70	14.96
+fill_bytes	16384	rust	95.85	1.00
+fill_bytes	16384	tenon library	341.40	3.56
+fill_bytes	16384	rep sketch	94.45	0.99
+difference	16384	rust	5308.20	1.00
+difference	16384	rust ==	174.70	0.03
+difference	16384	tenon library	679.50	0.13
+find_crlf	16384	rust	5308.60	1.00
+find_crlf	16384	tenon	10551.75	1.99
 reverse	16384	rust	1488.35	1.00
-reverse	16384	tenon	5279.85	3.55
-insert_byte	16384	rust	99.60	1.00
-insert_byte	16384	tenon	4838.50	48.58
-add192	24	rust	2.19	1.00
-add192	24	tenon	2.66	1.22
+reverse	16384	tenon	5292.85	3.56
+insert_byte	16384	rust	109.25	1.00
+insert_byte	16384	tenon	5306.60	48.57
+add192	24	rust	2.38	1.00
+add192	24	tenon	2.40	1.01
 
 # Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
-copy	8	rust	3.63	1.00
-copy	8	tenon bytes	4.44	1.22
-copy	8	tenon words	2.63	0.72
-copy	8	tenon 16/pass	4.75	1.31
-copy	8	tenon 32/pass	6.78	1.87
-copy	8	sse2 sketch	6.84	1.88
-copy	8	avx2 sketch	2.27	0.63
+copy	8	rust	4.54	1.00
+copy	8	tenon bytes	6.56	1.45
+copy	8	tenon words	3.11	0.69
+copy	8	tenon 16/pass	6.56	1.45
+copy	8	tenon 32/pass	7.57	1.67
+copy	8	tenon library	3.50	0.77
+copy	8	sse2 sketch	6.33	1.40
+copy	8	rep sketch	6.02	1.33
+copy	8	avx2 sketch	3.42	0.75
 find_byte	8	rust	4.37	1.00
-find_byte	8	rust memchr	6.63	1.52
-find_byte	8	tenon bytes	4.36	1.00
-find_byte	8	tenon words	2.93	0.67
-find_byte	8	sse2 sketch	7.44	1.70
-find_byte	8	avx2 sketch	5.01	1.15
-fill	4	rust	3.78	1.00
-fill	4	tenon	4.22	1.12
-find_crlf	8	rust	4.37	1.00
-find_crlf	8	tenon	6.36	1.46
-reverse	8	rust	5.15	1.00
-reverse	8	tenon	4.34	0.84
-insert_byte	8	rust	5.85	1.00
-insert_byte	8	tenon	4.63	0.79
-copy	32	rust	3.89	1.00
-copy	32	tenon bytes	12.02	3.09
-copy	32	tenon words	4.23	1.09
-copy	32	tenon 16/pass	3.34	0.86
-copy	32	tenon 32/pass	3.07	0.79
-copy	32	sse2 sketch	2.07	0.53
-copy	32	avx2 sketch	4.14	1.06
-find_byte	32	rust	11.98	1.00
-find_byte	32	rust memchr	4.85	0.40
-find_byte	32	tenon bytes	12.03	1.00
-find_byte	32	tenon words	5.68	0.47
-find_byte	32	sse2 sketch	2.47	0.21
-find_byte	32	avx2 sketch	2.50	0.21
-fill	16	rust	3.01	1.00
-fill	16	tenon	7.37	2.45
-find_crlf	32	rust	11.91	1.00
-find_crlf	32	tenon	22.07	1.85
-reverse	32	rust	4.76	1.00
-reverse	32	tenon	11.93	2.50
-insert_byte	32	rust	6.39	1.00
-insert_byte	32	tenon	11.87	1.86
-copy	100	rust	3.59	1.00
-copy	100	tenon bytes	34.43	9.58
-copy	100	tenon words	7.80	2.17
-copy	100	tenon 16/pass	6.46	1.80
-copy	100	tenon 32/pass	6.57	1.83
-copy	100	sse2 sketch	6.21	1.73
-copy	100	avx2 sketch	5.87	1.63
-find_byte	100	rust	34.17	1.00
-find_byte	100	rust memchr	6.49	0.19
-find_byte	100	tenon bytes	34.28	1.00
-find_byte	100	tenon words	10.84	0.32
-find_byte	100	sse2 sketch	6.83	0.20
-find_byte	100	avx2 sketch	4.83	0.14
-fill	50	rust	4.71	1.00
-fill	50	tenon	18.24	3.87
-find_crlf	100	rust	35.06	1.00
-find_crlf	100	tenon	77.55	2.21
-reverse	100	rust	8.21	1.00
-reverse	100	tenon	28.70	3.49
-insert_byte	100	rust	9.36	1.00
-insert_byte	100	tenon	35.71	3.81
-copy	1000	rust	10.96	1.00
-copy	1000	tenon bytes	335.79	30.65
-copy	1000	tenon words	44.18	4.03
-copy	1000	tenon 16/pass	29.03	2.65
-copy	1000	tenon 32/pass	27.89	2.55
-copy	1000	sse2 sketch	28.08	2.56
-copy	1000	avx2 sketch	14.45	1.32
-find_byte	1000	rust	352.96	1.00
-find_byte	1000	rust memchr	13.27	0.04
-find_byte	1000	tenon bytes	352.82	1.00
-find_byte	1000	tenon words	85.08	0.24
-find_byte	1000	sse2 sketch	35.70	0.10
-find_byte	1000	avx2 sketch	19.73	0.06
-fill	500	rust	10.86	1.00
-fill	500	tenon	176.88	16.29
-find_crlf	1000	rust	354.39	1.00
-find_crlf	1000	tenon	677.37	1.91
-reverse	1000	rust	18.71	1.00
-reverse	1000	tenon	317.83	16.98
-insert_byte	1000	rust	15.97	1.00
-insert_byte	1000	tenon	337.58	21.14
-copy	16384	rust	126.85	1.00
-copy	16384	tenon bytes	5346.35	42.15
-copy	16384	tenon words	687.45	5.42
-copy	16384	tenon 16/pass	389.90	3.07
-copy	16384	tenon 32/pass	348.90	2.75
-copy	16384	sse2 sketch	347.30	2.74
-copy	16384	avx2 sketch	135.15	1.07
-find_byte	16384	rust	5675.25	1.00
-find_byte	16384	rust memchr	153.20	0.03
-find_byte	16384	tenon bytes	5678.20	1.00
-find_byte	16384	tenon words	1426.65	0.25
-find_byte	16384	sse2 sketch	553.90	0.10
-find_byte	16384	avx2 sketch	286.05	0.05
-fill	8192	rust	95.60	1.00
-fill	8192	tenon	2853.95	29.85
-find_crlf	16384	rust	5314.30	1.00
-find_crlf	16384	tenon	10565.40	1.99
-reverse	16384	rust	178.00	1.00
-reverse	16384	tenon	5281.95	29.67
-insert_byte	16384	rust	110.05	1.00
-insert_byte	16384	tenon	5346.50	48.58
-add192	24	rust	2.94	1.00
-add192	24	tenon	2.92	0.99
+find_byte	8	rust memchr	6.30	1.44
+find_byte	8	tenon bytes	4.69	1.07
+find_byte	8	tenon words	3.06	0.70
+find_byte	8	tenon library	2.59	0.59
+find_byte	8	sse2 sketch	6.79	1.55
+find_byte	8	avx2 sketch	7.75	1.77
+fill	4	rust	3.41	1.00
+fill	4	tenon	3.73	1.09
+fill_bytes	8	rust	3.74	1.00
+fill_bytes	8	tenon library	3.23	0.86
+fill_bytes	8	rep sketch	3.55	0.95
+difference	8	rust	5.01	1.00
+difference	8	rust ==	3.56	0.71
+difference	8	tenon library	2.26	0.45
+find_crlf	8	rust	5.03	1.00
+find_crlf	8	tenon	7.10	1.41
+reverse	8	rust	5.03	1.00
+reverse	8	tenon	3.96	0.79
+insert_byte	8	rust	5.96	1.00
+insert_byte	8	tenon	4.22	0.71
+copy	32	rust	3.69	1.00
+copy	32	tenon bytes	12.76	3.46
+copy	32	tenon words	4.19	1.13
+copy	32	tenon 16/pass	3.04	0.82
+copy	32	tenon 32/pass	3.01	0.82
+copy	32	tenon library	3.87	1.05
+copy	32	sse2 sketch	2.18	0.59
+copy	32	rep sketch	4.01	1.09
+copy	32	avx2 sketch	5.02	1.36
+find_byte	32	rust	11.95	1.00
+find_byte	32	rust memchr	5.00	0.42
+find_byte	32	tenon bytes	12.05	1.01
+find_byte	32	tenon words	5.52	0.46
+find_byte	32	tenon library	4.23	0.35
+find_byte	32	sse2 sketch	2.30	0.19
+find_byte	32	avx2 sketch	2.27	0.19
+fill	16	rust	2.67	1.00
+fill	16	tenon	7.12	2.67
+fill_bytes	32	rust	3.81	1.00
+fill_bytes	32	tenon library	3.74	0.98
+fill_bytes	32	rep sketch	3.56	0.93
+difference	32	rust	11.52	1.00
+difference	32	rust ==	3.25	0.28
+difference	32	tenon library	2.81	0.24
+find_crlf	32	rust	10.60	1.00
+find_crlf	32	tenon	20.07	1.89
+reverse	32	rust	4.35	1.00
+reverse	32	tenon	10.57	2.43
+insert_byte	32	rust	5.70	1.00
+insert_byte	32	tenon	10.74	1.88
+copy	100	rust	3.28	1.00
+copy	100	tenon bytes	31.18	9.50
+copy	100	tenon words	7.11	2.17
+copy	100	tenon 16/pass	5.52	1.68
+copy	100	tenon 32/pass	5.12	1.56
+copy	100	tenon library	4.93	1.50
+copy	100	sse2 sketch	5.65	1.72
+copy	100	rep sketch	3.56	1.08
+copy	100	avx2 sketch	5.20	1.58
+find_byte	100	rust	31.07	1.00
+find_byte	100	rust memchr	5.34	0.17
+find_byte	100	tenon bytes	31.07	1.00
+find_byte	100	tenon words	9.46	0.30
+find_byte	100	tenon library	8.29	0.27
+find_byte	100	sse2 sketch	5.94	0.19
+find_byte	100	avx2 sketch	5.02	0.16
+fill	50	rust	4.68	1.00
+fill	50	tenon	16.30	3.48
+fill_bytes	100	rust	3.31	1.00
+fill_bytes	100	tenon library	4.32	1.31
+fill_bytes	100	rep sketch	3.26	0.99
+difference	100	rust	31.62	1.00
+difference	100	rust ==	4.42	0.14
+difference	100	tenon library	5.62	0.18
+find_crlf	100	rust	31.21	1.00
+find_crlf	100	tenon	65.94	2.11
+reverse	100	rust	6.95	1.00
+reverse	100	tenon	26.21	3.77
+insert_byte	100	rust	7.45	1.00
+insert_byte	100	tenon	33.89	4.55
+copy	1000	rust	8.65	1.00
+copy	1000	tenon bytes	332.80	38.48
+copy	1000	tenon words	43.77	5.06
+copy	1000	tenon 16/pass	27.46	3.17
+copy	1000	tenon 32/pass	27.46	3.18
+copy	1000	tenon library	26.11	3.02
+copy	1000	sse2 sketch	25.04	2.89
+copy	1000	rep sketch	21.55	2.49
+copy	1000	avx2 sketch	11.64	1.35
+find_byte	1000	rust	339.78	1.00
+find_byte	1000	rust memchr	12.25	0.04
+find_byte	1000	tenon bytes	339.52	1.00
+find_byte	1000	tenon words	82.46	0.24
+find_byte	1000	tenon library	82.77	0.24
+find_byte	1000	sse2 sketch	34.43	0.10
+find_byte	1000	avx2 sketch	19.03	0.06
+fill	500	rust	10.59	1.00
+fill	500	tenon	158.66	14.98
+fill_bytes	1000	rust	8.78	1.00
+fill_bytes	1000	tenon library	22.85	2.60
+fill_bytes	1000	rep sketch	17.43	1.99
+difference	1000	rust	310.91	1.00
+difference	1000	rust ==	12.39	0.04
+difference	1000	tenon library	57.22	0.18
+find_crlf	1000	rust	341.01	1.00
+find_crlf	1000	tenon	658.54	1.93
+reverse	1000	rust	18.27	1.00
+reverse	1000	tenon	320.14	17.53
+insert_byte	1000	rust	15.24	1.00
+insert_byte	1000	tenon	333.42	21.88
+copy	16384	rust	94.50	1.00
+copy	16384	tenon bytes	4966.30	52.55
+copy	16384	tenon words	674.70	7.14
+copy	16384	tenon 16/pass	348.90	3.69
+copy	16384	tenon 32/pass	345.40	3.66
+copy	16384	tenon library	347.20	3.67
+copy	16384	sse2 sketch	346.60	3.67
+copy	16384	rep sketch	99.50	1.05
+copy	16384	avx2 sketch	122.90	1.30
+find_byte	16384	rust	5306.05	1.00
+find_byte	16384	rust memchr	142.70	0.03
+find_byte	16384	tenon bytes	5312.30	1.00
+find_byte	16384	tenon words	1334.50	0.25
+find_byte	16384	tenon library	1336.00	0.25
+find_byte	16384	sse2 sketch	516.85	0.10
+find_byte	16384	avx2 sketch	265.25	0.05
+fill	8192	rust	89.00	1.00
+fill	8192	tenon	2672.95	30.03
+fill_bytes	16384	rust	96.00	1.00
+fill_bytes	16384	tenon library	341.70	3.56
+fill_bytes	16384	rep sketch	95.60	1.00
+difference	16384	rust	4863.55	1.00
+difference	16384	rust ==	162.35	0.03
+difference	16384	tenon library	620.80	0.13
+find_crlf	16384	rust	4866.80	1.00
+find_crlf	16384	tenon	9739.50	2.00
+reverse	16384	rust	177.40	1.00
+reverse	16384	tenon	5291.10	29.83
+insert_byte	16384	rust	99.30	1.00
+insert_byte	16384	tenon	4837.55	48.72
+add192	24	rust	2.21	1.00
+add192	24	tenon	2.18	0.98
 

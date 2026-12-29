@@ -20,4 +20,4 @@ target/release/tenon build samples/copy.tn /tmp/copy   # writes copy.s and copy.
 cargo test                      # needs an x86-64 Linux machine, a C compiler and binutils
 ```
 
-`programs/` has the real routines with their signed logs. `samples/` has programs to accept and to reject. `evidence/` keeps the design-stage scripts (throwaway, not the checker) and the programs that agents wrote.
+`programs/` has the real routines with their signed logs. `programs/bytes.tn` is a library to copy from: fast blocks that copy, fill, search and compare bytes. `samples/` has programs to accept and to reject. `evidence/` keeps the design-stage scripts (throwaway, not the checker) and the programs that agents wrote.

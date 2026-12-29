@@ -1,0 +1,245 @@
+block copy_bytes
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  clobber rax, rcx, r8, r9, r10, r11, flags
+  stack 0
+  give forall i in 0..n: dst[i] == src[i]
+{
+  xor ecx, ecx
+  mov r8, rdx
+  sub r8, 8
+  jb @short
+  mov rax, qword [rsi + r8]
+  mov qword [rdi + r8], rax
+  sub r8, 24
+  jbe @words
+loop @wide
+  inv n >= 32
+  inv rcx <= n - 32
+  inv forall i in 0..rcx: dst[i] == src[i]
+  inv forall i in n - 8..n: dst[i] == src[i]
+  dec n - rcx
+  mov rax, qword [rsi + rcx]
+  mov r9, qword [rsi + rcx + 8]
+  mov r10, qword [rsi + rcx + 16]
+  mov r11, qword [rsi + rcx + 24]
+  mov qword [rdi + rcx], rax
+  mov qword [rdi + rcx + 8], r9
+  mov qword [rdi + rcx + 16], r10
+  mov qword [rdi + rcx + 24], r11
+  add rcx, 32
+  cmp rcx, r8
+  jbe @wide
+@words:
+  mov r8, rdx
+  sub r8, 8
+  cmp rcx, r8
+  jae @done
+loop @word
+  inv n >= 8
+  inv rcx <= n - 8
+  inv forall i in 0..rcx: dst[i] == src[i]
+  inv forall i in n - 8..n: dst[i] == src[i]
+  dec n - rcx
+  mov rax, qword [rsi + rcx]
+  mov qword [rdi + rcx], rax
+  add rcx, 8
+  cmp rcx, r8
+  jb @word
+  ret
+@short:
+  test rdx, rdx
+  je @done
+loop @byte
+  inv rcx < n
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec n - rcx
+  movzx eax, byte [rsi + rcx]
+  mov byte [rdi + rcx], al
+  add rcx, 1
+  cmp rcx, rdx
+  jb @byte
+@done:
+  ret
+}
+
+block fill_bytes
+  in rdi = dst: &mut [u8; n]
+  in rsi = n: u64
+  in dl = v: u8
+  clobber rax, rcx, r8, flags
+  stack 0
+  give forall i in 0..n: dst[i] == v
+{
+  movzx eax, dl
+  mov rcx, 0x101010101010101
+  imul rax, rcx
+  xor ecx, ecx
+  mov r8, rsi
+  sub r8, 8
+  jb @short
+  mov qword [rdi + r8], rax
+  sub r8, 24
+  jbe @words
+loop @wide
+  inv n >= 32
+  inv rcx <= n - 32
+  inv forall i in 0..rcx: dst[i] == v
+  inv forall i in n - 8..n: dst[i] == v
+  dec n - rcx
+  mov qword [rdi + rcx], rax
+  mov qword [rdi + rcx + 8], rax
+  mov qword [rdi + rcx + 16], rax
+  mov qword [rdi + rcx + 24], rax
+  add rcx, 32
+  cmp rcx, r8
+  jbe @wide
+@words:
+  mov r8, rsi
+  sub r8, 8
+  cmp rcx, r8
+  jae @done
+loop @word
+  inv n >= 8
+  inv rcx <= n - 8
+  inv forall i in 0..rcx: dst[i] == v
+  inv forall i in n - 8..n: dst[i] == v
+  dec n - rcx
+  mov qword [rdi + rcx], rax
+  add rcx, 8
+  cmp rcx, r8
+  jb @word
+  ret
+@short:
+  test rsi, rsi
+  je @done
+loop @byte
+  inv rcx < n
+  inv forall i in 0..rcx: dst[i] == v
+  dec n - rcx
+  mov byte [rdi + rcx], dl
+  add rcx, 1
+  cmp rcx, rsi
+  jb @byte
+@done:
+  ret
+}
+
+block find_byte
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber rcx, r8, r9, r10, r11, flags
+  stack 0
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  xor eax, eax
+  mov r11, rsi
+  sub r11, 8
+  jb @short
+  movzx ecx, dl
+  mov r8, 0x101010101010101
+  imul rcx, r8
+loop @word
+  inv n >= 8
+  inv rax <= n - 8
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  mov r9, qword [rdi + rax]
+  xor r9, rcx
+  mov r10, r9
+  sub r9, r8
+  not r10
+  and r9, r10
+  mov r10, 0x8080808080808080
+  test r9, r10
+  jne @byte
+  add rax, 8
+  cmp rax, r11
+  jbe @word
+  mov r9, qword [rdi + r11]
+  xor r9, rcx
+  mov r10, r9
+  sub r9, r8
+  not r10
+  and r9, r10
+  mov r10, 0x8080808080808080
+  test r9, r10
+  jne @tail
+  mov rax, rsi
+  ret
+@tail:
+  cmp rax, rsi
+  jb @byte
+  ret
+@short:
+  test rsi, rsi
+  je @done
+loop @byte
+  inv rax < n
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  cmp byte [rdi + rax], dl
+  je @done
+  add rax, 1
+  cmp rax, rsi
+  jb @byte
+@done:
+  ret
+}
+
+block find_difference
+  in rdi = a: &[u8; n]
+  in rsi = b: &[u8; n]
+  in rdx = n: u64
+  out rax = r: u64
+  clobber rcx, r8, flags
+  stack 0
+  give r <= n
+  give forall i in 0..r: a[i] == b[i]
+  give r < n => a[r] != b[r]
+{
+  xor eax, eax
+  mov r8, rdx
+  sub r8, 8
+  jb @short
+loop @word
+  inv n >= 8
+  inv rax <= n - 8
+  inv forall i in 0..rax: a[i] == b[i]
+  dec n - rax
+  mov rcx, qword [rdi + rax]
+  cmp rcx, qword [rsi + rax]
+  jne @byte
+  add rax, 8
+  cmp rax, r8
+  jbe @word
+  mov rcx, qword [rdi + r8]
+  cmp rcx, qword [rsi + r8]
+  jne @tail
+  mov rax, rdx
+  ret
+@tail:
+  cmp rax, rdx
+  jb @byte
+  ret
+@short:
+  test rdx, rdx
+  je @done
+loop @byte
+  inv rax < n
+  inv forall i in 0..rax: a[i] == b[i]
+  dec n - rax
+  movzx ecx, byte [rdi + rax]
+  cmp cl, byte [rsi + rax]
+  jne @done
+  add rax, 1
+  cmp rax, rdx
+  jb @byte
+@done:
+  ret
+}

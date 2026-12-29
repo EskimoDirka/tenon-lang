@@ -23,6 +23,17 @@ mod plain {
     pub unsafe extern "sysv64" fn find_byte(a: u64, n: u64, v: u64, _: u64, _: u64) -> u64 {
         s(a as *const u8, n as usize).iter().position(|b| *b == v as u8).map_or(n, |i| i as u64)
     }
+    pub unsafe extern "sysv64" fn fill_bytes(d: u64, n: u64, v: u64, _: u64, _: u64) -> u64 {
+        m(d as *mut u8, n as usize).fill(v as u8);
+        0
+    }
+    pub unsafe extern "sysv64" fn difference(a: u64, b: u64, n: u64, _: u64, _: u64) -> u64 {
+        let (a, b) = (s(a as *const u8, n as usize), s(b as *const u8, n as usize));
+        a.iter().zip(b).position(|(x, y)| x != y).map_or(n, |i| i as u64)
+    }
+    pub unsafe extern "sysv64" fn equal(a: u64, b: u64, n: u64, _: u64, _: u64) -> u64 {
+        if s(a as *const u8, n as usize) == s(b as *const u8, n as usize) { n } else { 0 }
+    }
     pub unsafe extern "sysv64" fn find_crlf(a: u64, n: u64, _: u64, _: u64, _: u64) -> u64 {
         let b = s(a as *const u8, n as usize);
         b.windows(2).position(|w| w == b"\r\n").map_or(u64::MAX, |i| i as u64)
@@ -65,6 +76,9 @@ global_asm!(
     "3:", "cmp rcx, rdx", "jae 5f",
     "4:", "movzx eax, byte ptr [rsi + rcx]", "mov [rdi + rcx], al", "add rcx, 1", "cmp rcx, rdx", "jb 4b",
     "5:", "ret",
+    // `rcx` counts the bytes. Needs the direction flag clear, as the C ABI promises.
+    ".globl v_copyrep", "v_copyrep:", "mov rcx, rdx", "rep movsb", "ret",
+    ".globl v_fillrep", "v_fillrep:", "mov rcx, rsi", "mov eax, edx", "rep stosb", "ret",
     ".globl v_copy32x2", "v_copy32x2:",
     "xor ecx, ecx", "mov r8, rdx", "sub r8, 64", "jb 3f",
     "2:", "vmovdqu ymm0, [rsi + rcx]", "vmovdqu ymm1, [rsi + rcx + 32]",
@@ -95,6 +109,8 @@ global_asm!(
 );
 extern "sysv64" {
     fn v_copy16(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
+    fn v_copyrep(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
+    fn v_fillrep(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
     fn v_copy32x2(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
     fn v_find16(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
     fn v_find32(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
@@ -127,18 +143,22 @@ fn main() {
     let text = std::fs::read_to_string(std::env::args().nth(1).expect("code file")).unwrap();
     let tn: HashMap<&str, F> = text.lines().map(|l| l.split_once(' ').unwrap()).map(|(n, h)| (n, load(h))).collect();
     let t = |n: &str| tn[n];
-    let mut src = vec![b'x'; 1 << 16];
-    let mut dst = vec![0u8; 1 << 16];
+    // Buffers start on a 64-byte line, plus SKEW bytes, because that changes the times of wide copies.
+    let skew = std::env::var("SKEW").map_or(0, |x| x.parse().expect("SKEW is a number up to 63"));
+    let mut both = vec![0u8; (1 << 17) + 192];
+    let at = both.as_ptr().align_offset(64) + skew;
+    let (src, dst) = both[at..].split_at_mut((1 << 16) + 64);
+    let src = &mut src[..1 << 16];
     let (s, d) = (src.as_mut_ptr() as u64, dst.as_mut_ptr() as u64);
     let sizes = [8u64, 32, 100, 1000, 16384];
     let mut copy: Vec<(&str, F)> = vec![
         ("rust", plain::copy), ("tenon bytes", t("copy")), ("tenon words", t("copy_words")),
-        ("tenon 16/pass", t("copy_words2")), ("tenon 32/pass", t("copy_words4")),
-        ("sse2 sketch", v_copy16),
+        ("tenon 16/pass", t("copy_words2")), ("tenon 32/pass", t("copy_words4")), ("tenon library", t("lib_copy_bytes")),
+        ("sse2 sketch", v_copy16), ("rep sketch", v_copyrep),
     ];
     let mut find: Vec<(&str, F)> = vec![
         ("rust", plain::find_byte), ("rust memchr", memchr_crate), ("tenon bytes", t("find_byte")),
-        ("tenon words", t("find_byte_words")), ("sse2 sketch", v_find16),
+        ("tenon words", t("find_byte_words")), ("tenon library", t("lib_find_byte")), ("sse2 sketch", v_find16),
     ];
     if is_x86_feature_detected!("avx2") {
         copy.push(("avx2 sketch", v_copy32x2));
@@ -149,6 +169,10 @@ fn main() {
         jobs.push(("copy", n, copy.clone(), [d, s, n, 0, 0]));
         jobs.push(("find_byte", n, find.clone(), [s, n, b'y' as u64, 0, 0]));
         jobs.push(("fill", n / 2, vec![("rust", plain::fill), ("tenon", t("fill"))], [d, n / 2, 7, 0, 0]));
+        jobs.push(("fill_bytes", n, vec![("rust", plain::fill_bytes), ("tenon library", t("lib_fill_bytes")), ("rep sketch", v_fillrep)], [d, n, 7, 0, 0]));
+        // Equal data, so every version reads all of it.
+        let differ: Vec<(&str, F)> = vec![("rust", plain::difference), ("rust ==", plain::equal), ("tenon library", t("lib_find_difference"))];
+        jobs.push(("difference", n, differ, [s, s + (1 << 15), n, 0, 0]));
         jobs.push(("find_crlf", n, vec![("rust", plain::find_crlf), ("tenon", t("find_crlf"))], [s, n, 0, 0, 0]));
         jobs.push(("reverse", n, vec![("rust", plain::reverse), ("tenon", t("reverse"))], [d, n, 0, 0, 0]));
         // Shifts n - 1 bytes by one place.
@@ -169,7 +193,7 @@ fn main() {
                 }
                 // `ret` of a routine without a result is not compared.
                 let r = f(a[0], a[1], a[2], a[3], a[4]);
-                let r = if ["copy", "fill", "reverse"].contains(name) { 0 } else { r };
+                let r = if ["copy", "fill", "fill_bytes", "reverse"].contains(name) { 0 } else { r };
                 let got = (r, std::slice::from_raw_parts(d as *const u8, 1 << 16).to_vec());
                 match &want {
                     None => want = Some(got),
