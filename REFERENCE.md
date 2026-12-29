@@ -77,7 +77,7 @@ loop @next
 - Registers not listed in `in`, the upper part of a narrow `in`, and the flags on entry, at a loop head and after a `call` are junk. Reading junk is an error. A 32-bit write zeroes the upper half; an 8- or 16-bit write keeps the rest.
 - `rsp` cannot be named. `push` and `pop` pair up on every path.
 
-## Instructions, all 43
+## The 43 everyday instructions
 
 | | Forms (r register, m memory, i constant) | Flags afterwards |
 |---|---|---|
@@ -99,7 +99,7 @@ loop @next
 | `jmp` `je` `jne` `jb` `jae` `jbe` `ja` `jl` `jge` `jle` `jg` | label | kept |
 | `call` `ret` | block name; none | junk after `call` |
 
-`jb jae jbe ja` are unsigned. Constants are sign-extended from 32 bits, except in `mov r64, i`; write -1 for all ones. Numbers from 65536 on are hex: `0x10000`. No `div`, float or vector instructions.
+`jb jae jbe ja` are unsigned. Constants are sign-extended from 32 bits, except in `mov r64, i`; write -1 for all ones. Numbers from 65536 on are hex: `0x10000`. No `div` or float instructions. Vectors: `tenon help vectors`.
 
 ## Calls
 

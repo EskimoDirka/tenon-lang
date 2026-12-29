@@ -40,10 +40,10 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
-| No vector instructions, so no competitive bulk copy or crypto speed (D8) | Brought forward by Ron: first 16-byte, then 32-byte ones, for searches, once a test shows that everyday Tenon stays as easy (D63, D70) |
+| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best C library, which uses 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
 | Copies and fills of about 100 to 2000 bytes take up to 2.4 times as long as in Rust (D73). From 4 KB on they are equal on the one CPU we measured | With the vector instructions |
 | Eight or more `rep` copies in a row, each reading what the one before wrote, are slow to prove: 2 s for 8 and 15 s for 9. The time goes to the solver | Accepted: write the copies as a loop, which is proven in 0.3 s (D74) |
-| Comparing 16 or more bytes on each pass runs out of budget, so `find_difference` takes 8 (D69) | With the vector instructions, which need the same |
+| Comparing 16 or more bytes on each pass with 8-byte loads runs out of budget, so `find_difference` takes 8 (D69) | With vector loads 32 are proven (D75); use them in the library |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
 | Checking a hard block still takes 4 to 7 s after an edit (D64) | After the library of fast routines: remember answers in a running checker |

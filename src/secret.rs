@@ -8,14 +8,14 @@
 use crate::calls::Callees;
 use crate::contract::Region;
 use crate::flow::{target, Kinds, Know};
-use crate::model::{Op, ALL_FLAGS, RAX, RCX, RDI, RDX, RSI};
+use crate::model::{Op, ALL_FLAGS, ALL_REGS, RAX, RCX, RDI, RDX, RSI};
 use crate::syntax::*;
 use crate::Diag;
 
 /// What may hold something that depends on a secret.
 #[derive(Clone, PartialEq, Default)]
 struct Taint {
-    regs: [bool; 16],
+    regs: [bool; ALL_REGS],
     flags: bool,
     /// Contents, by region.
     mem: Vec<bool>,
@@ -74,6 +74,9 @@ impl Walk<'_> {
             }
         };
         out |= i.op.reads_flags() != 0 && t.flags;
+        if i.op == Op::Bsf && out {
+            self.bad("`bsf` of a secret: its time can depend on the value".into());
+        }
         if let (Opnd::Mem(m), true) = (&i.dst, i.op.writes_dst()) {
             if let Some(p) = self.region(k, t, m) {
                 out |= i.op.reads_dst() && t.mem[p];
@@ -131,8 +134,23 @@ impl Walk<'_> {
         }
         t.regs[RCX as usize] = false;
     }
+    fn vector(&mut self, k: &Kinds, t: &mut Taint, v: &Vector) {
+        let (to, hot) = match *v {
+            Vector::Load(d, m) => (d, self.region(k, t, &m).is_none_or(|p| t.mem[p])),
+            Vector::Store(m, s) => {
+                if let Some(p) = self.region(k, t, &m) {
+                    t.mem[p] |= t.regs[s as usize];
+                }
+                return;
+            }
+            Vector::Movq(d, s) | Vector::Pmovmskb(d, s) => (d, t.regs[s as usize]),
+            Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) => (d, t.regs[d as usize] || t.regs[s as usize]),
+        };
+        t.regs[to as usize] = hot;
+    }
     fn item(&mut self, k: &Kinds, t: &mut Taint, i: &Kind) {
         match i {
+            Kind::Vector(v) => self.vector(k, t, v),
             Kind::Ins(x) => self.ins(k, t, x),
             Kind::Call(n) => self.call(k, t, n),
             Kind::Push(r) => t.stack.push(t.regs[*r as usize]),

@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use tenon::encode::encode;
-use tenon::interp::{Machine, Rng, V};
+use tenon::interp::{no_vectors, Machine, Rng, V};
 use tenon::model::{Flags, Op, ALL_FLAGS, RSP};
 use tenon::native::{call, Map, Regs};
 use tenon::syntax::*;
@@ -59,8 +59,8 @@ fn batch(forms: &[Ins]) -> Batch {
 fn compare(i: &Ins, code: *const u8, regs: [u64; 16], fl: u64, base: Option<(u8, u64)>, mem: &[u8]) {
     let mut real_mem = mem.to_vec();
     let start = real_mem.as_mut_ptr() as u64;
-    let mut m = Machine { regs: regs.map(V::Int), mem: vec![mem.to_vec()], flags: flags(fl), stack: vec![], skipped: false };
-    let mut real = Regs { r: regs, flags: 0x202 | fl };
+    let mut m = Machine { regs: no_vectors(regs.map(V::Int)), mem: vec![mem.to_vec()], flags: flags(fl), stack: vec![], skipped: false };
+    let mut real = Regs { r: regs, flags: 0x202 | fl, ..Default::default() };
     if let Some((b, off)) = base {
         m.regs[b as usize] = V::Ptr(0, off);
         real.r[b as usize] = start.wrapping_add(off);
@@ -73,6 +73,7 @@ fn compare(i: &Ins, code: *const u8, regs: [u64; 16], fl: u64, base: Option<(u8,
         let want = match m.regs[r] {
             V::Int(v) => v,
             V::Ptr(_, o) => start.wrapping_add(o),
+            V::Vec(_) => unreachable!(),
         };
         assert_eq!(real.r[r], want, "{} in {}", tenon::model::REGS[r], say());
     }

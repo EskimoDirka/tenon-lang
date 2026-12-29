@@ -15,6 +15,7 @@ WORK = Path("/tmp/sab-speed")
 TERMS = ["--test", "terms"]
 REPAIR = ["--test", "changes", "repair"]
 REP = ["--test", "rep"]
+VEC = ["--test", "vectors"]
 BUGS = [
     ("src/solve.rs", "b64(at.len() as u64))", "b64(at.len() as u64 + 1))", TERMS, "one byte after the written run is not asked about"),
     ("src/solve.rs", "if !at.iter().all(|j| self.prove_at", "if false && !at.iter().all(|j| self.prove_at", TERMS, "the written bytes are not asked about"),
@@ -38,12 +39,41 @@ BUGS = [
     ("src/secret.rs", "t.mem[p] |= hot;\n        }\n        t.regs[RCX", "let _ = (p, hot);\n        }\n        t.regs[RCX", REP, "rep: a copied secret counts as public"),
     ("src/encode.rs", "if *copy { 0xa4 } else { 0xaa }", "if *copy { 0xaa } else { 0xa4 }", REP, "rep: the two are swapped in the encoder"),
     ("src/interp.rs", "src.start.max(at.start) < src.end.min(at.end)", "src.start == at.start", REP, "rep: the interpreter allows overlap"),
+    ("src/symex.rs", "self.ob(st, true, Diag::new(\"E-JUNK\", line, text), goal.clone(), &[r]);", "let _ = (text, line);", VEC, "vectors: bsf of 0 is not asked about"),
+    ("src/model.rs", "all.push(disj(not(ult(at(k), r)), not(bit(k))));", "all.push(disj(not(ult(r, at(k))), not(bit(k))));", VEC, "vectors: bsf counts as the highest bit"),
+    ("src/model.rs", "let first = (0..w).rev().fold(", "let first = (0..w).fold(", VEC, "vectors: the interpreter takes the highest bit"),
+    ("src/model.rs", "} else { bv(8, 0) })", "} else { ext(8 * k as u8 - 57, 8 * k as u8 - 64, v) })", VEC, "vectors: movq fills both halves"),
+    ("src/model.rs", "if k < 8 { a[k] } else { b[k - 8] }", "if k < 8 { a[k] } else { b[k] }", VEC, "vectors: punpcklqdq takes the upper half"),
+    ("src/model.rs", "ite(eq(a[k], b[k]), bv(8, 255), bv(8, 0))", "ite(eq(a[k], b[k]), bv(8, 1), bv(8, 0))", VEC, "vectors: pcmpeqb gives 1"),
+    ("src/model.rs", "|low, k| cat(top(k), low)", "|low, k| cat(low, top(k))", VEC, "vectors: pmovmskb turns the bits round"),
+    ("src/symex.rs", "store(mem, add(off, b64(k as u64)), b))", "store(mem, off, b))", VEC, "vectors: a store counts for one byte"),
+    ("src/symex.rs", "std::array::from_fn(|k| self.load(st, r, at(k), 1))", "std::array::from_fn(|_| self.load(st, r, at(0), 1))", VEC, "vectors: a load repeats its first byte"),
+    ("src/symex.rs", "v @ Val::Vec(_) => v,", "Val::Vec(_) => st.regs[*r as usize],", VEC, "vectors: a loop keeps a vector that it writes"),
+    ("src/symex.rs", "st.regs[*r as usize] = junk(*r as usize);", "if *r < 16 { st.regs[*r as usize] = junk(*r as usize) };", VEC, "vectors: a call keeps a vector that it changes"),
+    ("src/symex.rs", "(0..16).fold(bool(true), |all, k| conj(all, eq(x[k], y[k])))", "{ let _ = (x, y); bool(true) }", VEC, "vectors: a changed vector register is not noticed"),
+    ("src/flow.rs", "return self.mem(k, &m, true);", "return self.mem(k, &m, false);", VEC, "vectors: a store to a read-only region"),
+    ("src/flow.rs", "self.int(k, (s, 128));\n                return", "return", VEC, "vectors: junk may be stored"),
+    ("src/flow.rs", "self.int(k, (d, 128));\n", "", VEC, "vectors: junk may be compared"),
+    ("src/flow.rs", "self.int(k, (s, 128));\n                (d, 64)", "(d, 64)", VEC, "vectors: junk may give a mask"),
+    ("src/flow.rs", "self.int(k, (s, 64));\n                (d, 128)", "(d, 128)", VEC, "vectors: junk or a pointer may be moved in"),
+    ("src/flow.rs", "Kind::Vector(Vector::Store(m, _)) => through(m.base),", "Kind::Vector(Vector::Store(..)) => {}", VEC, "vectors: a loop does not forget what it stores"),
+    ("src/calls.rs", "Vector::Store(..) => vec![],\n            Vector::Load(d, _) |", "Vector::Store(..) | Vector::Load(..) => vec![],\n            ", VEC, "vectors: a load counts as changing nothing"),
+    ("src/secret.rs", "(d, self.region(k, t, &m).is_none_or(|p| t.mem[p]))", "{ self.region(k, t, &m); (d, false) }", VEC, "vectors: a loaded secret counts as public"),
+    ("src/secret.rs", "t.mem[p] |= t.regs[s as usize];", "let _ = p;", VEC, "vectors: a stored secret counts as public"),
+    ("src/secret.rs", "(d, t.regs[d as usize] || t.regs[s as usize])", "(d, t.regs[d as usize])", VEC, "vectors: a secret in the second register counts as public"),
+    ("src/secret.rs", "Vector::Movq(d, s) | Vector::Pmovmskb(d, s) => (d, t.regs[s as usize]),", "Vector::Movq(d, _) | Vector::Pmovmskb(d, _) => (d, false),", VEC, "vectors: a moved secret counts as public"),
+    ("src/encode.rs", "(0xf3, 32, 0x6f, x(d), Opnd::Mem(m))", "(0x66, 32, 0x6f, x(d), Opnd::Mem(m))", VEC, "vectors: the load wants an aligned address"),
+    ("src/encode.rs", "(0x66, 32, 0x6c, x(d), reg(x(s)))", "(0x66, 32, 0x6c, x(s), reg(x(d)))", VEC, "vectors: punpcklqdq swaps its registers"),
+    ("src/solve.rs", "runs.concat().iter().all(|j|", "runs.concat().iter().skip(1).all(|j|", VEC, "vectors: the first byte read is not asked about"),
+    ("src/solve.rs", "&& (ask(&few, &rest) || ask(facts, &rest))", "&& { let _ = (&few, &rest); true }", VEC, "vectors: all bytes not read are not asked about"),
+    ("src/solve.rs", "(0..n).all(|k| {", "(1..n).all(|k| {", VEC, "vectors: position 0 of bsf is not asked about"),
+    ("src/solve.rs", "as_bool(f.f.m) == Some(false)) ||", "as_bool(f.f.m) != Some(true)) ||", VEC, "vectors: a value of bsf counts as impossible too early"),
 ]
 
 
 def run(d, bugs):
     out = []
-    for tests in (TERMS, REPAIR, REP):
+    for tests in (TERMS, REPAIR, REP, VEC):
         subprocess.run(["cargo", "test", "--release", "--locked", *tests], cwd=d, capture_output=True, check=True)
     for f, a, b, tests, why in bugs:
         p = d / f

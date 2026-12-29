@@ -109,6 +109,7 @@ pub fn encode(i: &Ins) -> Vec<u8> {
         (Some((op, digit)), _, dst, Opnd::Imm(k)) => return emit(w, &[narrow(op)], digit, &dst, low8, &[k as u8]),
         (Some((op, digit)), _, dst, _) => return emit(w, &[narrow(op)], digit, &dst, low8, &[]),
         (_, Op::Mul, _, src) => return emit(64, &[0xf7], 4, &src, false, &[]),
+        (_, Op::Bsf, Opnd::Reg((d, _)), src) => return emit(w, &[0x0f, 0xbc], d, &src, false, &[]),
         (_, Op::Imul, Opnd::Reg((d, _)), src) => return emit(64, &[0x0f, 0xaf], d, &src, false, &[]),
         (_, Op::Lea, Opnd::Reg((d, _)), src) => return emit(64, &[0x8d], d, &src, false, &[]),
         (_, Op::Cmov(c), Opnd::Reg((d, _)), src) => return emit(64, &[0x0f, 0x40 | c.code()], d, &src, false, &[]),
@@ -158,6 +159,23 @@ pub fn encode(i: &Ins) -> Vec<u8> {
     }
 }
 
+/// The prefix (66 or f3) stands before the REX byte that `emit` may put first.
+pub fn vector(v: &Vector) -> Vec<u8> {
+    let x = |r: u8| r - crate::model::XMM0;
+    let reg = |r: u8| Opnd::Reg((r, 128));
+    let (prefix, w, opcode, field, rm) = match *v {
+        Vector::Load(d, m) => (0xf3, 32, 0x6f, x(d), Opnd::Mem(m)),
+        Vector::Store(m, s) => (0xf3, 32, 0x7f, x(s), Opnd::Mem(m)),
+        Vector::Movq(d, s) => (0x66, 64, 0x6e, x(d), reg(s)),
+        Vector::Punpcklqdq(d, s) => (0x66, 32, 0x6c, x(d), reg(x(s))),
+        Vector::Pcmpeqb(d, s) => (0x66, 32, 0x74, x(d), reg(x(s))),
+        Vector::Pmovmskb(d, s) => (0x66, 32, 0xd7, d, reg(x(s))),
+    };
+    let mut out = vec![prefix];
+    out.extend(emit(w, &[0x0f, opcode], field, &rm, false, &[]));
+    out
+}
+
 /// `push` and `pop`, which take only 64-bit registers.
 fn stack_op(base: u8, r: u8) -> Vec<u8> {
     let op = base | (r & 7);
@@ -176,6 +194,7 @@ pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
     loop {
         let size = |i: usize| match &b.body[i].kind {
             Kind::Ins(x) => encode(x).len(),
+            Kind::Vector(v) => vector(v).len(),
             Kind::Jcc(..) => [2, 6][wide[i] as usize],
             Kind::Jmp(_) => [2, 5][wide[i] as usize],
             Kind::Push(r) | Kind::Pop(r) => stack_op(0, *r).len(),
@@ -193,6 +212,7 @@ pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
         for i in 0..n {
             out.push(match &b.body[i].kind {
                 Kind::Ins(x) => encode(x),
+                Kind::Vector(v) => vector(v),
                 Kind::Ret => vec![0xc3],
                 Kind::Label(_) | Kind::Loop { .. } => vec![],
                 Kind::Rep { copy } => vec![0xf3, if *copy { 0xa4 } else { 0xaa }],

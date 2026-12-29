@@ -2,7 +2,7 @@
 //! decoder, and programs to accept and to reject.
 use tenon::calls;
 use tenon::check::{check_source, Checked, Level};
-use tenon::interp::{self, Machine, Rng, V};
+use tenon::interp::{self, no_vectors, Machine, Rng, V};
 use tenon::model::{Flags, REGS};
 use tenon::native::{self, call, Map, Outcome, Regs};
 use tenon::solve::Solver;
@@ -38,7 +38,7 @@ fn the_cpu_does_what_the_model_says() {
             // Pointers can be anywhere when there is nothing to do.
             let place = |x: u64| if n == 0 { x } else { x % (301 - n) };
             let (to, at) = (place(r.next()), place(r.next()));
-            let mut m = Machine { regs: [0; 16].map(|_| V::Int(r.next())), mem: mem.clone(), flags: Flags::default(), stack: vec![], skipped: false };
+            let mut m = Machine { regs: no_vectors([0; 16].map(|_| V::Int(r.next()))), mem: mem.clone(), flags: Flags::default(), stack: vec![], skipped: false };
             (m.regs[1], m.regs[7]) = (V::Int(n), V::Ptr(0, to));
             m.regs[6] = if copy { V::Ptr(from, at) } else { m.regs[6] };
             let mut real_mem = mem.clone();
@@ -46,9 +46,10 @@ fn the_cpu_does_what_the_model_says() {
             let bits = |v: V| match v {
                 V::Int(v) => v,
                 V::Ptr(p, off) => base[p].wrapping_add(off),
+                V::Vec(_) => unreachable!(),
             };
             let flags = 0x202 | r.next() & 0x8d5;
-            let mut real = Regs { r: m.regs.map(bits), flags };
+            let mut real = Regs { r: std::array::from_fn(|k| bits(m.regs[k])), flags, ..Default::default() };
             if m.rep(copy).is_none() {
                 assert!(copy && one && n > 0 && to.abs_diff(at) < n, "{n} bytes from {at} to {to}");
                 refused += 1;
@@ -72,7 +73,7 @@ fn the_model_refuses_bad_ranges() {
     let rep = |copy: bool, to: (usize, u64), from: (usize, u64), n: u64| {
         let mut regs = [V::Int(0); 16];
         (regs[1], regs[6], regs[7]) = (V::Int(n), V::Ptr(from.0, from.1), V::Ptr(to.0, to.1));
-        Machine { regs, mem: vec![vec![0; 10]; 2], flags: Flags::default(), stack: vec![], skipped: false }.rep(copy).is_some()
+        Machine { regs: no_vectors(regs), mem: vec![vec![0; 10]; 2], flags: Flags::default(), stack: vec![], skipped: false }.rep(copy).is_some()
     };
     for copy in [true, false] {
         assert!(rep(copy, (0, 0), (1, 0), 10) && rep(copy, (0, 10), (1, 10), 0) && rep(copy, (0, 99), (0, 99), 0));
@@ -103,7 +104,7 @@ fn terms_say_the_same() {
         let run = |copy: bool| {
             let mut regs = [V::Int(0x42); 16];
             (regs[1], regs[6], regs[7]) = (V::Int(n), V::Ptr(1, from), V::Ptr(0, to));
-            let mut m = Machine { regs, mem: vec![a.clone(), b.clone()], flags: Flags::default(), stack: vec![], skipped: false };
+            let mut m = Machine { regs: no_vectors(regs), mem: vec![a.clone(), b.clone()], flags: Flags::default(), stack: vec![], skipped: false };
             m.rep(copy).unwrap();
             m.mem.remove(0)
         };

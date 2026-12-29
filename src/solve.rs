@@ -222,10 +222,42 @@ impl Solver {
     /// Do the facts imply the goal? Facts with `forall` are used only at the
     /// indexes in play, which can miss a proof but never invent one.
     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
-        if self.prove_written(facts, l0, goal, cands) {
+        if self.prove_cases(facts, l0, goal, cands) || self.prove_written(facts, l0, goal, cands) {
             return Verdict::Proved;
         }
         self.prove_at(facts, l0, goal, cands, show, false)
+    }
+
+    /// A claim after 16 bytes at a time were read, in pieces: the solver runs out of its
+    /// budget when it has to find these cases itself.
+    fn prove_cases(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> bool {
+        let usable = |f: &&Fact| !(l0 && f.mem);
+        let small = facts.iter().filter(usable).rev().filter_map(|f| f.small).find(|s| mentions(goal.m, s.0));
+        let runs = if goal.vars.len() == 1 && facts.iter().any(|f| f.vector) { runs(cands) } else { vec![] };
+        let many = runs.iter().map(|r| r.len()).sum::<usize>() > 16;
+        if many || small.is_some() && !runs.is_empty() {
+            // Each element of the runs that were read, then all others. Where `inside`
+            // is false, `t` is in none of the runs, also past 2^64.
+            let t = var(64);
+            let g = goal.at(&[t]);
+            let inside = runs.iter().fold(bool(false), |any, r| disj(any, ult(sub(t, r[0]), b64(r.len() as u64))));
+            let rest = Formula { vars: vec![t], m: disj(inside, g.m), idx: g.idx };
+            // What was read there says nothing about other places. Fewer facts never prove more.
+            let few: Vec<Fact> = facts.iter().filter(|f| !f.vector).cloned().collect();
+            let mut ask = |facts: &[Fact], g: &Formula| self.prove_at(facts, l0, g, cands, &[], false) == Verdict::Proved;
+            return runs.concat().iter().all(|j| ask(facts, &goal.at(&[*j]))) && (ask(&few, &rest) || ask(facts, &rest));
+        }
+        // Each value of a number that `bsf` found. The fact says that it is below `n`.
+        let Some((r, n)) = small else { return false };
+        (0..n).all(|k| {
+            let mut to = HashMap::from([(r, bv(width(r), k as u64))]);
+            let mut put = |t: T| subst(t, &mut to);
+            let mut with = |f: &Formula| Formula { vars: f.vars.clone(), m: put(f.m), idx: f.idx.iter().map(|i| put(*i)).collect() };
+            let goal = with(goal);
+            let facts: Vec<Fact> = facts.iter().filter(usable).map(|f| Fact { f: with(&f.f), small: None, ..f.clone() }).collect();
+            let cands: Vec<T> = cands.iter().map(|c| put(*c)).collect();
+            facts.iter().any(|f| as_bool(f.f.m) == Some(false)) || self.prove_at(&facts, l0, &goal, &cands, &[], false) == Verdict::Proved
+        })
     }
 
     /// A claim about every element, right after a run of bytes was written: ask
@@ -367,6 +399,30 @@ fn counts_from(t: T, i: T) -> bool {
             N::Sub(a, _) => counts_from(a, i),
             _ => false,
         }
+}
+/// The pieces of the list, of 8 terms or more, in which each term is one more than the term before.
+fn runs(all: &[T]) -> Vec<Vec<T>> {
+    let mut out: Vec<Vec<T>> = vec![];
+    for t in all {
+        match out.last_mut() {
+            Some(r) if *t == add(r[0], b64(r.len() as u64)) => r.push(*t),
+            _ => out.push(vec![*t]),
+        }
+    }
+    out.retain(|r| r.len() >= 8);
+    out
+}
+fn mentions(t: T, x: T) -> bool {
+    let (mut todo, mut seen) = (vec![t], HashSet::new());
+    while let Some(t) = todo.pop() {
+        if t == x {
+            return true;
+        }
+        if seen.insert(t) {
+            todo.extend(kids(node(t)));
+        }
+    }
+    false
 }
 /// The byte offsets that a term reads.
 fn reads(t: T) -> Vec<T> {

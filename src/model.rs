@@ -8,6 +8,9 @@ use crate::term::*;
 pub const REGS: [&str; 16] = [
     "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
+/// Registers are numbered: 0 to 15 as in `REGS`, then `xmm0` to `xmm15`.
+pub const ALL_REGS: usize = 32;
+pub const XMM0: u8 = 16;
 pub const RAX: u8 = 0;
 pub const RCX: u8 = 1;
 pub const RDX: u8 = 2;
@@ -35,6 +38,8 @@ pub enum Op {
     Xor,
     Test,
     Imul,
+    /// The place of the lowest bit that is 1. There must be one.
+    Bsf,
     /// The destination is rax; rdx gets the high half.
     Mul,
     Shl,
@@ -88,7 +93,7 @@ impl Op {
         !matches!(self, Op::Cmp | Op::Test)
     }
     pub fn reads_dst(self) -> bool {
-        !matches!(self, Op::Mov | Op::Movzx | Op::Lea | Op::Bswap | Op::Neg | Op::Not)
+        !matches!(self, Op::Mov | Op::Movzx | Op::Lea | Op::Bswap | Op::Neg | Op::Not | Op::Bsf)
     }
     pub fn unary(self) -> bool {
         matches!(self, Op::Bswap | Op::Neg | Op::Not)
@@ -111,6 +116,7 @@ impl Op {
             Op::Shl | Op::Shr | Op::Sar => CF | ZF | SF,
             Op::Rol | Op::Ror => CF | before & (ZF | SF),
             Op::Imul | Op::Mul => CF | OF,
+            Op::Bsf => 0,
             _ => ALL_FLAGS,
         }
     }
@@ -224,6 +230,10 @@ pub fn exec(op: Op, a: Option<T>, b: T, before: &Flags) -> Out {
             let flags = Flags { cf: lost, of: lost, zf: None, sf: None };
             Out { val: Some(mul(old(), b)), high: Some(mul_high(old(), b)), flags }
         }
+        Op::Bsf => {
+            let first = (0..w).rev().fold(zero, |r, k| ite(bit(k, b), bv(w, k as u64), r));
+            out(first, Flags::default())
+        }
         Op::Shl | Op::Shr | Op::Sar | Op::Rol | Op::Ror => {
             let a = old();
             let k = as_const(b).expect("shift counts are constants") as u8;
@@ -258,6 +268,41 @@ pub fn taken(c: Cond, f: &Flags) -> T {
         Cond::Ge => not(taken(Cond::L, f)),
         Cond::G => not(taken(Cond::Le, f)),
     }
+}
+
+/// Says that `r` is what `bsf` makes of `b`, which is not 0: bit `r` is 1 and all below it are 0.
+/// The same as in `exec`, but the solver finds these small claims much easier.
+pub fn is_first_bit(r: T, b: T) -> Vec<T> {
+    let w = width(b);
+    let bit = |k: u8| eq(ext(k, k, b), bv(1, 1));
+    let at = |k: u8| bv(w, k as u64);
+    let mut all = vec![ult(r, bv(w, w as u64))];
+    for k in 0..w {
+        all.push(disj(not(eq(r, at(k))), bit(k)));
+        all.push(disj(not(ult(at(k), r)), not(bit(k))));
+    }
+    all
+}
+
+/// The bytes of a vector register, the lowest first.
+pub type Bytes = [T; 16];
+
+/// `movq xmm, r64`: the upper half becomes 0.
+pub fn movq(v: T) -> Bytes {
+    std::array::from_fn(|k| if k < 8 { ext(8 * k as u8 + 7, 8 * k as u8, v) } else { bv(8, 0) })
+}
+/// `punpcklqdq`: the lower half of `a`, then the lower half of `b`.
+pub fn punpcklqdq(a: Bytes, b: Bytes) -> Bytes {
+    std::array::from_fn(|k| if k < 8 { a[k] } else { b[k - 8] })
+}
+/// `pcmpeqb`: 255 where the bytes are equal, else 0.
+pub fn pcmpeqb(a: Bytes, b: Bytes) -> Bytes {
+    std::array::from_fn(|k| ite(eq(a[k], b[k]), bv(8, 255), bv(8, 0)))
+}
+/// `pmovmskb`: bit `k` is the top bit of byte `k`.
+pub fn pmovmskb(a: Bytes) -> T {
+    let top = |k: usize| ext(7, 7, a[k]);
+    zx(32, (1..16).fold(top(0), |low, k| cat(top(k), low)))
 }
 
 /// New 64-bit register value after writing `v` to its low bits.

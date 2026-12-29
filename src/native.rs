@@ -15,6 +15,7 @@ use std::ptr::null_mut;
 pub struct Regs {
     pub r: [u64; 16],
     pub flags: u64,
+    pub x: [u128; 16],
 }
 
 std::arch::global_asm!(
@@ -26,6 +27,8 @@ std::arch::global_asm!(
     "push rsi",
     "push qword ptr [rdi + 128]",
     "popfq",
+    // `x` starts at byte 144, because it is aligned to 16.
+    "movdqu xmm0, [rdi + 144]; movdqu xmm1, [rdi + 160]; movdqu xmm2, [rdi + 176]; movdqu xmm3, [rdi + 192]; movdqu xmm4, [rdi + 208]; movdqu xmm5, [rdi + 224]; movdqu xmm6, [rdi + 240]; movdqu xmm7, [rdi + 256]; movdqu xmm8, [rdi + 272]; movdqu xmm9, [rdi + 288]; movdqu xmm10, [rdi + 304]; movdqu xmm11, [rdi + 320]; movdqu xmm12, [rdi + 336]; movdqu xmm13, [rdi + 352]; movdqu xmm14, [rdi + 368]; movdqu xmm15, [rdi + 384]",
     "mov rax, [rdi]; mov rcx, [rdi + 8]; mov rdx, [rdi + 16]; mov rbx, [rdi + 24]",
     "mov rbp, [rdi + 40]; mov rsi, [rdi + 48]; mov r8, [rdi + 64]; mov r9, [rdi + 72]",
     "mov r10, [rdi + 80]; mov r11, [rdi + 88]; mov r12, [rdi + 96]; mov r13, [rdi + 104]",
@@ -34,6 +37,7 @@ std::arch::global_asm!(
     "pushfq",
     "push rdi",
     "mov rdi, [rsp + 24]",
+    "movdqu [rdi + 144], xmm0; movdqu [rdi + 160], xmm1; movdqu [rdi + 176], xmm2; movdqu [rdi + 192], xmm3; movdqu [rdi + 208], xmm4; movdqu [rdi + 224], xmm5; movdqu [rdi + 240], xmm6; movdqu [rdi + 256], xmm7; movdqu [rdi + 272], xmm8; movdqu [rdi + 288], xmm9; movdqu [rdi + 304], xmm10; movdqu [rdi + 320], xmm11; movdqu [rdi + 336], xmm12; movdqu [rdi + 352], xmm13; movdqu [rdi + 368], xmm14; movdqu [rdi + 384], xmm15",
     "mov [rdi], rax; mov [rdi + 8], rcx; mov [rdi + 16], rdx; mov [rdi + 24], rbx",
     "mov [rdi + 40], rbp; mov [rdi + 48], rsi; mov [rdi + 64], r8; mov [rdi + 72], r9",
     "mov [rdi + 80], r10; mov [rdi + 88], r11; mov [rdi + 96], r12; mov [rdi + 104], r13",
@@ -136,7 +140,7 @@ pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
     let rs = regions(b);
     let mem: Vec<Guarded> = input.mem.iter().map(|m| Guarded::new(m, end)).collect();
     let mut rng = crate::interp::Rng(7);
-    let mut regs = Regs { r: [0; 16].map(|_: u64| rng.next()), flags: 0x202 };
+    let mut regs = Regs { r: [0; 16].map(|_: u64| rng.next()), flags: 0x202, x: [0; 16].map(|_: u64| (rng.next() as u128) << 64 | rng.next() as u128) };
     let (mut p, mut n) = (0, 0);
     for x in &b.ins {
         let r = &mut regs.r[x.reg.0 as usize];
