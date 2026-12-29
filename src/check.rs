@@ -832,6 +832,7 @@ fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> b
     let solvers = informed(PARTS, sv);
     let done = in_parallel(if only.is_some() { 1 } else { PARTS }, |k| {
         let mut sv = solvers[k].lock().unwrap();
+        sv.again = false;
         let e = symex::entry(b);
         let obs = symex::run(b, &flow, &e).ok()?;
         let was = |o: &&Ob| only.is_none_or(|r| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));
