@@ -124,6 +124,7 @@ BUGS = [
     ("src/cabi.rs", "(true, s) => format!(\"{{ int tenon_met = 0;", "(true, s) => format!(\"{{ int tenon_met = 1;", ["--test", "build", "--", "checked"], "exists always holds in C"),
     ("src/check.rs", "        interp::allowed(b, rs, &i).map(|_| i)\n", "        Some(i)\n", ["--test", "programs", "tables"], "an input that the solver names is not checked"),
     ("src/check.rs", "disj(any, not(eq(e.names[n], b64(*v))))", "bool(true)", ["--test", "programs", "tables"], "the solver names one input again and again"),
+    ("src/check.rs", "if sv.dry > dry {", "if false {", ["--test", "programs", "hard_blocks"], "pairs of edits after the solver ran out"),
 ]
 
 

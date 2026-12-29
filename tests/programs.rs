@@ -233,6 +233,21 @@ fn questions_about_repairs_are_counted() {
     }
 }
 
+/// Wrong code that copies 64 bytes on each pass: single edits run out of steps already, so pairs are left out.
+#[test]
+fn hard_blocks_get_no_pairs_of_repairs() {
+    let lib = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/bytes.tn")).unwrap();
+    let copy = &lib[lib.find("block copy_bytes").unwrap()..lib.find("block fill_bytes").unwrap()];
+    let (from, to) = ("  movdqu xmmword [rdi + rcx + 16], xmm1\n", "  movdqu xmmword [rdi + rcx + 16], xmm2\n");
+    assert_eq!(copy.matches(from).count(), 1);
+    let mut sv = Solver::new().unwrap();
+    let c = check_source(&format!("{}\n", copy.replace(from, to).trim_end()), &mut sv);
+    assert!(codes(&c).iter().any(|x| x.0 == "E-INV"), "{}", c.json);
+    println!("{} questions", sv.queries);
+    // With pairs there were 1765.
+    assert!(sv.queries < 900, "{} questions", sv.queries);
+}
+
 /// Code that is not safe gets no further, in any part of the check. This one asked 167
 /// questions and took 38 s before D80, nearly all for claims about its results.
 #[test]
