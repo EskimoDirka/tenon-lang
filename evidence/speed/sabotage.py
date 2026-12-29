@@ -26,7 +26,7 @@ COUNT = ["--test", "programs", "questions"]
 BUGS = [
     ("src/solve.rs", "b64(at.len() as u64))", "b64(at.len() as u64 + 1))", TERMS, "one byte after the written run is not asked about"),
     ("src/solve.rs", "if !at.iter().all(|j| self.prove_at", "if false && !at.iter().all(|j| self.prove_at", TERMS, "the written bytes are not asked about"),
-    ("src/solve.rs", "self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved\n", "{ let _ = rest; true }\n", TERMS, "all other places are not asked about"),
+    ("src/solve.rs", "(self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved).then_some(true)", "{ let _ = rest; Some(true) }", TERMS, "all other places are not asked about"),
     ("src/term.rs", "i.0 == j.0 && i.1 != j.1", "i.1 != j.1", TERMS, "different terms count as never equal"),
     ("src/edit.rs", "(print_header(&new) == print_header(b)).then_some(text)", "Some(text)", REPAIR, "a repair may change the header"),
     ("src/edit.rs", "if l.trim() != from {", "if false {", REPAIR, "a repair lands on another line"),
