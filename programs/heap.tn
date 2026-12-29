@@ -1,0 +1,179 @@
+block heap_alloc
+  in rdi = map: &mut [u8; m]
+  in rsi = m: u64
+  in rdx = heap: &[u8; cap]
+  in rcx = cap: u64
+  in r8 = n: u64
+  out rax = p: ptr heap
+  clobber r8, r9, r10, xmm0, xmm1, flags
+  stack 8
+  def k = (n + (if n < 1 then 1 else 0) - 1 >> 4) + 1
+  live heap[i]: i >> 4 < m && map[i >> 4] != 0
+  need m <= cap >> 4
+  seq left[0] = k, left[j + 1] = if map[j] == 0 && left[j] != 0 then left[j] - 1 else k, j < m
+  give p != MAX => p & 15 == 0 && (p >> 4) + k <= m
+  give p != MAX => left[(p >> 4) + k] == 0
+  give forall j in 0..m + 1: j < (p >> 4) + k => left[j] != 0
+  give p != MAX => forall j in p >> 4..(p >> 4) + k: old map[j] == 0
+  give forall j in 0..m: map[j] == (if j < p >> 4 || j >= (p >> 4) + k then old map[j] else if j == p >> 4 then 1 else 2)
+{
+  cmp r8, 1
+  adc r8, 0
+  sub r8, 1
+  shr r8, 4
+  add r8, 1
+  mov r9, r8
+  xor eax, eax
+loop @scan
+  inv rax <= m
+  inv r8 == k
+  inv r9 > 0 && r9 <= k && k - r9 <= rax
+  inv r9 == left[rax]
+  inv forall j in 0..rax + 1: left[j] != 0
+  inv forall j in rax - (k - r9)..rax: map[j] == 0
+  dec m - rax
+  cmp rax, rsi
+  jae @none
+  cmp byte [rdi + rax], 0
+  jne @taken
+  add rax, 1
+  sub r9, 1
+  jne @scan
+  jmp @found
+@taken:
+  mov r9, r8
+  add rax, 1
+  call map_next
+  jmp @scan
+@none:
+  xor eax, eax
+  ret
+@found:
+  call map_mark
+  shl rax, 4
+  lea rax, [rdx + rax]
+  ret
+}
+
+block map_next
+  in rdi = map: &[u8; m]
+  in rsi = m: u64
+  in rax = i: u64
+  out rax = r: u64
+  clobber r10, xmm0, xmm1, flags
+  stack 0
+  need i <= m
+  give r >= i && r <= m
+  give forall j in i..r: map[j] != 0
+  give forall j in i + 1..r + 1: map[j - 1] != 0
+  give r > i => map[r - 1] != 0
+  give r < m => map[r] == 0
+{
+  xor r10d, r10d
+  movq xmm1, r10
+loop @wide
+  inv rax >= i && rax <= m
+  inv forall j in i..rax: map[j] != 0
+  dec m - rax
+  lea r10, [rax + 16]
+  cmp r10, rsi
+  ja @last
+  movdqu xmm0, xmmword [rdi + rax]
+  pcmpeqb xmm0, xmm1
+  pmovmskb r10d, xmm0
+  test r10d, r10d
+  jne @hole
+  add rax, 16
+  jmp @wide
+@hole:
+  bsf r10d, r10d
+  add rax, r10
+  ret
+@last:
+loop @one
+  inv rax >= i && rax <= m
+  inv forall j in i..rax: map[j] != 0
+  dec m - rax
+  cmp rax, rsi
+  jae @end
+  cmp byte [rdi + rax], 0
+  je @end
+  add rax, 1
+  jmp @one
+@end:
+  ret
+}
+
+block map_mark
+  in rdi = map: &mut [u8; m]
+  in rsi = m: u64
+  in rax = end: u64
+  in r8 = k: u64
+  out rax = b: u64
+  clobber r8, flags
+  stack 0
+  need k > 0 && k <= end && end <= m
+  give b == end - k
+  give forall j in 0..m: map[j] == (if j < end - k || j >= end then old map[j] else if j == end - k then 1 else 2)
+{
+loop @mark
+  inv r8 > 0 && r8 <= k && rax <= end && r8 <= rax
+  inv rax - r8 == end - k
+  inv forall j in 0..m: map[j] == (if j < rax || j >= end then old map[j] else 2)
+  dec r8
+  sub rax, 1
+  mov byte [rdi + rax], 2
+  sub r8, 1
+  jne @mark
+  mov byte [rdi + rax], 1
+  ret
+}
+
+block heap_free
+  in rdi = map: &mut [u8; m]
+  in rsi = m: u64
+  in rdx = heap: &[u8; cap]
+  in rcx = cap: u64
+  in r8 = p: ptr heap
+  out rax = freed: u64
+  clobber r8, flags
+  stack 0
+  def b = p >> 4
+  def mine = p != MAX && p & 15 == 0 && b < m && map[b] == 1
+  live heap[i]: i >> 4 < m && map[i >> 4] != 0
+  need m <= cap >> 4
+  give !mine => freed == 0
+  give mine => freed > 0 && freed <= m && b + freed <= m
+  give mine => forall j in b + 1..b + freed: old map[j] == 2
+  give mine && b + freed < m => old map[b + freed] != 2
+  give forall j in 0..m: map[j] == (if mine && j >= b && j < b + freed then 0 else old map[j])
+{
+  xor eax, eax
+  test r8, r8
+  je @done
+  sub r8, rdx
+  test r8, 15
+  jne @done
+  shr r8, 4
+  cmp r8, rsi
+  jae @done
+  cmp byte [rdi + r8], 1
+  jne @done
+loop @clear
+  inv r8 < m
+  inv r8 >= b && rax == r8 - b
+  inv mine
+  inv r8 > b => map[r8] == 2
+  inv forall j in b + 1..r8: old map[j] == 2
+  inv forall j in 0..m: map[j] == (if j >= b && j < r8 then 0 else old map[j])
+  dec m - r8
+  mov byte [rdi + r8], 0
+  add rax, 1
+  add r8, 1
+  cmp r8, rsi
+  jae @done
+  cmp byte [rdi + r8], 2
+  je @clear
+@done:
+  ret
+}

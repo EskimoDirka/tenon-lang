@@ -78,6 +78,7 @@ enum Sort {
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
     Def,
+    Live,
     Need,
     Seq,
     Give,
@@ -246,6 +247,9 @@ impl Rs<'_> {
         if old && !r.mutable {
             return self.bad(format!("`old {region}[..]`: a read-only region cannot change; drop `old`"));
         }
+        if old && self.place == Place::Live {
+            return self.bad("`old` has no meaning in `live`; memory there is what it holds at each access");
+        }
         if old && !matches!(self.place, Place::Give | Place::Inv) {
             return self.bad("`old` is only for `give`, `inv` and `dec`; here memory already means entry");
         }
@@ -321,6 +325,24 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         }
         Ok(())
     };
+    for (i, l) in b.live.iter().enumerate() {
+        (rs.place, rs.line) = (Place::Live, l.line);
+        if !rs.regions.iter().any(|r| r.name == l.region) {
+            return bad(l.line, format!("`{}` is not a region", l.region));
+        }
+        if b.live[..i].iter().any(|k| k.region == l.region) {
+            return bad(l.line, format!("`{}` already has a `live` line; join the two with `&&`", l.region));
+        }
+        if taken(b, &l.var) {
+            return bad(l.line, format!("`{}` is already a name", l.var));
+        }
+        if let Some((n, _)) = b.defs.iter().find(|(n, c)| names_in(&l.rule, n) && reads_region(b, &c.e)) {
+            return bad(l.line, format!("`{n}` reads memory as it was on entry, but this line is about each moment; write the element out"));
+        }
+        rs.bound.push(l.var.clone());
+        rs.want(&l.rule, Sort::Bool)?;
+        rs.bound.pop();
+    }
     lines(&mut rs, Place::Need, b.need.iter().collect(), Sort::Bool)?;
     for q in &b.seqs {
         (rs.place, rs.line) = (Place::Seq, q.line);
@@ -385,6 +407,33 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         }
     }
     Ok(())
+}
+
+/// Does the line itself use this name?
+fn names_in(e: &Expr, n: &str) -> bool {
+    match e {
+        Expr::Name(x) => x == n,
+        Expr::Num(_) | Expr::Max | Expr::Reg(_) | Expr::Wide { .. } => false,
+        Expr::If(x, y, z) => [x, y, z].iter().any(|x| names_in(x, n)),
+        Expr::Elem { ix: x, .. } | Expr::Not(x) => names_in(x, n),
+        Expr::Bin(_, x, y) | Expr::Implies(x, y) => names_in(x, n) || names_in(y, n),
+        Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().any(|x| names_in(x, n)),
+    }
+}
+/// The regions that a line reads. In a `live` line, no `def` hides one.
+pub fn regions_read(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Elem { region, ix, .. } => {
+            out.push(region.clone());
+            regions_read(ix, out)
+        }
+        Expr::Wide { region, .. } => out.push(region.clone()),
+        Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) => {}
+        Expr::If(x, y, z) => [x, y, z].iter().for_each(|x| regions_read(x, out)),
+        Expr::Not(x) => regions_read(x, out),
+        Expr::Bin(_, x, y) | Expr::Implies(x, y) => [x, y].iter().for_each(|x| regions_read(x, out)),
+        Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().for_each(|x| regions_read(x, out)),
+    }
 }
 
 /// Does the line read memory, directly or through a `def`?
@@ -546,6 +595,13 @@ impl Cx<'_> {
     pub fn formula(&self, e: &Expr) -> (Formula, Vec<Formula>) {
         let mut s = St::default();
         let m = self.top(e, &mut s);
+        (Formula { vars: s.vars, m, idx: s.idx }, s.defined)
+    }
+    /// May element `i` be touched, by this `live` line? And when the line makes sense.
+    pub fn live(&self, l: &Live, i: T) -> (Formula, Vec<Formula>) {
+        let mut s = St::default();
+        s.bound.push((l.var.clone(), i));
+        let m = self.val(&l.rule, &mut s);
         (Formula { vars: s.vars, m, idx: s.idx }, s.defined)
     }
     pub fn int(&self, e: &Expr) -> (T, Vec<Formula>) {
@@ -779,6 +835,10 @@ const FIRST: u64 = 1 << 12;
 impl World<'_> {
     pub fn truth(&self, e: &Expr) -> Result<bool, NoValue> {
         self.ev(e, &mut vec![], false).map(|v| v != 0)
+    }
+    /// May element `i` be touched, by this `live` line?
+    pub fn live(&self, l: &Live, i: u64) -> Result<bool, NoValue> {
+        self.ev(&l.rule, &mut vec![(l.var.clone(), i)], false).map(|v| v != 0)
     }
     pub fn int(&self, e: &Expr) -> Result<u64, NoValue> {
         self.ev(e, &mut vec![], false)

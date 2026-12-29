@@ -8,6 +8,7 @@ block arena_alloc
   stack 0
   def at = used[0] + 15 & 0xfffffffffffffff0
   def ok = used[0] <= cap && n > 0 && at <= cap && n <= cap - at
+  live heap[i]: i < used[0]
   give p == MAX || n <= cap - p
   give ok => p == at && used[0] == at + n
   give !ok => p == MAX && used[0] == old used[0]
@@ -70,6 +71,7 @@ block pool_alloc
   stack 0
   def h = head[0]
   def ok = h < n && link[h] != MAX
+  live heap[i]: i >> 3 < n && link[i >> 3] == MAX
   need n <= cells
   need 8 * n <= cells
   give p == MAX || p + 8 <= cells
@@ -104,11 +106,12 @@ block pool_free
   clobber r9, r10, flags
   stack 0
   def b = p >> 3
-  def live = p != MAX && p & 7 == 0 && b < n && link[b] == MAX && head[0] != MAX
-  give ok == (if live then 1 else 0)
-  give live => head[0] == b && link[b] == old head[0]
-  give !live => head[0] == old head[0]
-  give forall i in 0..n: !(live && i == b) => link[i] == old link[i]
+  def mine = p != MAX && p & 7 == 0 && b < n && link[b] == MAX && head[0] != MAX
+  live heap[i]: i >> 3 < n && link[i >> 3] == MAX
+  give ok == (if mine then 1 else 0)
+  give mine => head[0] == b && link[b] == old head[0]
+  give !mine => head[0] == old head[0]
+  give forall i in 0..n: !(mine && i == b) => link[i] == old link[i]
 {
   test r9, r9
   je @no

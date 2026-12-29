@@ -68,7 +68,7 @@ loop @next
 }
 ```
 
-Header lines come in this order. `in`, `out`, `def`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
+Header lines come in this order. `in`, `out`, `def`, `live`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
 
 | Line | Meaning |
 |---|---|
@@ -77,6 +77,7 @@ Header lines come in this order. `in`, `out`, `def`, `need`, `seq`, `give`, `loo
 | `clobber REGS, flags` | Exactly the registers whose final value may differ from entry and which are not `out`. Comma-separated, 64-bit names even if only `eax` or `al` is written: `clobber rax, rcx, flags`. An input register you leave unchanged is not listed. `clobber none` if empty. Order: rax, rcx, rdx, rbx, rbp, rsi, rdi, r8 to r15, flags. |
 | `stack N` | Exactly the most bytes used below the entry `rsp`: 8 for each value pushed, and for each call 8 plus the callee's `stack`. |
 | `def name = EXPR` | Shorthand usable in contract lines. Memory inside a `def` means memory on entry. It may use `in` names and earlier `def` names. |
+| `live NAME[i]: EXPR` | Element `i` of this region may be touched only while the line is true (section 15). |
 | `need EXPR` | Must be true on entry. The caller proves it. |
 | `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | Names the sequence of numbers `s[0]` to `s[END]` for contract lines (section 6). |
 | `give EXPR` | True at every `ret`. This block proves it. |
@@ -346,6 +347,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-BOUNDS` | access may leave its region | fix the compare, or add an `inv` |
 | `E-WRITE` | write to a `&` region, or passes one as `&mut` | write elsewhere |
 | `E-NULL` | a pointer that can be null is used or moved | `test rax, rax` and `je` first |
+| `E-LIVE` | an element is touched while its `live` line is false, or a callee's `live` line differs from this block's | use it before it is given back; copy the callee's line |
 | `E-CLOBBER` `E-STACK` `E-OUT` | header does not match what the body does, a `ptr` result leads to no element, or `push` and `pop` do not pair up | save the register, check the size first, or propose a header change |
 | `E-FLOW` | jump breaks section 5 | use `loop` for backward jumps |
 | `E-INV` | `inv` false on entry or after a pass | the report says which |
@@ -527,7 +529,7 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole, trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
+Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
 
 ## 14. Vectors
 
@@ -609,10 +611,20 @@ loop @next
 - **It may be null.** Before you use it as an address, move it with `add`, `sub` or `lea`, or pass it as a region, it must be shown not to be null, else `E-NULL`. Write `test rax, rax` and `je @none`, or rely on a `give` that rules `MAX` out. Of the flags, that `test` sets only `zf`.
 - At `ret`, an `out` of this type is 0 or leads to the first byte of an element inside the region, else `E-OUT`. The end of the region is no element. Give null a `ret` of its own: a register that holds a pointer on one way to a label and 0 on the other is junk there.
 - `sub rcx, rdi` with two pointers into the same region gives their distance in bytes, as a number. The flags are then unknown.
-- A pointer into a region that you got as `&` may only be read through. It gives the right to nothing that the region itself does not allow, and nothing ends that right: that a block gave a piece of memory back is a matter for contracts.
+- A pointer into a region that you got as `&` may only be read through. It gives the right to nothing that the region itself does not allow. When that right ends is the matter of a `live` line, below.
 - It cannot be `secret`. No region holds address 0; the report then lists `no-region-holds-address-0` under `assumed`.
 
-**An allocator, and a block that uses it.** Both are L2. `arena_alloc` cuts `n` bytes off the unused end of `heap`, at a multiple of 16, or returns null. It takes `heap` as `&`, so its callers know that it changes nothing there. That the two pieces of `two` do not overlap follows from `used`, which the first call moved. `programs/alloc.tn` also has a pool of 64-byte blocks with `pool_alloc` and `pool_free`.
+**Memory that was given back.** `live heap[i]: i < used[0]` says when element `i` of `heap` is in use. Each read or write of the region in this block must meet only elements for which the line is true at that moment, else `E-LIVE`: use after free, and use before the memory was handed out.
+
+- The line reads memory as it is at each access, not as on entry. So it cannot use `old`, nor a `def` that reads memory, nor `forall`. It must make sense for each `i` below the region's length, whatever memory holds: write `i >> 3 < n && link[i >> 3] == MAX`, else `C-UNDEF`. One line for each region.
+- The allocator's header has the line, and each block that calls it must have one that means the same, else `E-LIVE`. So it cannot be forgotten: copy the callee's line, with your names.
+- A callee without such a line may get only elements that are live, such as the 64 bytes at `p`, and not what the line reads as `&mut`.
+- A `rep` of more than one byte may not write what the line of its region, or of its source, reads.
+- In a loop, say in `inv` which elements are still in use: `inv link[b] == MAX`.
+- It is a claim about the code like `give`, so it needs L2 and is no part of L0. Contract lines may speak of any element, live or not.
+- After a second `pool_alloc` has handed out the same place again, the line is true there again. A pointer kept from before then leads to the new owner's memory, and only `give` lines about its contents notice that.
+
+**An allocator, and a block that uses it.** Both are L2. `arena_alloc` cuts `n` bytes off the unused end of `heap`, at a multiple of 16, or returns null. It takes `heap` as `&`, so its callers know that it changes nothing there. That the two pieces of `two` do not overlap follows from `used`, which the first call moved. `programs/alloc.tn` also has a pool of 64-byte blocks with `pool_alloc` and `pool_free`. `programs/heap.tn` has `heap_alloc` and `heap_free` for blocks of any size: one byte of `map` for each 16 bytes of `heap` says 0 for free, 1 for the start of a block and 2 for the rest of it. Start with a `map` full of zeros.
 
 ```tenon
 block arena_alloc
@@ -625,6 +637,7 @@ block arena_alloc
   stack 0
   def at = used[0] + 15 & 0xfffffffffffffff0
   def ok = used[0] <= cap && n > 0 && at <= cap && n <= cap - at
+  live heap[i]: i < used[0]
   give p == MAX || n <= cap - p
   give ok => p == at && used[0] == at + n
   give !ok => p == MAX && used[0] == old used[0]
@@ -657,6 +670,7 @@ block two
   out rax = r: u64
   clobber rcx, r8, r9, r10, flags
   stack 8
+  live heap[i]: i < used[0]
   need cap >= 100
   need used[0] == 0
   give r == 7

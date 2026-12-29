@@ -85,7 +85,9 @@ pub fn header(blocks: &[Block]) -> String {
     let mut out = String::from(
         "/* Written by `tenon build`. The caller must keep every `need` line and pass regions\n   \
          that are mapped, as long as the header says, and not changed by anyone else during\n   \
-         the call. A `&mut` region overlaps no other region. */\n#pragma once\n#include <stdint.h>\n\
+         the call. A `&mut` region overlaps no other region. A `ptr` argument is NULL or leads to\n   \
+         the start of an element of its region. An element of a region with a `live` line is\n   \
+         touched only while that line is true. */\n#pragma once\n#include <stdint.h>\n\
          #ifdef __cplusplus\n#define restrict __restrict\nextern \"C\" {\n#endif\n",
     );
     for b in blocks {
