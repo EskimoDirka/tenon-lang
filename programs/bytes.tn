@@ -149,13 +149,56 @@ block find_byte
   in rsi = n: u64
   in dl = want: u8
   out rax = r: u64
-  clobber rcx, r8, r9, r10, r11, flags
+  clobber rcx, r8, r9, r10, r11, xmm0, xmm1, xmm2, flags
   stack 0
   give r <= n
   give forall i in 0..r: buf[i] != want
   give r < n => buf[r] == want
 {
   xor eax, eax
+  mov r8, rsi
+  sub r8, 32
+  jb @small
+  movzx ecx, dl
+  mov rax, 0x101010101010101
+  imul rcx, rax
+  movq xmm1, rcx
+  punpcklqdq xmm1, xmm1
+  xor eax, eax
+loop @wide
+  inv n >= 32
+  inv rax <= n - 32
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm1
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  jne @found
+  add rax, 32
+  cmp rax, r8
+  jbe @wide
+  mov rax, r8
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm1
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  jne @found
+  mov rax, rsi
+  ret
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+  ret
+@small:
   mov r11, rsi
   sub r11, 8
   jb @short
@@ -215,13 +258,56 @@ block find_difference
   in rsi = b: &[u8; n]
   in rdx = n: u64
   out rax = r: u64
-  clobber rcx, r8, flags
+  clobber rcx, r8, r9, xmm0, xmm1, xmm2, xmm3, flags
   stack 0
   give r <= n
   give forall i in 0..r: a[i] == b[i]
   give r < n => a[r] != b[r]
 {
   xor eax, eax
+  mov r8, rdx
+  sub r8, 32
+  jb @small
+loop @wide
+  inv n >= 32
+  inv rax <= n - 32
+  inv forall i in 0..rax: a[i] == b[i]
+  dec n - rax
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm1, xmmword [rsi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  movdqu xmm3, xmmword [rsi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm3
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  xor ecx, -1
+  jne @found
+  add rax, 32
+  cmp rax, r8
+  jbe @wide
+  mov rax, r8
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm1, xmmword [rsi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  movdqu xmm3, xmmword [rsi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm3
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  xor ecx, -1
+  jne @found
+  mov rax, rdx
+  ret
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+  ret
+@small:
   mov r8, rdx
   sub r8, 8
   jb @short
