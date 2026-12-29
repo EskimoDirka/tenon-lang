@@ -184,7 +184,7 @@ fn c_calls_the_real_routines() {
     let d = Dir::new("real");
     let mut parts = vec![];
     for name in ["crc32", "mod_add256", "parse_u64"] {
-        let o = build(&Path::new(ROOT).join(format!("tests/programs/{name}.tn")), &d.0.join(name), None);
+        let o = build(&Path::new(ROOT).join(format!("programs/{name}.tn")), &d.0.join(name), None);
         assert_eq!(o.status.code(), Some(0), "{name}: {}", text(&o.stdout));
         parts.push(d.0.join(format!("{name}.s")));
     }

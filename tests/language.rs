@@ -12,7 +12,7 @@ fn check(src: &str) -> Checked {
     check_source(src, &mut Solver::new().unwrap())
 }
 fn program(n: &str) -> String {
-    std::fs::read_to_string(format!("{}/tests/programs/{n}.tn", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read_to_string(format!("{}/programs/{n}.tn", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 fn codes(c: &Checked) -> Vec<(&'static str, usize)> {
     c.reports.iter().flat_map(|r| r.problems.iter().map(|p| (p.d.code, p.d.line))).collect()
