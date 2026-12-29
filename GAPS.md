@@ -39,7 +39,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
-| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 3.4 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
+| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 2.5 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
 | Copies and fills of about 100 to 2000 bytes take up to 2.5 times as long as in Rust, also with 16-byte registers (D73, D84). At 16 KB they are equal on the Intel and the AMD CPU we measured | With 32-byte registers, if they come |
 | Eight or more `rep` copies in a row, each reading what the one before wrote, are slow to prove: 2 s for 8 and 15 s for 9. The time goes to the solver | Accepted: write the copies as a loop, which is proven in 0.3 s (D74) |
 | Comparing 16 or more bytes on each pass with 8-byte loads runs out of budget (D69). With vector loads 32 are proven, and the library uses them (D78) | No plan: use vector loads |
