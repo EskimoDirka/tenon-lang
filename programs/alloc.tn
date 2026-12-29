@@ -1,0 +1,133 @@
+block arena_alloc
+  in rdi = used: &mut [u64; 1]
+  in rsi = heap: &[u8; cap]
+  in rdx = cap: u64
+  in rcx = n: u64
+  out rax = p: ptr heap
+  clobber r8, r9, flags
+  stack 0
+  def at = used[0] + 15 & 0xfffffffffffffff0
+  def ok = used[0] <= cap && n > 0 && at <= cap && n <= cap - at
+  give p == MAX || n <= cap - p
+  give ok => p == at && used[0] == at + n
+  give !ok => p == MAX && used[0] == old used[0]
+{
+  mov r8, qword [rdi]
+  cmp r8, rdx
+  ja @full
+  test rcx, rcx
+  je @full
+  add r8, 15
+  and r8, -16
+  mov r9, rdx
+  sub r9, r8
+  jb @full
+  cmp rcx, r9
+  ja @full
+  lea rax, [rsi + r8]
+  add r8, rcx
+  mov qword [rdi], r8
+  ret
+@full:
+  xor eax, eax
+  ret
+}
+
+block pool_init
+  in rdi = head: &mut [u64; 1]
+  in rsi = link: &mut [u64; n]
+  in rdx = n: u64
+  clobber rax, rcx, flags
+  stack 0
+  give head[0] == 0
+  give forall i in 0..n: link[i] == i + 1
+{
+  mov qword [rdi], 0
+  xor eax, eax
+  test rdx, rdx
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: link[i] == i + 1
+  dec n - rax
+  mov rcx, rax
+  add rax, 1
+  mov qword [rsi + rcx*8], rax
+  cmp rax, rdx
+  jb @next
+@done:
+  ret
+}
+
+block pool_alloc
+  in rdi = head: &mut [u64; 1]
+  in rsi = link: &mut [u64; n]
+  in rdx = n: u64
+  in rcx = heap: &[u64; cells]
+  in r8 = cells: u64
+  out rax = p: ptr heap
+  clobber r9, r10, flags
+  stack 0
+  def h = head[0]
+  def ok = h < n && link[h] != MAX
+  need n <= cells
+  need 8 * n <= cells
+  give p == MAX || p + 8 <= cells
+  give ok => p == 8 * h && head[0] == old link[h] && link[h] == MAX
+  give !ok => p == MAX && head[0] == h
+  give forall i in 0..n: !(ok && i == h) => link[i] == old link[i]
+{
+  mov r9, qword [rdi]
+  cmp r9, rdx
+  jae @full
+  mov r10, qword [rsi + r9*8]
+  cmp r10, -1
+  je @full
+  mov qword [rdi], r10
+  mov qword [rsi + r9*8], -1
+  shl r9, 6
+  lea rax, [rcx + r9]
+  ret
+@full:
+  xor eax, eax
+  ret
+}
+
+block pool_free
+  in rdi = head: &mut [u64; 1]
+  in rsi = link: &mut [u64; n]
+  in rdx = n: u64
+  in rcx = heap: &[u64; cells]
+  in r8 = cells: u64
+  in r9 = p: ptr heap
+  out rax = ok: u64
+  clobber r9, r10, flags
+  stack 0
+  def b = p >> 3
+  def live = p != MAX && p & 7 == 0 && b < n && link[b] == MAX && head[0] != MAX
+  give ok == (if live then 1 else 0)
+  give live => head[0] == b && link[b] == old head[0]
+  give !live => head[0] == old head[0]
+  give forall i in 0..n: !(live && i == b) => link[i] == old link[i]
+{
+  test r9, r9
+  je @no
+  sub r9, rcx
+  test r9, 63
+  jne @no
+  shr r9, 6
+  cmp r9, rdx
+  jae @no
+  cmp qword [rsi + r9*8], -1
+  jne @no
+  mov r10, qword [rdi]
+  cmp r10, -1
+  je @no
+  mov qword [rsi + r9*8], r10
+  mov qword [rdi], r9
+  mov eax, 1
+  ret
+@no:
+  xor eax, eax
+  ret
+}
