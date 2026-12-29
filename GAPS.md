@@ -41,12 +41,13 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
 | No vector instructions, so no competitive bulk copy or crypto speed (D8) | Brought forward by Ron: first 16-byte, then 32-byte ones, for searches, once a test shows that everyday Tenon stays as easy (D63, D70) |
-| Copies and fills of 1000 bytes and more take 2 to 5 times as long as in Rust (D69) | `rep movsb` and `rep stosb` are in the language (D71). Next: use them in the library |
+| Copies and fills of about 100 to 2000 bytes take up to 2.4 times as long as in Rust (D73). From 4 KB on they are equal on the one CPU we measured | With the vector instructions |
+| Many `rep` copies in a row inside one region are slow to check: doubling a pattern takes 0.4 s with 7 copies, 2.3 s with 8, and gave no answer in 20 s with 9. Found by the reviewer of D71 | Next change of the checker: remember these reads, or stop with an error |
 | Comparing 16 or more bytes on each pass runs out of budget, so `find_difference` takes 8 (D69) | With the vector instructions, which need the same |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
 | Checking a hard block still takes 4 to 7 s after an edit (D64) | After the library of fast routines: remember answers in a running checker |
-| `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions with Intel's list (D54) | 6: compare with the list, which we could not open so far. The rest is accepted, and in every report that relies on it |
+| `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions, which now include `rep movsb` and `rep stosb`, with Intel's list (D54, D71) | 6: compare with the list, which we could not open so far. The rest is accepted, and in every report that relies on it |
 | A block with `secret` may leave secret values in its `clobber` registers and in its old stack space. An attacking agent found this in `mod_add256` (D54) | Accepted, as in C. A line that asks for wiping, when a routine needs it |
 | `secret` cannot make anything public again, so a routine that may reveal a result by a jump is refused (D54) | When a routine needs it |
 

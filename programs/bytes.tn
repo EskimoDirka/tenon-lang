@@ -10,6 +10,8 @@ block copy_bytes
   mov r8, rdx
   sub r8, 8
   jb @short
+  cmp rdx, 512
+  jae @long
   mov rax, qword [rsi + r8]
   mov qword [rdi + r8], rax
   sub r8, 24
@@ -62,6 +64,14 @@ loop @byte
   jb @byte
 @done:
   ret
+@long:
+  mov r8, rdi
+  mov r9, rsi
+  mov rcx, rdx
+  rep movsb
+  mov rdi, r8
+  mov rsi, r9
+  ret
 }
 
 block fill_bytes
@@ -79,6 +89,8 @@ block fill_bytes
   mov r8, rsi
   sub r8, 8
   jb @short
+  cmp rsi, 512
+  jae @long
   mov qword [rdi + r8], rax
   sub r8, 24
   jbe @words
@@ -123,6 +135,12 @@ loop @byte
   cmp rcx, rsi
   jb @byte
 @done:
+  ret
+@long:
+  mov r8, rdi
+  mov rcx, rsi
+  rep stosb
+  mov rdi, r8
   ret
 }
 

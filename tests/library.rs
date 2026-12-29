@@ -17,7 +17,7 @@ fn block(name: &str) -> String {
 }
 
 /// `build` proves the file with both solvers. C then compares every routine with its own
-/// functions, for each length up to 300 and each offset up to 8, against pages that may not be touched.
+/// functions, for lengths up to 300, around 512 and near 4096, and each offset up to 8, against pages that may not be touched.
 #[test]
 fn c_calls_the_library() {
     let d = std::env::temp_dir().join(format!("tenon-library-{}", std::process::id()));
@@ -76,6 +76,11 @@ fn broken_versions_are_refused() {
         ("copy_bytes", "  mov qword [rdi + r8], rax\n", "", "E-INV"),
         ("copy_bytes", "mov rax, qword [rsi + r8]", "mov rax, qword [rsi]", "E-INV"),
         ("fill_bytes", "[rdi + rcx + 16], rax", "[rdi + rcx + 8], rax", "E-INV"),
+        ("copy_bytes", "  rep movsb\n", "", "E-GIVE"),
+        ("copy_bytes", "  mov rcx, rdx\n", "", "E-GIVE"),
+        ("copy_bytes", "  mov rsi, r9\n", "", "E-CLOBBER"),
+        ("fill_bytes", "  mov rcx, rsi\n", "", "E-GIVE"),
+        ("fill_bytes", "  mov rdi, r8\n", "", "E-CLOBBER"),
         ("find_byte", "[rdi + r11]", "[rdi + r11 + 1]", "E-BOUNDS"),
         ("find_byte", "jne @tail", "je @tail", "E-GIVE"),
         ("find_difference", "  jne @byte\n", "", "E-INV"),

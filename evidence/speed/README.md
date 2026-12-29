@@ -39,11 +39,22 @@ Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 an
 | `find_byte` | 0.34 to 0.57 | 0.26 to 0.28 | 0.24 | 0.25 |
 | `find_difference`, against a Rust loop | 0.15 to 0.62 | 0.10 to 0.19 | 0.06 to 0.13 | 0.06 to 0.13 |
 | `find_difference`, against Rust's `==` | 0.90 to 1.1 | 1.4 | 2.8 to 3.1 | 3.8 to 3.9 |
-| `copy_bytes` | 0.75 to 1.0 | 1.5 to 1.7 | 2.8 to 3.4 | 3.4 to 5.5 |
-| `fill_bytes` | 0.72 to 1.0 | 1.1 to 1.5 | 2.0 to 3.0 | 3.5 to 5.4 |
+| `copy_bytes` | 0.70 to 1.0 | 1.5 to 1.9 | 1.9 to 2.4 | 0.87 to 1.0 |
+| the same without `rep` | 0.75 to 1.0 | 1.5 to 1.7 | 2.8 to 3.4 | 3.4 to 5.5 |
+| `fill_bytes` | 0.72 to 1.0 | 1.0 to 1.5 | 1.6 to 2.4 | 0.87 to 1.0 |
+| the same without `rep` | 0.72 to 1.0 | 1.1 to 1.5 | 2.0 to 3.0 | 3.5 to 5.4 |
 | sketch of `rep movsb`, a copy | 1.0 to 1.2 | 1.1 to 1.3 | 2.3 to 2.5 | 0.97 to 1.0 |
 | sketch of `rep stosb`, a fill | 0.88 to 1.1 | 0.83 to 1.1 | 1.6 to 2.1 | 0.99 |
 | sketch of the AVX2 copy | 0.58 to 1.3 | 1.6 to 2.3 | 1.3 to 1.9 | 1.1 to 3.1 |
+
+From 512 bytes on, `copy_bytes` and `fill_bytes` use `rep movsb` and `rep stosb` (D73). Nanoseconds per call, the range over three alignments and two Rust builds:
+
+| Bytes | Copy, loop | Copy, `rep` | Fill, loop | Fill, `rep` |
+|---|---|---|---|---|
+| 200 | 8.9 to 11 | 11 to 14 | 6.5 to 17 | 12 to 13 |
+| 512 | 15 to 22 | 16 to 20 | 13 to 23 | 16 to 20 |
+| 1000 | 24 to 41 | 20 to 23 | 24 to 34 | 18 to 21 |
+| 4096 | 90 to 146 | 35 to 39 | 80 to 138 | 33 to 36 |
 
 `==` only answers yes or no, `find_difference` says where. **Correction:** the AVX2 copy above (1.07) was timed with buffers that happened to be well aligned. With others it takes 3 times as long as Rust. So `rep movsb` comes first (D70).
 
