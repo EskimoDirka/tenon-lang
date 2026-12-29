@@ -1,6 +1,6 @@
 # Tenon
 
-A typed, verified x86-64 assembly language written by agents, for agents. Status: milestone 5 of the v0.1 plan is under way: proofs that two solvers confirm, and proven code that C can call. 41 instructions, calls and stack use. Milestone 4 compared Tenon with Zero, C and Rust (`evidence/milestone4/`).
+A typed, verified x86-64 assembly language written by agents, for agents. Status: milestone 5 of the v0.1 plan. Three real routines in `programs/` are proven by two solvers and called from C (`evidence/milestone5/`). 41 instructions, calls and stack use. Milestone 4 compared Tenon with Zero, C and Rust (`evidence/milestone4/`).
 
 The name: a tenon is the part of a wood joint cut to fit its slot exactly, so the joint holds without nails. That suits a language where code has to fit its contract before it builds.
 
@@ -20,4 +20,4 @@ target/release/tenon build samples/copy.tn /tmp/copy   # writes copy.s and copy.
 cargo test                      # needs an x86-64 Linux machine, a C compiler and binutils
 ```
 
-`samples/` has programs to accept and to reject. `evidence/` keeps the design-stage scripts (throwaway, not the checker) and the programs that agents wrote.
+`programs/` has the real routines with their signed logs. `samples/` has programs to accept and to reject. `evidence/` keeps the design-stage scripts (throwaway, not the checker) and the programs that agents wrote.
