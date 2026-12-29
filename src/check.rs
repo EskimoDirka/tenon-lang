@@ -318,6 +318,7 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
             }
         }
         let e = symex::entry(b);
+        let mut claims = vec![];
         match &flow {
             _ if k == 0 => {
                 let (c, found) = contract_checks(b, &e, &inputs.all, &mut sv);
@@ -327,7 +328,8 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
                 Ok(obs) => {
                     part.claims.0 = obs.len();
                     let mine = obs.iter().enumerate().skip((k - 1) % PARTS).step_by(PARTS).filter(|o| o.1.l0 == l0);
-                    part.prove(b, f, &e, &seen, mine, &mut sv)
+                    part.prove(b, f, &e, &seen, mine, &mut sv);
+                    claims = obs;
                 }
                 Err(d) => part.stuck = Some(d),
             },
@@ -335,6 +337,8 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
         }
         if k > 0 && l0 && !(part.found.is_empty() && part.stuck.is_none()) {
             not_safe.store(true, Ordering::Relaxed);
+            // Only now, so that the other parts do not wait for it.
+            part.found.iter_mut().for_each(|(n, _, p)| explain(&claims[*n], p, &mut sv));
         }
         sv.stop();
         part
@@ -520,13 +524,21 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
         }
         let at = nums(o.show.iter().map(|x| x.0.clone()).zip(rest.iter().copied()));
         put("example", obj(vec![("kind", s("step")), ("in", nums(model.unwrap())), ("at", at)]));
-        // Said only to help: the claim has failed.
-        let left_out = o.l0 && o.facts.iter().any(|f| f.mem);
-        if left_out && sv.prove(&o.facts, false, &o.goal, &o.cands, &[]) == Verdict::Proved {
-            p.d.msg += "; it follows only from a fact about memory contents, which does not count for safety, so test it in code before this line";
+        if o.d.msg.contains("exists ") {
+            p.d.msg += "; only elements that the code or the contract names were tried for `exists`, so the example may be wrong";
         }
     }
     Some(p)
+}
+
+/// If safety failed at a state that only the solver knows, and facts about memory would rule it
+/// out, say so. The claim has failed either way. One question, and none in the search for repairs.
+fn explain(o: &Ob, p: &mut Problem, sv: &mut Solver) {
+    let step = p.more.iter().any(|(k, v)| k == "example" && matches!(v, J::Obj(x) if x.contains(&("kind".into(), s("step")))));
+    let helps = ["E-INV", "E-BOUNDS", "E-CALL", "E-NULL", "E-DIV"].contains(&o.d.code) && o.facts.iter().any(|f| f.mem);
+    if o.l0 && step && helps && sv.proved_by_all(&o.facts, &o.goal, &o.cands) {
+        p.d.msg += "; that this cannot happen follows only from a fact about memory contents, which does not count for safety, so test it in code before this line";
+    }
 }
 
 /// None: too many steps.
@@ -815,7 +827,6 @@ fn informed(n: usize, sv: &mut Solver) -> Vec<Mutex<Solver>> {
 /// fails ends the work.
 fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> bool {
     let Ok(flow) = flow_of(b, all) else { return false };
-    let failed = AtomicBool::new(false);
     let solvers = informed(PARTS, sv);
     let done = in_parallel(if only.is_some() { 1 } else { PARTS }, |k| {
         let mut sv = solvers[k].lock().unwrap();
@@ -824,8 +835,7 @@ fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> b
         let was = |o: &&Ob| only.is_none_or(|r| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));
         let mine: Vec<&Ob> = obs.iter().filter(was).skip(k).step_by(if only.is_some() { 1 } else { PARTS }).collect();
         for o in &mine {
-            if failed.load(Ordering::Relaxed) || discharge(b, &flow, &e, &[], o, &mut sv, &mut false).is_some() {
-                failed.store(true, Ordering::Relaxed);
+            if discharge(b, &flow, &e, &[], o, &mut sv, &mut false).is_some() {
                 return None;
             }
         }
@@ -833,9 +843,9 @@ fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> b
     });
     let sum: usize = done.iter().flatten().map(|c| c.1).sum();
     let ok = done.iter().all(|c| c.is_some_and(|c| only.is_some() || c.0 == sum));
-    // Where one part's failure ended the others, what they had answered depends on their speed.
+    // No part stops another, so what they asked, and whether it ran out of steps, is the same on every machine.
     for x in solvers {
-        sv.learn(x.into_inner().unwrap(), ok || only.is_some());
+        sv.learn(x.into_inner().unwrap(), true);
     }
     ok
 }

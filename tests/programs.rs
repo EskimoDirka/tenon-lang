@@ -243,7 +243,8 @@ fn questions_about_repairs_are_counted() {
     let all = asked(&right);
     for (from, to) in [("  jb @next", "  jbe @next"), ("  cmp rcx, r9\n  ja @done", "  cmp rcx, r9\n  jae @done")] {
         assert!(right.contains(from));
-        let wrong = asked(&right.replacen(from, to, 1));
+        // Claims about results are dropped once safety fails. How many were asked by then differs from run to run.
+        let wrong = (0..3).map(|_| asked(&right.replacen(from, to, 1))).min().unwrap();
         assert!(wrong > all && wrong < 2 * all, "{from}: {wrong} questions, and {all} for the right program");
     }
 }

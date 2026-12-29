@@ -25,8 +25,9 @@ REP = ["--test", "rep"]
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
-    ("src/check.rs", "let left_out = o.l0 && o.facts.iter().any(|f| f.mem);", "let left_out = false;", HINT, "a refused line does not name memory as the reason"),
-    ("src/check.rs", "if left_out && sv.prove(&o.facts, false, &o.goal, &o.cands, &[]) == Verdict::Proved {", "if left_out {", HINT, "memory is blamed for every refused line"),
+    ("src/check.rs", "if o.d.msg.contains(\"exists \") {", "if false {", SOME, "a true `exists` that nothing names is called false"),
+    ("src/check.rs", "o.l0 && step && helps && sv", "false && step && helps && sv", HINT, "a refused line does not name memory as the reason"),
+    ("src/check.rs", "step && helps && sv.proved_by_all(&o.facts, &o.goal, &o.cands)", "step && helps", HINT, "memory is blamed for every refused line"),
     ("src/symex.rs", "            st.mem[*r] = arr_var();\n", "", WALK, "a loop remembers memory that it writes"),
     ("src/symex.rs", "                _ => forget(kinds.regs[*r as usize], reg_name((*r, 64))),", "                _ => { let _ = forget(kinds.regs[*r as usize], reg_name((*r, 64))); continue }", WALK, "a loop remembers registers that it writes"),
     ("src/symex.rs", "yes.facts.push(Fact::new(Formula::plain(t)));", "yes.facts.push(Fact::new(Formula::plain(not(t))));", WALK, "a jump is taken when it is not"),

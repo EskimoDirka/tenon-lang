@@ -346,6 +346,11 @@ fn exists_is_shown_and_used() {
         let c = check(&caller(zero));
         assert!(codes(&c).iter().any(|x| x.0 == "E-CALL"), "{zero}: {}", c.json);
     }
+
+    // True, but no line names an element, so the solver has none to show. The message must not call it false.
+    let c = check(&block("in rdi = a: &[u8; n] / in rsi = n: u64 / out rax = r: u64 / clobber none / stack 0 / need n > 0 / give r == n / give exists i in 0..n: a[i] >= 0", "mov rax, rsi / ret"));
+    let p = &c.reports[0].problems[0].d;
+    assert!(p.code == "E-GIVE" && p.msg.contains("were tried for `exists`"), "{}", c.json);
 }
 
 /// Multiplication of numbers of several registers: rows of one element each, then the rows together.
@@ -536,14 +541,14 @@ fn refused_lines_say_when_memory_is_the_reason() {
     let hint = |need: &str| {
         let r = t(need, "");
         assert_eq!((r.level, r.problems[0].d.code), (Level::None, "E-INV"), "{:?}", r.problems);
-        r.problems[0].d.msg.contains("it follows only from a fact about memory contents")
+        r.problems[0].d.msg.contains("follows only from a fact about memory contents")
     };
     assert!(hint("need b[0] == 0 && n > 0 / "));
     assert!(!hint("need b[0] == 0 / "));
     assert!(!hint(""));
     // False only after a very long run, so the solver finds it, and no fact would help.
     let r = t("need b[0] == 0 / need n > 0 / ", "inv rax < 0x100000000000 / ");
-    assert!(r.problems[0].d.code == "E-INV" && !r.problems[0].d.msg.contains("it follows"), "{:?}", r.problems);
+    assert!(r.problems[0].d.code == "E-INV" && !r.problems[0].d.msg.contains("follows only"), "{:?}", r.problems);
     assert_eq!(t("need n > 0 / ", "").level, Level::Proven);
 }
 

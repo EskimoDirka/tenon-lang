@@ -497,6 +497,14 @@ impl Solver {
         v
     }
 
+    /// One question with a short budget: do all facts, also those about memory, imply the goal?
+    pub fn proved_by_all(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
+        self.steps = SHORT;
+        let v = self.prove_at(facts, false, goal, cands, &[], Use::All);
+        self.steps = RLIMIT;
+        v == Verdict::Proved
+    }
+
     fn prove_at(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T], pick: Use) -> Verdict {
         let fresh: Vec<T> = goal.vars.iter().map(|_| var(64)).collect();
         let g = goal.at(&fresh);

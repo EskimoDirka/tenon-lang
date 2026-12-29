@@ -974,6 +974,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Why:** "0 means that the buffers differ" and "there is a zero in the buffer" could not be written, so a compare that stops early had no full contract.
 - **Options:** (a) free nesting of `forall` and `exists`; (b) `exists` where `forall` may start a line, not under a `forall`; (c) a name for the element, given by the code. (b): (a) leads to questions that solvers often leave open, and (c) needs a new kind of variable and one more thing to get wrong. (b) covers every case we met.
 - **How:** relied on, it is a new number about which only the line is known. To be shown, its opposite, "no element is so", becomes a fact for all elements, and the solver has to find a contradiction. That is the usual rule of logic, and a wrong use of it is among the planted bugs.
+- A true line can be refused, because the solver only tries elements that the code or the contract names. The message then says so.
 - Safety still never rests on memory contents: a search for a byte that is known to be there needs its compare with the length.
 
 ## D98. Products of wide numbers
@@ -1025,11 +1026,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Why:** wrong code that copies 64 bytes per pass was refused only after 37 s to more than 200 s. Most of that went into repairs made of two edits, each of which used up the solver's budget.
 - **Options:** (a) a smaller budget for repairs, rejected in D57 because good repairs were lost; (b) stop the whole search at the first question that runs out; (c) try all single edits, and pairs only if no single edit ran out. (c): (b) loses repairs for ring buffers.
 - **Measured:** 40 programs with one wrong instruction or `inv` line each. All get as many repairs as before. For the copy code, one of them lost a "repair" of two edits that made the fast loop unreachable, which is no loss.
+- The full check of a repair used to stop all its parts at the first failure, at a point that depends on the machine, and so did the count. Now each part goes on to its own first failure. The reviewer found this by reading.
 - The rule counts questions, not time, so the report stays the same on every machine.
 
 ## D107. A refused `inv` says when memory facts are the reason
 
 - **Why:** a block that called `arena_alloc` had just learned `n > 0` from the promise of that block, and Tenon refused `inv r8 < n` with "can be false". That promise mentions memory, so L0 does not use it (SPEC section 7). The message did not say so, and looked like a mistake of the checker.
 - **Options:** (a) let such facts count for L0; (b) explain it in SPEC.md only; (c) ask the solver once more with all facts and say so in the message. (c): (a) would let safety rest on contracts that may be only tested, and (b) is read only by those who know what to look for.
-- This changes a message about a claim that has already failed, never an answer.
+- This changes a message about a claim that has already failed, never an answer. It is one question with a short budget per refused line, and none in the search for repairs.
 - The same block showed that one claim about a whole region after two calls ran out of budget, and the same claim in parts (`0..a`, `a..b`) did not. SPEC.md now says so at `E-UNKNOWN`.
