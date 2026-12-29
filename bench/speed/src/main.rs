@@ -158,6 +158,7 @@ fn main() {
     // SIZES names others, such as `200,500,700`.
     let sizes = std::env::var("SIZES").unwrap_or("8,32,100,1000,16384".into());
     let sizes: Vec<u64> = sizes.split(',').map(|x| x.parse().expect("SIZES is a list of numbers")).collect();
+    assert!(sizes.iter().all(|n| (1..=1 << 15).contains(n)), "SIZES must be from 1 to 32768, or they do not fit the buffers");
     let mut copy: Vec<(&str, F)> = vec![
         ("rust", plain::copy), ("tenon bytes", t("copy")), ("tenon words", t("copy_words")),
         ("tenon 16/pass", t("copy_words2")), ("tenon 32/pass", t("copy_words4")), ("tenon library", t("lib_copy_bytes")),
