@@ -13,7 +13,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Two agents can agree on a bad contract, or share a blind spot (D12) | Never fully closed. The three routines were attacked by two models, one of them not the author's (`evidence/milestone5/`). Both are from one maker |
 | A precise contract can ask for the wrong thing (D11) | Never fully closed. Each real routine is compared with other code that does the same (`tests/routines.c`) |
 | `loose` may free more than the code needs (D26) | 6: warn when the block still passes with the line removed |
-| The instruction model was tested on one CPU type (D14) | 6: run the hardware tests on an AMD machine too |
 | If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51) | Accepted: CI compares each log with `main`, so such a line shows up unless it is in a new log |
 | CI knows who approved a trusted change, but not who wrote each commit; all agents here use one GitHub account (D51) | Accepted: the proposer signs for the whole change |
 | A pull request could remove the CI check that asks for its review (D51) | Accepted, with a rule: whoever merges sees that the job `trust` ran and passed |
@@ -77,6 +76,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| The instruction model was tested on one CPU type (D14) | CI runs `tests/hardware.rs`, `tests/vectors.rs` and `tests/rep.rs` on whatever CPU GitHub gives it, and prints which. In 14 runs up to 2026-12-29 they passed on AMD EPYC 7763, 9V45 and 9V74, and on Intel Xeon 8370C and 8573C. Speed was still measured on one Intel machine only |
 | Contracts could not describe checksums, running totals, bit operations or numbers over 64 bits | D53. Tests: `real_routines_are_proven`, `both_readings_agree`, `sequences_describe_loops` |
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
