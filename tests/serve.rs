@@ -111,7 +111,14 @@ fn the_solver_can_be_a_bare_name() {
     }
     assert!(tenon("z3".as_ref(), &bin, &["check", f.to_str().unwrap()]).contains("\"tenon-serve\""));
     // Not there, and there but not a solver.
-    assert!(tenon("z3".as_ref(), &d.join("none"), &["serve"]).contains("cannot run Z3"));
+    assert!(tenon("z3".as_ref(), &d.join("none"), &["serve"]).contains("cannot find `z3`"));
+    // A file that may not be run is passed over, also when no `PATH` is set.
+    std::fs::create_dir_all(d.join("shut")).unwrap();
+    std::fs::write(d.join("shut/z3"), "not a solver").unwrap();
+    let both = std::env::join_paths([d.join("shut"), bin.clone()]).unwrap();
+    assert!(tenon("z3".as_ref(), Path::new(&both), &["serve"]).contains("\"started\":false"));
+    let o = Command::new(env!("CARGO_BIN_EXE_tenon")).arg("serve").current_dir(&bin).env("TENON_RUN", &r.0).env("TENON_Z3", "z3").env_remove("PATH").output().unwrap();
+    assert!(String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).contains("cannot find `z3`"));
     assert!(!tenon("./z3".as_ref(), &bin, &["serve"]).contains("started"));
     assert!(tenon(real.as_os_str(), &bin, &["serve", "--stop"]).contains("\"stopped\":true"));
     std::fs::remove_dir_all(&d).unwrap();
