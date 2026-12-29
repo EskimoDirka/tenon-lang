@@ -184,9 +184,9 @@ fn main() {
         let differ: Vec<(&str, F)> = vec![("rust", plain::difference), ("rust ==", plain::equal), ("tenon library", t("lib_find_difference"))];
         jobs.push(("difference", n, differ, [s, s + (1 << 15), n, 0, 0]));
         jobs.push(("find_crlf", n, vec![("rust", plain::find_crlf), ("rust memmem", memmem_crate), ("tenon", t("find_crlf")), ("tenon library", t("lib_find_crlf"))], [s, n, 0, 0, 0]));
-        jobs.push(("reverse", n, vec![("rust", plain::reverse), ("tenon", t("reverse"))], [d, n, 0, 0, 0]));
+        jobs.push(("reverse", n, vec![("rust", plain::reverse), ("tenon", t("reverse")), ("tenon library", t("lib_reverse_bytes"))], [d, n, 0, 0, 0]));
         // Shifts n - 1 bytes by one place.
-        jobs.push(("insert_byte", n, vec![("rust", plain::insert_byte), ("tenon", t("insert_byte"))], [d, n, n - 1, 0, 9]));
+        jobs.push(("insert_byte", n, vec![("rust", plain::insert_byte), ("tenon", t("insert_byte")), ("tenon library", t("lib_insert_byte"))], [d, n, n - 1, 0, 9]));
     }
     if typed {
         jobs.push(("add192", 24, vec![("rust", plain::add192), ("tenon", t("add192"))], [d, s, s + 24, 0, 0]));

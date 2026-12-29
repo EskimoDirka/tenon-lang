@@ -45,15 +45,15 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | `arena_alloc` and the pool take the heap itself, so a heap with secrets in it cannot be passed to them, and a pointer would count as secret (D87) | When crypto code needs an allocator |
 | `heap_alloc` looks for room from the start of the heap each time. With 1000 blocks in use, taking one and giving one back takes about 0.45 µs, `malloc` 15 ns. Next to the same method in plain Rust it takes 0.65 to 1.6 times as long (D96, one Intel CPU) | Lists of free blocks by size, when a program needs many blocks |
 | Contracts have no "there is a block so that". So `heap_alloc` says what it finds with a sequence, and a caller who must know the exact place has to name each byte of `map` that it relies on (D96) | When a second program needs it |
-| A pool block is taken and given back in 1.3 times the time of the same code in Rust; the arena is equal (D87, a short measurement on one Intel CPU) | With the next speed work |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
-| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 2.5 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
+| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 2.5 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header. They need a test with agents first (D60), and on 2026-12-29 the token budget went to tests of what is already built. So: with the next budget |
 | Copies and fills of about 100 to 2000 bytes take up to 2.5 times as long as in Rust, also with 16-byte registers (D73, D84). At 16 KB they are equal on the Intel and the AMD CPU we measured | With 32-byte registers, if they come |
 | Eight or more `rep` copies in a row, each reading what the one before wrote, are slow to prove: 2 s for 8 and 15 s for 9. The time goes to the solver | Accepted: write the copies as a loop, which is proven in 0.3 s (D74) |
 | Comparing 16 or more bytes on each pass with 8-byte loads runs out of budget (D69). With vector loads 32 are proven, and the library uses them (D78) | No plan: use vector loads |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
-| After `tenon serve` has seen a block, 5 of 19 edits of ordinary hard blocks still took 1.1 to 5.1 s, and edits of vector code up to 13 s, because an edit near the start changes most questions. The first check of a block is not faster (D81) | Faster questions: later, when a real routine needs it |
+| After `tenon serve` has seen a block, 5 of 19 edits of ordinary hard blocks still took 1.1 to 5.1 s, because an edit near the start changes most questions. Of 16 edits of vector code, 11 now take 1.0 s or less, the others 1.5 to 10.2 s. The first check of a block is not faster (D81) | Later, when a real routine needs it. Asking about each loaded byte with few facts first was tried and made checks 37 to 51 % slower |
+| The first check of the library's `insert_byte` takes 40 to 55 s and of `reverse_bytes` about 15 s, and so may an edit of them (D100) | Not planned: they are finished routines, and calling them costs nothing extra |
 | Refusing wrong code that copies 64 bytes per pass takes 1 to 40 s in what we measured (D90), most of it attempted repairs that run out of steps (D77) | Not planned: a limit on the search would lose good repairs (D57). Again when a real case needs it |
 | `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation and power use are not covered. All instructions that may touch a secret are on Intel's list, read on 2026-12-29 (D95). AMD publishes no such list that we could find | Accepted, and in every report that relies on it. Compare again when Intel changes its list |
 | `wipe` does not cover regions: a scratch region may keep secrets, and only `give` can say what it holds at the end. Nor does it cover what the operating system copies when it interrupts a block (D95) | Accepted: `give forall i in 0..n: tmp[i] == 0` says it for a region |
@@ -83,6 +83,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| A pool block seemed to be taken and given back in 1.3 times the time of the same code in Rust (D87) | It is as fast (D101). Measurement: `evidence/speed/pool.rs` |
 | A copy of 64 bytes per pass with `inv rcx <= n - 64` and `jbe` was refused with `E-UNKNOWN` (D83) | D89. Test: `long_copies` |
 | A block with `secret` left secret values in its `clobber` registers and old stack space (D54) | `wipe` (D95). Tests: `wipe_leaves_nothing_behind`, `callees_may_wipe_and_reveal` |
 | `secret` could not make anything public again, so a routine that may reveal a result by a jump was refused (D54) | `reveal`, with approval (D95). Test: `callees_may_wipe_and_reveal` |
