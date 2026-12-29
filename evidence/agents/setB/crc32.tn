@@ -1,0 +1,76 @@
+block crc32
+  in rdi = d: &[u8; n]
+  in rsi = n: u64
+  out rax = r: u64
+  clobber rcx, rdx, flags
+  stack 0
+  need n <= 0x1fffffff
+  seq crc[0] = 0xffffffff, crc[k + 1] = (crc[k] >> 1) ^ ((crc[k] ^ (d[k >> 3] >> (k & 7))) & 1) * 0xedb88320, k < 8 * n
+  give r == crc[8 * n] ^ 0xffffffff
+{
+  mov eax, -1
+  test rsi, rsi
+  je @done
+  xor ecx, ecx
+loop @byte
+  inv rcx < n
+  inv rax == crc[8 * rcx]
+  inv rax <= 0xffffffff
+  dec n - rcx
+  movzx edx, byte [rdi + rcx]
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  mov edx, eax
+  and edx, 1
+  neg edx
+  and edx, 0xedb88320
+  shr eax, 1
+  xor eax, edx
+  add rcx, 1
+  cmp rcx, rsi
+  jb @byte
+@done:
+  not eax
+  ret
+}

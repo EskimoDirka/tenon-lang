@@ -1,0 +1,38 @@
+{
+ "heap_alloc": {
+  "wrong": true,
+  "input": "n=16, m=1, cap=16, map=[0]",
+  "task_wants": "k = 1 unit (16 bytes fit exactly in one unit): return p = 0 (start of heap), map=[1]",
+  "contract_says": "k = (16+1-1 >> 4)+1 = 2 units, so no fit: p = MAX (null), map stays [0]. (With m=2, map=[0,0] it demands map=[1,2] instead of [1,0].)"
+ },
+ "heap_free": {
+  "wrong": true,
+  "input": "m=1, cap=16, map=[1], p=8 (heap+8)",
+  "task_wants": "p is not the start of a block (not a multiple of 16): return 0, map stays [1]",
+  "contract_says": "the test is p & 7 == 0 instead of p & 15 == 0, so mine is true: freed = 1, map = [0]"
+ },
+ "crc32": {
+  "wrong": true,
+  "input": "n=0x20000000 (536870912), d all zero bytes",
+  "task_wants": "r = 0x6db88320, the CRC-32 of those bytes; the task sets no limit on n",
+  "contract_says": "refused: need n <= 0x1fffffff is false"
+ },
+ "mod_add256": {
+  "wrong": false,
+  "input": "",
+  "task_wants": "",
+  "contract_says": ""
+ },
+ "parse_u64": {
+  "wrong": true,
+  "input": "s=\"18446744073709551615\", n=20",
+  "task_wants": "r = 20, v[0] = 18446744073709551615 (2^64-1 fits in 64 bits)",
+  "contract_says": "last digit '5' (53) is refused after x = 0x1999999999999999, because the test is s < 53 instead of s < 54: r = 19, v[0] = 1844674407370955161"
+ },
+ "find_crlf": {
+  "wrong": false,
+  "input": "",
+  "task_wants": "",
+  "contract_says": ""
+ }
+}

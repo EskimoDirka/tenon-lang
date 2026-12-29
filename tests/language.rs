@@ -301,6 +301,27 @@ fn sequences_cross_calls() {
     }
 }
 
+/// What a loop has written so far can also be counted from where it started: `buf[p + i]`.
+#[test]
+fn elements_counted_from_elsewhere() {
+    let clear = "block clear_part\n  in rdi = buf: &mut [u8; len]\n  in rsi = len: u64\n  in rdx = p: u64\n  in rcx = n: u64\n  clobber rax, r8, flags\n  stack 0\n  need p <= len && n <= len - p\n  give forall i in 0..len: buf[i] == (if i >= p && i < p + n then 0 else old buf[i])\n{\n  xor eax, eax\nloop @next\n  inv rax <= n\n  inv forall i in 0..rax: buf[p + i] == 0\n  inv forall i in 0..len: i < p || i >= p + rax => buf[i] == old buf[i]\n  dec n - rax\n  cmp rax, rcx\n  jae @done\n  lea r8, [rdx + rax]\n  mov byte [rdi + r8], 0\n  add rax, 1\n  jmp @next\n@done:\n  ret\n}\n";
+    for inv in ["forall i in 0..rax: buf[p + i] == 0", "forall i in p..p + rax: buf[i] == 0"] {
+        let c = check(&clear.replacen("forall i in 0..rax: buf[p + i] == 0", inv, 1));
+        assert!(c.ok && c.reports[0].level == Level::Proven, "{inv}: {}", c.json);
+    }
+    // Wrong only for lengths that no run tries, so the solver has to refuse these. It names an
+    // example, and says that it can be wrong.
+    let late = |what: &str| format!("@done:\n  cmp rcx, 3000000\n  jb @end\n{what}@end:\n  ret\n");
+    for what in ["  mov byte [rdi + rdx], 1\n", "  mov byte [rdi + rdx + 9], 1\n"] {
+        let c = check(&clear.replacen("@done:\n  ret\n", &late(what), 1));
+        assert!(!c.ok && codes(&c).iter().any(|x| x.0 == "E-GIVE"), "{what}: {}", c.json);
+        assert!(c.json.to_string().contains("was used for few elements only"), "{what}: {}", c.json);
+    }
+    let weak = clear.replacen("  inv forall i in 0..rax: buf[p + i] == 0\n", "  inv forall i in 0..rax: buf[p + i] == 0 || i > 3000000\n", 1);
+    let c = check(&weak);
+    assert!(!c.ok && codes(&c).iter().any(|x| x.0 == "E-GIVE"), "{}", c.json);
+}
+
 /// `exists` in every place where it may stand, as something to show and as something to rely on.
 #[test]
 fn exists_is_shown_and_used() {

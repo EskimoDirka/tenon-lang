@@ -1,0 +1,21 @@
+model              lang   task         runs right first wrong tries  output new-in  cached     all   cost  secs other
+haiku              tenon  all            16    16     6     0   2.5       0      0       0   64190   0.00    81     2
+haiku              tenon  any_byte        2     2     2     0   1.0       0      0       0   52006   0.00    28     1
+haiku              tenon  join            2     2     0     0   2.0       0      0       0   66375   0.00    80     0
+haiku              tenon  mul128          2     2     2     0   1.0       0      0       0   54794   0.00    36     0
+haiku              tenon  new_cell        2     2     2     0   1.0       0      0       0   54846   0.00    29     1
+haiku              tenon  repair_block    2     2     0     0   3.5       0      0       0   65314   0.00    66     0
+haiku              tenon  split_time      2     2     0     0   4.0       0      0       0   59018   0.00   115     0
+haiku              tenon  two_pieces      2     2     0     0   5.0       0      0       0   92062   0.00   216     0
+haiku              tenon  use_block       2     2     0     0   2.5       0      0       0   69100   0.00    82     0
+opus               tenon  all            16    16    15     0   1.1       0      0       0   51148   0.00    20     0
+opus               tenon  any_byte        2     2     2     0   1.0       0      0       0   47798   0.00    11     0
+opus               tenon  join            2     2     2     0   1.0       0      0       0   48974   0.00    21     0
+opus               tenon  mul128          2     2     2     0   1.0       0      0       0   55167   0.00    22     0
+opus               tenon  new_cell        2     2     2     0   1.0       0      0       0   50161   0.00    18     0
+opus               tenon  repair_block    2     2     1     0   2.0       0      0       0   52472   0.00    24     0
+opus               tenon  split_time      2     2     2     0   1.0       0      0       0   47677   0.00    10     0
+opus               tenon  two_pieces      2     2     2     0   1.0       0      0       0   53349   0.00    36     0
+opus               tenon  use_block       2     2     2     0   1.0       0      0       0   53588   0.00    19     0
+
+32 runs, 1845410 tokens, $0.00

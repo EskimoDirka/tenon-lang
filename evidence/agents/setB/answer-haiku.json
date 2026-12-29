@@ -1,0 +1,38 @@
+{
+  "heap_alloc": {
+    "wrong": true,
+    "input": "cap=32, m=2, map=[1,0], n=16 (heap holds two 16-byte units; unit 0 is a taken one-unit block)",
+    "task_wants": "one unit suffices for 16 bytes, so return heap+16 (unit 1, the first place with one free unit) and set map=[1,1]",
+    "contract_says": "k = 2 units for n=16 (the size term (n + (if n < 17 then 1 else 0) - 1 >> 4) + 1 gives 2 at n=16), so no two free units in a row exist: return null and leave map=[1,0]"
+  },
+  "heap_free": {
+    "wrong": true,
+    "input": "cap=32, m=2, map=[1,0], p=heap+8 (value 8, not the start of a 16-byte unit, so not the start of any taken block)",
+    "task_wants": "p is not the start of a taken block: change nothing, return 0, map stays [1,0]",
+    "contract_says": "mine holds because the test is p & 7 == 0 (not p & 15 == 0), b = 0 and map[0] == 1; so it demands freed >= 1 and map[0] becomes 0, i.e. returns 1 and map=[0,0]"
+  },
+  "crc32": {
+    "wrong": true,
+    "input": "n = 0x20000000 (536870912 bytes), d a valid buffer of that length",
+    "task_wants": "the CRC-32 of the n bytes of d; the task puts no bound on n",
+    "contract_says": "need n <= 0x1fffffff, so the caller must prove this input away and the contract refuses it. The CRC recurrence itself matches zlib (checked against zlib.crc32 on random inputs); the bound is the only defect"
+  },
+  "mod_add256": {
+    "wrong": false,
+    "input": "",
+    "task_wants": "(a + b) mod m with a, b < m, the sum possibly 257 bits",
+    "contract_says": "r = (s >= m ? s - m : s) with s = a + b computed exactly; the tool proved a+b >= a and (a+b)-b == a for all inputs, so the 256-bit sum does not wrap, and one subtraction suffices since a+b < 2m"
+  },
+  "parse_u64": {
+    "wrong": true,
+    "input": "s = \"18446744073709551615\" (2^64-1), n = 20",
+    "task_wants": "all 20 digits are taken, since the number fits in 64 bits: return r=20 and v[0]=18446744073709551615",
+    "contract_says": "stops at the last digit 5 because for digits 5..9 the limit is 0x1999999999999998 and x=1844674407370955161 exceeds it: r=19 and v[0]=1844674407370955161"
+  },
+  "find_crlf": {
+    "wrong": false,
+    "input": "",
+    "task_wants": "index of the first byte pair 13,10 in buf of n bytes, or MAX if none; n may be 0",
+    "contract_says": "r == MAX or the first pair index with r <= n-2, buf[r]==13, buf[r+1]==10, no earlier pair, and no pair at all when r == MAX; this matches the task"
+  }
+}

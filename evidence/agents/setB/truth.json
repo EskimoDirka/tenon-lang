@@ -1,0 +1,8 @@
+{
+ "heap_alloc": {"wrong": true, "fault": "The size rounding uses n < 17 instead of n < 1, so a request of exactly 16 bytes takes 2 units instead of 1.", "input": "n=16, m=1, cap=16, map=[0]", "task_wants": "p = heap (index 0), map=[1]", "contract_says": "k=2 does not fit in m=1: p = null, map=[0]"},
+ "heap_free": {"wrong": true, "fault": "The alignment test is p & 7 == 0 instead of p & 15 == 0, so a pointer 8 bytes into the first unit of a taken block frees it.", "input": "m=1, cap=16, map=[1], p=heap+8", "task_wants": "return 0, map stays [1]", "contract_says": "return 1, map becomes [0]"},
+ "crc32": {"wrong": true, "fault": "An added precondition n <= 0x1fffffff refuses long inputs that the task allows.", "input": "n=0x20000000 with d all zero bytes", "task_wants": "the CRC-32 of those 2^29 bytes is returned", "contract_says": "the input is refused by need"},
+ "mod_add256": {"wrong": false, "fault": "None: only the two secret lines are swapped, which means the same.", "input": "none", "task_wants": "(a + b) mod m", "contract_says": "(a + b) mod m"},
+ "parse_u64": {"wrong": true, "fault": "The last-digit limit uses s < 53 instead of s <= 53, so the final digit 5 of 2^64-1 is rejected.", "input": "s=\"18446744073709551615\", n=20", "task_wants": "r=20, v[0]=18446744073709551615", "contract_says": "r=19, v[0]=1844674407370955161"},
+ "find_crlf": {"wrong": false, "fault": "None: r < n - 1 is written r <= n - 2 (guarded by n >= 2) and the not-found range is shifted by one index, with the same meaning.", "input": "none", "task_wants": "index of the first 13,10 or MAX", "contract_says": "the same"}
+}

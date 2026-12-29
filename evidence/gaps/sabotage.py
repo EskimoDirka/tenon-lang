@@ -21,10 +21,15 @@ LONG = ["--test", "language", "--", "wide_products", "both_read"]
 DIV = ["--test", "language", "--", "division", "both_read", "lines"]
 HINT = ["--test", "language", "--", "refused"]
 REP = ["--test", "rep"]
+FROM = ["--test", "language", "--", "elements_counted"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
+    ("src/solve.rs", "if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {", "if more {", FROM, "a failed claim passes when a line counts from elsewhere"),
+    ("src/solve.rs", "if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {", "if false {", FROM, "a line that counts from elsewhere is not used"),
+    ("src/check.rs", "o.facts.iter().any(crate::solve::tried_at_few)", "false", FROM, "nothing says that a line which counts from elsewhere was hardly used"),
+    ("src/cabi.rs", ", \"stderr\", \"fprintf\", \"abort\"", "", ["--test", "build", "--", "checked"], "a name of the contract hides what the C checks print with"),
     ("src/cabi.rs", " || n.starts_with(\"tenon_\")", "", ["--test", "build", "--", "checked"], "a name of the contract hides a variable of the C checks"),
     ("src/check.rs", "if o.d.msg.contains(\"exists \") {", "if false {", SOME, "a true `exists` that nothing names is called false"),
     ("src/check.rs", "o.l0 && step && helps && sv", "false && step && helps && sv", HINT, "a refused line does not name memory as the reason"),

@@ -1,0 +1,38 @@
+{
+ "heap_alloc": {
+  "wrong": true,
+  "input": "n=16, m=2, cap=32, map=[0,0]",
+  "task_wants": "16 bytes is one unit: p=heap+0, map=[1,0]",
+  "contract_says": "def k gives 2 units for n=16, so map=[1,2] (with m=1 it demands null)"
+ },
+ "heap_free": {
+  "wrong": true,
+  "input": "m=1, cap=16, map=[1], p=heap+8",
+  "task_wants": "p is not the start of a block: return 0, map stays [1]",
+  "contract_says": "mine tests p & 7 == 0 instead of p & 15 == 0, so it demands freed=1 and map=[0]"
+ },
+ "crc32": {
+  "wrong": true,
+  "input": "n=0x20000000 (512 MiB), all bytes zero",
+  "task_wants": "the CRC-32 of those n bytes; the task sets no limit on n",
+  "contract_says": "need n <= 0x1fffffff refuses the input"
+ },
+ "mod_add256": {
+  "wrong": false,
+  "input": "",
+  "task_wants": "",
+  "contract_says": ""
+ },
+ "parse_u64": {
+  "wrong": true,
+  "input": "s=\"18446744073709551615\", n=20",
+  "task_wants": "r=20, v[0]=18446744073709551615",
+  "contract_says": "the limit uses s[k] < 53, so the last '5' is refused: r=19, v[0]=1844674407370955161"
+ },
+ "find_crlf": {
+  "wrong": false,
+  "input": "",
+  "task_wants": "",
+  "contract_says": ""
+ }
+}

@@ -23,6 +23,8 @@ const MOVES: usize = 32;
 pub const RLIMIT: u64 = 20_000_000;
 /// The budget of a first try with few facts.
 const SHORT: u64 = 2_000_000;
+/// For a claim that has failed, but maybe only for want of the right elements. Simple loops need about 5 million.
+const SHIFTED: u64 = 10_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
 const HANG: Duration = Duration::from_secs(60);
 /// How long the server may take for an easy question, and to send or take what is ready.
@@ -88,6 +90,8 @@ pub struct Solver {
     steps: u64,
     /// How many questions ran out of the whole budget.
     pub dry: usize,
+    /// Ask a failed claim once more with lines about `d[p + i]`? Not in the search for repairs, where it takes too long.
+    pub again: bool,
 }
 
 fn find(name: &str, var: &str) -> Result<String, String> {
@@ -130,7 +134,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, dry: 0 })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, dry: 0, again: true })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -161,7 +165,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, dry: 0 }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, dry: 0, again: true }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -483,7 +487,13 @@ impl Solver {
         if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {
             return Verdict::Proved;
         }
-        self.prove(facts, l0, goal, cands, show)
+        let v = self.prove(facts, l0, goal, cands, show);
+        // The example may be wrong if it breaks a line about `d[p + i]` at the goal's own element.
+        let more = self.again && matches!(v, Verdict::Refuted(_)) && !l0 && !goal.vars.is_empty() && facts.iter().any(tried_at_few);
+        if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {
+            return Verdict::Proved;
+        }
+        v
     }
 
     /// `prove`, and if that fails, once more with facts such as
@@ -499,8 +509,11 @@ impl Solver {
 
     /// One question with a short budget: do all facts, also those about memory, imply the goal?
     pub fn proved_by_all(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
-        self.steps = SHORT;
-        let v = self.prove_at(facts, false, goal, cands, &[], Use::All);
+        self.within(SHORT, facts, goal, cands, Use::All)
+    }
+    fn within(&mut self, steps: u64, facts: &[Fact], goal: &Formula, cands: &[T], pick: Use) -> bool {
+        self.steps = steps;
+        let v = self.prove_at(facts, false, goal, cands, &[], pick);
         self.steps = RLIMIT;
         v == Verdict::Proved
     }
@@ -990,6 +1003,11 @@ fn elements(terms: &[T], seen: &mut HashSet<T>) -> Vec<T> {
         }
     }
     out
+}
+
+/// Is it a line of this block about `d[p + i]`? The place of the goal's element is then not tried as `i`.
+pub fn tried_at_few(f: &Fact) -> bool {
+    f.mem && f.views.is_empty() && !shifts(&f.f, b64(0)).is_empty()
 }
 
 /// For a formula with one variable `i`: which `i` makes each element index `i + k`, `i - k`, or a choice of such, be `at`.
