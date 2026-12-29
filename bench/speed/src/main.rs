@@ -155,7 +155,9 @@ fn main() {
     let (s, d) = (src.as_mut_ptr() as u64, dst.as_mut_ptr() as u64);
     // Rust's `&[u16]` and `&[u64]` must be aligned, so these routines are left out otherwise.
     let typed = skew % 8 == 0;
-    let sizes = [8u64, 32, 100, 1000, 16384];
+    // SIZES names others, such as `200,500,700`.
+    let sizes = std::env::var("SIZES").unwrap_or("8,32,100,1000,16384".into());
+    let sizes: Vec<u64> = sizes.split(',').map(|x| x.parse().expect("SIZES is a list of numbers")).collect();
     let mut copy: Vec<(&str, F)> = vec![
         ("rust", plain::copy), ("tenon bytes", t("copy")), ("tenon words", t("copy_words")),
         ("tenon 16/pass", t("copy_words2")), ("tenon 32/pass", t("copy_words4")), ("tenon library", t("lib_copy_bytes")),

@@ -17,7 +17,7 @@ fn block(name: &str) -> String {
 }
 
 /// `build` proves the file with both solvers. C then compares every routine with its own
-/// functions, for lengths up to 300, around 512 and near 4096, and each offset up to 8, against pages that may not be touched.
+/// functions, for lengths up to 300, around 512 and 1024 and near 4096, and each offset up to 8, against pages that may not be touched.
 #[test]
 fn c_calls_the_library() {
     let d = std::env::temp_dir().join(format!("tenon-library-{}", std::process::id()));
@@ -41,7 +41,7 @@ const PAD: &str = "block pad
   in rsi = src: &[u8; n]
   in rdx = n: u64
   in rcx = cap: u64
-  clobber rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, flags
+  clobber rax, rcx, rdx, rsi, rdi, r8, r9, xmm0, xmm1, xmm2, xmm3, flags
   stack 16
   need n <= cap
   give forall i in 0..n: dst[i] == src[i]
@@ -72,14 +72,18 @@ fn other_blocks_call_the_library() {
 #[test]
 fn broken_versions_are_refused() {
     for (name, from, to, code) in [
-        // The last eight bytes are written first, and the loops rely on that.
-        ("copy_bytes", "  mov qword [rdi + r8], rax\n", "", "E-INV"),
-        ("copy_bytes", "mov rax, qword [rsi + r8]", "mov rax, qword [rsi]", "E-INV"),
-        ("fill_bytes", "[rdi + rcx + 16], rax", "[rdi + rcx + 8], rax", "E-INV"),
+        // The last 64 or 16 bytes are written first, and the loops rely on that.
+        ("copy_bytes", "  movdqu xmmword [rdi + r8 + 48], xmm3\n", "", "E-INV"),
+        ("copy_bytes", "  movdqu xmmword [rdi + r8], xmm0\n  je @done\n", "  je @done\n", "E-INV"),
+        ("copy_bytes", "  add rcx, 16\n", "  add rcx, 17\n", "E-INV"),
+        ("copy_bytes", "  sub r8, 16\n", "  sub r8, 15\n", "E-BOUNDS"),
+        ("copy_bytes", "  mov r9, qword [rsi + r8]\n", "  mov r9, rax\n", "E-GIVE"),
+        ("fill_bytes", "[rdi + rcx + 16], xmm0", "[rdi + rcx + 8], xmm0", "E-INV"),
+        ("fill_bytes", "  punpcklqdq xmm0, xmm0\n", "", "E-INV"),
         ("copy_bytes", "  rep movsb\n", "", "E-GIVE"),
-        ("copy_bytes", "  mov rcx, rdx\n", "", "E-GIVE"),
+        ("copy_bytes", "  mov rcx, rdx\n", "", "E-JUNK"),
         ("copy_bytes", "  mov rsi, r9\n", "", "E-CLOBBER"),
-        ("fill_bytes", "  mov rcx, rsi\n", "", "E-GIVE"),
+        ("fill_bytes", "  mov rcx, rsi\n", "", "E-BOUNDS"),
         ("fill_bytes", "  mov rdi, r8\n", "", "E-CLOBBER"),
         ("find_byte", "[rdi + r11]", "[rdi + r11 + 1]", "E-BOUNDS"),
         ("find_byte", "jne @tail", "je @tail", "E-GIVE"),
