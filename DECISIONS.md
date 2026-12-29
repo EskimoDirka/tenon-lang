@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Speed against Rust is measured and planned (D60 to D68). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Speed against Rust is measured and planned (D60 to D70). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -592,7 +592,7 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 
 - **Options:** (a) stay with 8-byte registers; (b) a small 16-byte set that every x86-64 CPU has (SSE2); (c) go to 32 bytes (AVX2) at once.
 - **Choice:** (b), then AVX2 load and store and its matching forms as a second step.
-- **Why not (a):** copies stay 2.8 times slower than Rust (tested). **Why not (c) at once:** it needs a CPU requirement in the header, a rule for the upper register halves (`vzeroupper`) and a new instruction encoding. The 16-byte set shares its model, and already gives searches 10 times Rust's speed in a sketch. **But SSE2 alone does not reach the goal for copies** (2.7 times); AVX2 does (1.07).
+- **Why not (a):** copies stay 2.8 times slower than Rust (tested). **Why not (c) at once:** it needs a CPU requirement in the header, a rule for the upper register halves (`vzeroupper`) and a new instruction encoding. The 16-byte set shares its model, and already gives searches 10 times Rust's speed in a sketch. **But SSE2 alone does not reach the goal for copies** (2.7 times); AVX2 does (1.07), but only for well aligned buffers (corrected in D70).
 - **First set:** `movdqu` load and store, `movq` from a 64-bit register, `punpcklqdq` (with `movq` it repeats 8 bytes), `pcmpeqb`, `pmovmskb`, `por`, and the scalar `bsf` to turn a mask into a position. `bsf` of zero leaves junk, so the checker requires a non-zero source.
 - **What is added to the trusted code** (assumed sizes): a vector is 16 separate byte values, so the solver never sees numbers wider than 64 bits and `src/term.rs` keeps its widths. New: the seven models and `bsf` (about 60 lines), their encodings (60), a second register file in parser, flow analysis, symbolic run, interpreter and native runner (200 to 300). Every form is tested on hardware and by both decoders, as today.
 - **Needed first:** the checker must prove wide writes. `main` cannot prove a 32-byte step; a prototype could, and D67 built it.
@@ -618,6 +618,8 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 - **Also:** the search for duplicate block names compares all pairs, which makes 1 million lines take 10 to 19 s. A set fixes that.
 
 ## D65. Order of the work
+
+Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 
 1. Trust changes of milestone 5 (another thread): signed review of trusted code comes first, because everything below changes trusted code.
 2. Wide writes in the checker, questions in parallel, the duplicate-name fix. They help every program and add nothing for agents to learn.
@@ -651,6 +653,23 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 - **Choice:** (c). With (a) anything could be sent under the name of a tested repair. (b) is a file that can be old or forged. (c) costs one more check, and gives the same list because reports repeat.
 - **Never the contract:** the header must be the same letter for letter, else nothing is stored. The change goes through `edit`, so the lock, the log and `rev` work as for any edit.
 - **For agents:** one half sentence in REFERENCE.md. That it saves tokens is **assumed**.
+
+## D69. The library of fast routines: `programs/bytes.tn`
+
+- **What:** `copy_bytes`, `fill_bytes`, `find_byte` and `find_difference`, with today's instructions. An agent copies the block it needs into its own file and calls it. The header stays when a faster body comes.
+- **Options for the last bytes, when the length is no multiple of 8:** (a) a loop over single bytes; (b) one more step of 8 bytes that ends exactly at the end and overlaps what was done. (b), because short inputs are common and (a) takes up to 7 passes.
+- **How to prove (b) for writes:** write the last 8 bytes **first**. Then the loops keep two simple lines true: the start is done, and the last 8 bytes are done. Written last, the same step ran out of budget.
+- **Result** (tested, one machine): find and compare take 0.24 and 0.06 to 0.13 of the time of an ordinary Rust loop at 1000 bytes. For lengths of 8 to 32, copy and fill are about equal to Rust. At 16 KB they take 3 to 5 times as long. An agent that knew only the task and the headers wrote 80 wrong versions, and none passed.
+- **Limit:** `find_difference` compares 8 bytes per pass. 16 or more ran out of budget: D67 helps with writes, not with a run of bytes that was read.
+
+## D70. The CPU's own block copy before vectors (planned, changes D63 and D65)
+
+- **Found while timing D69:** the AVX2 sketch reaches Rust's speed for copies only if both buffers start at a multiple of 32: 1.1 to 1.7 times Rust's time then, and 3 times otherwise. The 1.07 in D63 was such a case. A Tenon block cannot see how a pointer is aligned.
+- **`rep movsb` and `rep stosb` copy and fill `rcx` bytes in one instruction.** At 16 KB they take the same time as Rust within 5 %, for three alignments we tried (tested, one Intel CPU with `erms` and `fsrm`). At 1000 bytes they take 1.5 to 2.6 times as long as Rust, and up to 100 bytes about the same.
+- **Options:** (a) vectors for copies, as planned; (b) `rep movsb` and `rep stosb` first, and vectors for searches only.
+- **Choice:** (b). Two instructions instead of eight, and no new registers. The checker already has a term for "this range was replaced" (D35). The proof of a copy needs no loop at all.
+- **Cost:** they use fixed registers and need the direction flag clear on entry. The C ABI promises that, so it becomes a listed assumption. Older CPUs run them slowly, but correctly.
+- **Before they go in:** Ron's rule for speed features (D60), so the agent test of D63 covers them too, and Ron is asked for its tokens first.
 
 ## Trusted base
 
