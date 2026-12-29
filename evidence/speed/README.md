@@ -12,8 +12,8 @@ One Intel Xeon 2.1 GHz cloud machine, 4 cores, Rust 1.100.1. All numbers are **t
 | `find_byte`, a byte per pass | 1.00 | 1.00 | the same loop as Rust's |
 | `find_byte_words`, 8 bytes per pass | 0.32 | **0.25** | proven, no vectors |
 | `find_crlf` | 2.21 | 1.99 | not tuned; the library has a fast one since D82 |
-| `reverse` | 3.49 | 30 | Rust uses vectors; 3.6 against the build for any CPU |
-| `insert_byte` | 3.81 | 49 | Rust calls the C library's `memmove` |
+| `reverse` | 3.49 | 30 | Rust uses vectors; 3.6 against the build for any CPU. The library has a faster one since D100 |
+| `insert_byte` | 3.81 | 49 | Rust calls the C library's `memmove`. The library has a faster one since D100 |
 | `copy`, a byte per pass | 9.58 | 42 | Rust calls the C library's `memcpy` |
 | `copy_words`, 8 bytes per pass | 2.17 | 5.4 | proven |
 | `copy_words2`, 16 bytes per pass | 1.80 | 3.1 | proven |
@@ -50,6 +50,9 @@ Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 an
 | `fill_bytes`, with vectors (D84) | 0.73 to 0.83 | 0.88 to 1.3 | 1.0 to 2.3 | 0.87 to 0.99 |
 | the same before D84 | 0.72 to 1.0 | 1.0 to 1.5 | 1.6 to 2.4 | 0.87 to 1.0 |
 | the same without `rep` | 0.72 to 1.0 | 1.1 to 1.5 | 2.0 to 3.0 | 3.5 to 5.4 |
+| `insert_byte` (D100), shifting all bytes | 1.0 to 1.2 | 0.89 to 1.0 | 1.5 to 1.6 | 1.7 to 3.3 |
+| `reverse_bytes` (D100), Rust built for any CPU | 1.3 to 1.4 at 8, 0.61 to 0.65 at 32 | 0.76 to 0.84 | 0.51 to 0.52 | 0.49 to 0.52 |
+| the same, Rust built for AVX2 | 1.1 at 8, 0.91 at 32 | 1.0 | 2.3 to 2.5 | 2.5 to 4.1 |
 | sketch of `rep movsb`, a copy | 1.0 to 1.2 | 1.1 to 1.3 | 2.3 to 2.5 | 0.97 to 1.0 |
 | sketch of `rep stosb`, a fill | 0.88 to 1.1 | 0.83 to 1.1 | 1.6 to 2.1 | 0.99 |
 | sketch of the AVX2 copy | 0.58 to 1.3 | 1.6 to 2.3 | 1.3 to 1.9 | 1.1 to 3.1 |

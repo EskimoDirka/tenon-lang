@@ -57,6 +57,26 @@ int main(void) {
         CHECK(find_crlf(d, i + 1) == SIZE_MAX);
       }
 
+      /* Turned round once, and back. */
+      memcpy(d, s, n);
+      reverse_bytes(d, n);
+      for (size_t i = 0; i < n; i++) CHECK(d[i] == s[n - 1 - i]);
+      reverse_bytes(d, n);
+      CHECK(!memcmp(d, s, n));
+
+      /* One byte put in at each place, into a full buffer less one and with room to spare. */
+      for (size_t room = 1; room < 5 && room <= n; room += 3)
+        for (size_t len = n - room, i = 0; i <= len; i += 1 + i / 40) {
+          memcpy(d, s, n);
+          CHECK(insert_byte(d, n, len, i, 0xfe) == len + 1);
+          for (size_t j = 0; j < n; j++) CHECK(d[j] == (j == i ? 0xfe : s[j > i && j <= len ? j - 1 : j]));
+        }
+      memcpy(d, s, n);
+      CHECK(insert_byte(d, n, n, 0, 1) == SIZE_MAX && insert_byte(d, n, n + 1, 0, 1) == SIZE_MAX);
+      if (n > 2) CHECK(insert_byte(d, n, n - 2, n - 1, 1) == SIZE_MAX && insert_byte(d, n, 1, SIZE_MAX, 1) == SIZE_MAX);
+      CHECK(!memcmp(d, s, n));
+      for (size_t i = 0; i < size; i++) CHECK((i >= at && i < at + n) || a[i] == 0xee);
+
       memset(a, 0xee, size);
       fill_bytes(d, n, (uint8_t)(n + k));
       for (size_t i = 0; i < size; i++) CHECK(a[i] == (i >= at && i < at + n ? (uint8_t)(n + k) : 0xee));

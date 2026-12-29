@@ -78,8 +78,8 @@ A timeout or an unknown answer is never a pass.
 - [parse_u64](programs/parse_u64.tn) reads a decimal number.
 - [mod_add256](programs/mod_add256.tn) adds 256-bit numbers modulo a third.
 - [crc32](programs/crc32.tn) is the checksum of zip, gzip and PNG.
-- [bytes.tn](programs/bytes.tn) is a library that copies, fills, searches and compares bytes.
 - [alloc.tn](programs/alloc.tn) and [heap.tn](programs/heap.tn) are memory allocators: an arena, a pool of 64-byte blocks, and one for blocks of any size.
+- [bytes.tn](programs/bytes.tn) is a library that copies, fills, searches, compares and reverses bytes, and inserts one.
 
 **What such a proof rests on.** It is only as good as the parts below, and they are tested, **not proven**:
 

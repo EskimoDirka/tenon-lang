@@ -968,3 +968,23 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Margins** (tested, four seeds): the hardest question takes at most 44 % of Z3's steps. Before, it was 80 to 120 %. What helped most was to write `a + k <= m` and not `a <= m - k` in `give` lines (84 % to 14 %), and to define a number in the header in the same way as the code computes it.
 - **Result** (tested): all four blocks are L2 with both solvers. A C program makes 300,000 steps and compares each result with a plain search. Two callers are proven, one that takes the place of a block it gave back, and one that leaves the map as it was.
 - **Speed** (tested, one Intel CPU, pairs of taking and giving back): 5 to 8 ns for up to 16 bytes, 24 to 30 ns for up to 100, about 440 ns with 1000 blocks in use. The same method in plain Rust: 6 to 9, 20 to 25 and 670. `malloc`: 14 to 18, 9 to 15 and 15.
+
+## D100. The library reverses a block and inserts a byte
+
+- **What:** `reverse_bytes` turns a block round in place. `insert_byte` moves the bytes from `pos` on one place up and writes the new byte. Both are ordinary Tenon in `programs/bytes.tn`. The language does not change. The contracts are those of the milestone 4 tasks, with other register choices where needed.
+- **Why these two:** Ron chose more routines before 32-byte registers. As plain loops, these took 3.3 and 48 times as long as Rust on long blocks, the worst of all our examples.
+- **How to reverse:** 8 bytes from each end per pass, turned with `bswap`. Options: (a) this; (b) 16 bytes from each end. (b) was hardly faster, because `bswap` is the limit, and Tenon has no instruction that reorders the bytes of a vector register.
+- **How to insert:** 64 bytes per pass from the end down, then 16, then two writes that overlap for the rest. Options: (a) 32 bytes per pass; (b) 64. Both are equal up to 1000 bytes. At 16 KB (a) takes about 3 times Rust's time and (b) 1.7 at best, and both take 40 to 60 s to prove. So (b).
+- **Result** (tested, one Intel CPU, three alignments), time divided by Rust's, whose insertion calls the C library's `memmove`:
+
+| Bytes | Insert | Reverse, Rust for any CPU | Reverse, Rust with AVX2 |
+|---|---|---|---|
+| 8 | 1.1 to 1.2 | 1.3 to 1.4 | 1.1 |
+| 32 | 1.0 | 0.61 to 0.65 | 0.91 |
+| 100 | 0.9 to 1.0 | 0.76 to 0.84 | 1.0 |
+| 1000 | 1.5 to 1.6 | 0.51 | 2.3 to 2.5 |
+| 16384 | 1.7 to 3.3 | 0.49 to 0.52 | 2.5 to 4.1 |
+
+- **Goal of D60 for these routines:** met at 100 bytes, missed at 16 KB, except for reversing against Rust built for any CPU.
+- **Proof:** both solvers. Z3 alone takes about 15 s and 47 s, and both also pass with four other solver seeds. An edit of `insert_byte` is therefore not checked within a second (`GAPS.md`).
+- **Tests:** C compares both with its own loops at every length up to 300 and around the limits. Seven wrong versions are refused. The wrong versions of the whole library moved to `tests/broken_library.rs`, so that the online run puts them on another machine.
