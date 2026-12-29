@@ -6,15 +6,15 @@ use crate::interp::{self, Fail, Input, V};
 use crate::json::{obj, s, J};
 use crate::log::State;
 use crate::mutate::{self, Score};
-use crate::solve::{Solver, Verdict};
+use crate::solve::{Question, Solver, Verdict};
 use crate::symex::{self, Entry, Fact, Ob};
 use crate::syntax::*;
 use crate::term::*;
 use crate::Diag;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub const TRUSTED_PARTS: [&str; 8] = [
     "instruction-model",
@@ -270,14 +270,17 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
             Err(_) => unreachable!(),
         }
         sv.stop();
-        (part, sv.queries, sv.time)
+        (part, sv.queries, sv.time, sv.refutations())
     });
     let mut parts = vec![];
-    for (p, queries, time) in done {
+    let mut refuted = vec![];
+    for (p, queries, time, no) in done {
+        refuted.extend(no);
         sv.queries += queries;
         sv.time += time;
         parts.push(p);
     }
+    sv.refuted = Arc::new(refuted.into_iter().collect());
     let first = parts.remove(0);
     let contract = first.contract;
     r.contract = Some(contract);
@@ -704,6 +707,42 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
 
 // ---- repairs ----
 
+/// Add what these solvers did to the numbers of `sv`.
+fn count(from: &[Mutex<Solver>], sv: &mut Solver) {
+    for x in from {
+        let x = x.lock().unwrap();
+        sv.queries += x.queries;
+        sv.time += x.time;
+    }
+}
+
+/// Is every claim about this body proved, or with `only`, every claim that `only` had failed
+/// before? For a block whose contract is fine and whose runs went well. The first claim that
+/// fails ends the work.
+fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver, refuted: &Arc<HashSet<Question>>) -> bool {
+    let Ok(flow) = flow_of(b, all) else { return false };
+    let failed = AtomicBool::new(false);
+    let solvers: Vec<Mutex<Solver>> = (0..PARTS).map(|_| Mutex::new(sv.fresh())).collect();
+    let done = in_parallel(if only.is_some() { 1 } else { PARTS }, |k| {
+        let mut sv = solvers[k].lock().unwrap();
+        sv.refuted = refuted.clone();
+        let e = symex::entry(b);
+        let obs = symex::run(b, &flow, &e).ok()?;
+        let was = |o: &&Ob| only.is_none_or(|r| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));
+        let mine: Vec<&Ob> = obs.iter().filter(was).skip(k).step_by(if only.is_some() { 1 } else { PARTS }).collect();
+        for o in &mine {
+            if failed.load(Ordering::Relaxed) || discharge(b, &flow, &e, &[], o, &mut sv, &mut false).is_some() {
+                failed.store(true, Ordering::Relaxed);
+                return None;
+            }
+        }
+        Some((obs.len(), mine.len()))
+    });
+    count(&solvers, sv);
+    let sum: usize = done.iter().flatten().map(|c| c.1).sum();
+    done.iter().all(|c| c.is_some_and(|c| only.is_some() || c.0 == sum))
+}
+
 type Edit = (usize, String, String);
 
 /// Single small body changes: another jump condition, or `<` for `<=` in an `inv`.
@@ -742,32 +781,35 @@ fn edits(b: &Block) -> Vec<(Edit, Block)> {
 
 /// One or two edits after which the whole block passes. Headers are never touched.
 fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solver) -> Vec<Vec<Edit>> {
-    const TRIES: usize = 6;
+    const TRIES: usize = 12;
     let body_codes = ["E-BOUNDS", "E-INV", "E-DEC", "E-GIVE", "E-CALL"];
     if r.contract != Some("strong") || !r.problems.iter().all(|p| body_codes.contains(&p.d.code)) {
         return vec![];
     }
-    let mut tries = 0;
-    let mut good = |b: &Block| {
-        let Ok(f) = flow_of(b, all) else { return false };
-        if tries >= TRIES || !inputs.small.iter().all(|i| matches!(interp::run(b, &f, i), Some(Ok(_)))) {
-            return false;
-        }
-        tries += 1;
-        verdict(b, all, inputs, sv).0.problems.is_empty()
+    // A long loop may hit the step limit on the larger inputs. That says nothing against it.
+    let runs_well = |b: &Block, x: &[Input], ends: bool| flow_of(b, all).is_ok_and(|f| runs(b, &f, x, true).iter().all(|r| r.as_ref().map_or(!ends, |r| r.is_ok())));
+    let refuted = sv.refuted.clone();
+    let solvers: Vec<Mutex<Solver>> = (0..TRIES).map(|_| Mutex::new(sv.fresh())).collect();
+    // The first few that run well, and of those, the ones that mend what was wrong.
+    let some = |n: usize, from: &mut dyn Iterator<Item = (Vec<Edit>, Block)>| -> (usize, Vec<(Vec<Edit>, Block)>) {
+        let c: Vec<_> = from.filter(|x| runs_well(&x.1, &inputs.small, true) && runs_well(&x.1, &inputs.all, false)).take(n).collect();
+        let mends = in_parallel(c.len(), |k| passes(&c[k].1, all, Some(r), &mut solvers[k].lock().unwrap(), &refuted));
+        (c.len(), c.into_iter().zip(mends).filter(|x| x.1).map(|x| x.0).collect())
     };
     let ones = edits(b);
-    let mut fixes: Vec<Vec<Edit>> = ones.iter().filter(|(_, n)| good(n)).map(|(e, _)| vec![e.clone()]).collect();
-    if fixes.is_empty() {
-        for (e1, n) in &ones {
-            for (e2, m) in edits(n).into_iter().filter(|(e2, _)| e2.0 > e1.0) {
-                if fixes.is_empty() && good(&m) {
-                    fixes.push(vec![e1.clone(), e2]);
-                }
-            }
-        }
+    let (used, good) = some(TRIES, &mut ones.iter().map(|(e, n)| (vec![e.clone()], n.clone())));
+    let fixes: Vec<Vec<Edit>> = good.into_iter().filter(|x| passes(&x.1, all, None, sv, &refuted)).map(|x| x.0).collect();
+    if !fixes.is_empty() {
+        count(&solvers, sv);
+        return fixes;
     }
-    fixes
+    let mut twos = ones.iter().flat_map(|(e1, n)| {
+        let later = edits(n).into_iter().filter(|(e2, _)| e2.0 > e1.0);
+        later.map(|(e2, m)| (vec![e1.clone(), e2], m))
+    });
+    let (_, good) = some(TRIES - used, &mut twos);
+    count(&solvers, sv);
+    good.into_iter().find(|x| passes(&x.1, all, None, sv, &refuted)).map(|x| x.0).into_iter().collect()
 }
 
 // ---- whole files ----

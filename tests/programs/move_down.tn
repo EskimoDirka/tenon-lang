@@ -1,0 +1,29 @@
+block move_down
+  in rdi = b: &mut [u8; n]
+  in rsi = n: u64
+  in rdx = k: u64
+  clobber rax, rcx, rdx, flags
+  stack 0
+  need k <= n
+  give forall i in 0..n - k: b[i] == old b[i + k]
+  give forall i in n - k..n: b[i] == old b[i]
+{
+  xor ecx, ecx
+  cmp rdx, rsi
+  je @done
+loop @next
+  inv rdx < n
+  inv rcx <= rdx
+  inv rdx == k + rcx
+  inv forall i in 0..rcx: b[i] == old b[i + k]
+  inv forall i in rcx..n: b[i] == old b[i]
+  dec n - rdx
+  movzx eax, byte [rdi + rdx]
+  mov byte [rdi + rcx], al
+  add rcx, 1
+  add rdx, 1
+  cmp rdx, rsi
+  jne @next
+@done:
+  ret
+}

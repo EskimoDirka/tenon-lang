@@ -185,6 +185,49 @@ fn numbers_are_decided_without_memory() {
     assert!(c.ok, "{}", c.json);
 }
 
+/// One wrong jump or bound. The right one is offered, and nothing that does not pass.
+#[test]
+fn repairs_are_checked() {
+    let parse = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/parse_u64.tn")).unwrap();
+    let moved = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/move_down.tn")).unwrap();
+    for (src, a, b) in [
+        (sample("copy"), "  jb @next", "  jbe @next"),
+        (sample("copy"), "  inv rcx < n", "  inv rcx <= n"),
+        (sample("find_byte"), "  jb @next", "  jne @next"),
+        (parse.clone(), "  ja @done\n  jb @add", "  jae @done\n  jb @add"),
+        (parse, "  jb @next", "  jbe @next"),
+        // Proving these repairs takes many solver steps.
+        (moved.clone(), "  jne @next", "  jae @next"),
+        (moved, "  jne @next", "  jbe @next"),
+    ] {
+        let wrong = src.replacen(a, b, 1);
+        let c = check(&wrong);
+        let fixes: Vec<_> = c.reports[0].problems.iter().flat_map(|p| p.repairs.clone()).collect();
+        assert!(c.ok || !fixes.is_empty(), "{b}: {}", c.json);
+        for f in fixes {
+            let mut lines: Vec<String> = wrong.lines().map(String::from).collect();
+            for (l, from, to) in &f {
+                assert!(lines[l - 1].contains(from.as_str()));
+                lines[l - 1] = lines[l - 1].replace(from.as_str(), to);
+            }
+            assert!(check(&(lines.join("\n") + "\n")).ok, "{f:?}");
+        }
+    }
+}
+
+/// The numbers of `--stats` include the search for repairs, which proves one repair in full here.
+#[test]
+fn questions_about_repairs_are_counted() {
+    let right = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/parse_u64.tn")).unwrap();
+    let asked = |src: &str| {
+        let mut sv = Solver::new().unwrap();
+        check_source(src, &mut sv);
+        sv.queries
+    };
+    let (all, wrong) = (asked(&right), asked(&right.replacen("  jb @next", "  jbe @next", 1)));
+    assert!(wrong > all, "{wrong} questions, and {all} for the right program");
+}
+
 /// Written by an agent in the full comparison (D45) and refused then: the solver ran out of its budget.
 #[test]
 fn reading_a_ring_buffer_is_proven() {
@@ -215,6 +258,28 @@ fn writing_a_ring_buffer_is_proven() {
     // Leaves out one of the stores.
     let c = check(&good.replacen("  mov byte [rdi + rax], r10b\n", "", 1));
     assert!(!c.ok && c.reports[0].tests.as_ref().unwrap().failed.is_some(), "{}", c.json);
+}
+
+/// Two kinds of contract that ran out of budget in the benchmark (D45): a move within one
+/// buffer, and a position returned through memory beside a changed buffer.
+#[test]
+fn moves_and_results_in_memory_are_proven() {
+    let program = |n: &str| std::fs::read_to_string(format!("{}/tests/programs/{n}.tn", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let (moved, filled) = (program("move_down"), program("fill_at"));
+    for good in [&moved, &filled] {
+        let c = check(good);
+        assert!(c.ok, "{}", c.json);
+    }
+    for (src, a, b) in [
+        // Every pass also clears the first byte.
+        (&moved, "  add rcx, 1\n  add rdx, 1\n", "  mov byte [rdi], 0\n  add rcx, 1\n  add rdx, 1\n"),
+        // The place is one too far.
+        (&filled, "  mov byte [rdi + rax], cl\n", "  mov byte [rdi + rax], cl\n  add rax, 1\n"),
+    ] {
+        assert!(src.contains(a));
+        let c = check(&src.replacen(a, b, 1));
+        assert!(!c.ok && c.reports[0].level < Level::Proven, "{}", c.json);
+    }
 }
 
 /// No region is longer than 2^56 bytes, so an end index is never `MAX`. A length in the

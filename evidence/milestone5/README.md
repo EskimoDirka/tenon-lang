@@ -15,7 +15,7 @@
 - `r` may not overlap `a`, `b` or `m`, and `v` may not overlap the text. The header says so with `&mut`, a C caller must know it.
 - `parse_u64` may read all `n` bytes, also after the number ends. `n` must be the true length.
 
-The challengers saw the headers as they are now. They had one attempt each, with `claude-opus-5-6`, the model that wrote the headers.
+The challengers saw the headers as they are now. They had one attempt each, with `claude-opus-5-6`, the model that wrote the headers. Three more, with the same task and `sonnet` as the model, tried 19 wrong programs. None was accepted, and they found no mismatch between contract and task.
 
 **Not claimed:** speed. `crc32` works bit by bit, and nothing here is compared with other libraries.
 
@@ -38,8 +38,8 @@ The challengers saw the headers as they are now. They had one attempt each, with
 | `crc32` | `shr eax, 1` | `shr eax, 2` | 0.20 s |
 | `crc32` | `xor eax, edx` | `add eax, edx` | 0.22 s |
 
-The goal was under 1 second for an edit. It holds for correct edits of all three, and for the wrong ones we tried in two. It does not hold for wrong edits of `parse_u64`: most of that time goes into looking for repairs.
+The goal was under 1 second for an edit. It holds for correct edits of all three, and for the wrong ones we tried in two. For wrong edits of `parse_u64` it does not: most of that time went into looking for repairs. With the faster search of D57, the two take 4.08 s and 2.21 s, and the other rows stay within 0.2 s of the table. The reviewer found another wrong parser that takes 9.3 s.
 
 ## Planted faults
 
-`sabotage.py` breaks Tenon on purpose, one line at a time, 52 times. The tests missed 9 of these when they were first planted. They were extended, and notice all now. Reading by a second agent found 12 problems that neither tests nor planted faults had shown. None of them led to a wrong proof of a routine, but five could have let an unreviewed or unproven change pass.
+`sabotage.py` breaks Tenon on purpose, one line at a time, 55 times. The tests missed 9 of these when they were first planted. They were extended, and notice all now. Reading by a second agent found 12 problems that neither tests nor planted faults had shown. None of them led to a wrong proof of a routine, but five could have let an unreviewed or unproven change pass.

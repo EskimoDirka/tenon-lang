@@ -548,6 +548,21 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Contracts** say what, not how: a challenger's program with a different order of work passed, wrong ones did not.
 - **Writing into a ring buffer** is proven in one form of its contract (`tests/programs/ring_write.tn`): the two ends of the buffer in separate lines, each by index into the buffer, and loops that end on `jne`. Eight other forms ran out of budget, so this is luck as much as method.
 
+## D57. Looking for repairs costs less than the check
+
+- **Why:** a wrong edit of `parse_u64` was answered after 6 to 11 s, and five sixths of that went into trying repairs, each with a full check.
+- **Choice:** a repair must first survive all test runs. Then only the claims that failed are proved again, for all repairs at the same time. Only what passes both is proved in full. The first claim that fails ends an attempt, and nothing is asked twice that had a counterexample.
+- **No smaller budget:** at first, a question for a repair got a twentieth of the solver steps. The reviewer tried 45 wrong programs: that lost 6 of 30 good repairs and saved no time over all, because a missed repair leads to the longer search for pairs. With all steps, the 30 are back (49 s instead of 74 s before this change). One wrong parser takes longer with it, 9.3 s instead of 6.9 s.
+- **More attempts:** 12 instead of 6. This finds the repair of a wrong last jump in `parse_u64`, which was missed before.
+- **Result:** 2.2 and 4.1 s on four cores for the two wrong edits that we measure. The rest is the check itself, about 1 to 2 s, because the solver needs half a second for each counterexample.
+- **Rejected:** no repairs unless asked. They saved agents attempts, which comes before speed.
+
+## D58. What moves on from milestone 5
+
+- **Done:** three real routines, proven, called from C, re-checked in under 1 s after a correct edit.
+- **Moved to milestone 6:** the rows in GAPS.md that need another machine or a new comparison of agents (with its own token limit from Ron), those that no real routine has hit, and the solver's limits. For the last, two of four benchmark cases are proven by now, and one form of the ring buffer write.
+- **Why not first:** none of them can let a wrong program pass. They cost refusals, time or certainty of a measurement.
+
 ## D60. The speed goal: match or beat Rust on small, critical routines
 
 - **Decided by Ron** on 2026-12-29. The order of priorities stays, so speed never weakens soundness, control, agent success or fast feedback. **His rule:** a speed feature goes in only if tests show that it does not make everyday Tenon harder for agents to write.
