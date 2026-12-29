@@ -1,0 +1,33 @@
+block swap_32
+  in rdi = a: &mut [u8; n]
+  in rsi = b: &mut [u8; n]
+  in rdx = n: u64
+  clobber rax, xmm0, xmm1, flags
+  stack 0
+  cpu avx2
+  need n % 32 == 0
+  give forall i in 0..n: a[i] == old b[i]
+  give forall i in 0..n: b[i] == old a[i]
+{
+  xor eax, eax
+  test rdx, rdx
+  je @done
+loop @next
+  inv rax < n
+  inv rax & 31 == 0
+  inv forall i in 0..rax: a[i] == old b[i]
+  inv forall i in 0..rax: b[i] == old a[i]
+  inv forall i in rax..n: a[i] == old a[i]
+  inv forall i in rax..n: b[i] == old b[i]
+  dec n - rax
+  vmovdqu ymm0, ymmword [rdi + rax]
+  vmovdqu ymm1, ymmword [rsi + rax]
+  vmovdqu ymmword [rdi + rax], ymm1
+  vmovdqu ymmword [rsi + rax], ymm0
+  add rax, 32
+  cmp rax, rdx
+  jb @next
+@done:
+  vzeroupper
+  ret
+}

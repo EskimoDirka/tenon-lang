@@ -1,0 +1,49 @@
+block find_either_32
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = v: u8
+  in cl = w: u8
+  out rax = r: u64
+  clobber rcx, rdx, rsi, xmm0, xmm1, xmm2, xmm3, flags
+  stack 0
+  cpu avx2
+  need n >= 32
+  give r <= n
+  give forall i in 0..r: buf[i] != v && buf[i] != w
+  give r < n => buf[r] == v || buf[r] == w
+{
+  movzx edx, dl
+  movzx ecx, cl
+  movq xmm0, rdx
+  movq xmm1, rcx
+  vpbroadcastb ymm0, xmm0
+  vpbroadcastb ymm1, xmm1
+  xor eax, eax
+  sub rsi, 32
+loop @scan
+  inv rsi == n - 32
+  inv rax <= rsi
+  inv forall i in 0..rax: buf[i] != v && buf[i] != w
+  dec n - rax
+  vmovdqu ymm2, ymmword [rdi + rax]
+  vpcmpeqb ymm3, ymm2, ymm0
+  vpcmpeqb ymm2, ymm2, ymm1
+  vpor ymm2, ymm2, ymm3
+  vpmovmskb ecx, ymm2
+  test ecx, ecx
+  jne @found
+  add rax, 32
+  cmp rax, rsi
+  jbe @scan
+  lea rcx, [rsi + 32]
+  cmp rax, rcx
+  je @none
+  mov rax, rsi
+  jmp @scan
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+@none:
+  vzeroupper
+  ret
+}

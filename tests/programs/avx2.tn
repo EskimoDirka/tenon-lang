@@ -1,0 +1,155 @@
+block find_byte_32
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber rcx, rsi, xmm0, xmm1, flags
+  stack 0
+  cpu avx2
+  need n >= 32
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  movzx ecx, dl
+  movq xmm1, rcx
+  vpbroadcastb ymm1, xmm1
+  xor eax, eax
+  sub rsi, 32
+loop @scan
+  inv rsi == n - 32
+  inv rax <= rsi
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  vmovdqu ymm0, ymmword [rdi + rax]
+  vpcmpeqb ymm0, ymm0, ymm1
+  vpmovmskb ecx, ymm0
+  test ecx, ecx
+  jne @found
+  add rax, 32
+  cmp rax, rsi
+  jbe @scan
+  lea rcx, [rsi + 32]
+  cmp rax, rcx
+  je @none
+  mov rax, rsi
+  jmp @scan
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+@none:
+  vzeroupper
+  ret
+}
+
+block find_byte_64
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber rcx, rdx, rsi, xmm0, xmm1, xmm2, xmm3, flags
+  stack 0
+  cpu avx2
+  need n >= 64
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  movzx ecx, dl
+  movq xmm1, rcx
+  vpbroadcastb ymm1, xmm1
+  xor eax, eax
+  sub rsi, 64
+loop @scan
+  inv rsi == n - 64
+  inv rax <= rsi
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  vmovdqu ymm0, ymmword [rdi + rax]
+  vmovdqu ymm2, ymmword [rdi + rax + 32]
+  vpcmpeqb ymm0, ymm0, ymm1
+  vpcmpeqb ymm2, ymm2, ymm1
+  vpor ymm3, ymm0, ymm2
+  vpmovmskb ecx, ymm3
+  test ecx, ecx
+  jne @found
+  add rax, 64
+  cmp rax, rsi
+  jbe @scan
+  lea rcx, [rsi + 64]
+  cmp rax, rcx
+  je @none
+  mov rax, rsi
+  jmp @scan
+@found:
+  vpmovmskb ecx, ymm0
+  vpmovmskb edx, ymm2
+  shl rdx, 32
+  or rcx, rdx
+  bsf rcx, rcx
+  add rax, rcx
+@none:
+  vzeroupper
+  ret
+}
+
+block copy_32
+  in rdi = d: &mut [u8; n]
+  in rsi = s: &[u8; n]
+  in rdx = n: u64
+  clobber rax, rdx, xmm4, flags
+  stack 0
+  cpu avx2
+  need n >= 32
+  give forall i in 0..n: d[i] == s[i]
+{
+  xor eax, eax
+  sub rdx, 32
+  vmovdqu ymm4, ymmword [rsi + rdx]
+  vmovdqu ymmword [rdi + rdx], ymm4
+  cmp rax, rdx
+  jae @done
+loop @next
+  inv rdx == n - 32
+  inv rax < rdx
+  inv forall i in 0..rax: d[i] == s[i]
+  inv forall i in n - 32..n: d[i] == s[i]
+  dec n - rax
+  vmovdqu ymm4, ymmword [rsi + rax]
+  vmovdqu ymmword [rdi + rax], ymm4
+  add rax, 32
+  cmp rax, rdx
+  jb @next
+@done:
+  vzeroupper
+  ret
+}
+
+block equal_64
+  in rdi = a: &[u8; 64]
+  in rsi = b: &[u8; 64]
+  out rax = r: u64
+  clobber xmm0, xmm9, xmm10, xmm15, flags
+  stack 0
+  cpu avx2
+  give r <= 1
+  give r == 1 => forall i in 0..64: a[i] == b[i]
+  give r == 0 => exists i in 0..64: a[i] != b[i]
+{
+  vmovdqu ymm0, ymmword [rdi]
+  vmovdqu ymm9, ymmword [rdi + 32]
+  vmovdqu ymm10, ymmword [rsi]
+  vpcmpeqb ymm0, ymm10, ymm0
+  vmovdqu ymm15, ymmword [rsi + 32]
+  vpcmpeqb ymm9, ymm9, ymm15
+  vpand ymm0, ymm0, ymm9
+  vpmovmskb eax, ymm0
+  vzeroupper
+  xor eax, -1
+  jne @differ
+  mov eax, 1
+  ret
+@differ:
+  mov eax, 0
+  ret
+}
