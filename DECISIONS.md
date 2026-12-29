@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built. Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -13,6 +13,7 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **Why:** On 2026-12-28 Zero 0.20.0 already checks agent-written x86-64 bytes for memory bounds and proves functional contracts with a solver. Tested: it proved its own `memcpy` in about 2.4 s. Also tested: it still said `PROVED` after we deleted the line of the specification that says the bytes are copied. So the contract-strength gap is real in the closest tool; the "typed, verified assembly for agents" gap is mostly not.
 - **Cost of being wrong:** milestones 1 to 4 of work.
 - **Stop rule:** if at milestone 4 agents do no better in Tenon than in Zero on success or tokens, move the contract checks to Zero and stop the language.
+- **Status:** the stop point was reached at milestone 4, and Ron chose to continue on 2026-12-28 (D48).
 
 ## D2. Agents write plain text; edits are addressed by block
 
@@ -457,6 +458,15 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Rule** (D2): switch only for 10 points more success, or equal success with 25% fewer tokens, with a 95% interval that excludes zero. Tokens are those added by the task, compared for each task and model, as in D45.
 - **Not measured:** large programs, where a stored graph saves more on each repair. Tenon already edits by block (section 9), which gives text the same saving between blocks.
 - **Result:** text stays. With opus, JSON and the graph cost 1.09 of text (1.07 to 1.10 and 1.05 to 1.13), all runs right. With haiku, 1.00 (0.88 to 1.12) and 0.91 (0.76 to 1.08), with 21 and 23 of 24 right against 21 of 24. The third round was run with haiku only, because with opus no form could still win.
+
+## D48. Tenon goes on after the comparison with Zero
+
+- **Options:** (a) continue Tenon; (b) stop the language and move its contract checks to Zero (the stop rule of D1).
+- **Choice:** (a). Decided by Ron on 2026-12-28.
+- **Why:** the goal is code whose result is proven. When both must prove the result, agents did better in Tenon on success (45 of 48 runs right against 9 of 16) and on tokens (0.26 and 0.44 of Zero's), D46.
+- **Against:** when Zero proves only memory safety, the two tie (D45), so Tenon earns its cost only where proof of the result is wanted. Zero's prover is experimental and was run once per task and model, with a guide that we wrote.
+- **When to look again:** if Zero's prover leaves its experimental state or proves loops that write several regions, which we could not get it to do. The tasks and scoring in `bench/` can be run again for that; the tokens need a new limit from Ron.
+- **Gaps moved to milestone 5:** milestone 4 went into measuring, because its result decided whether the rest was worth building. Its open gaps moved, in two groups. Those about who may approve what, and the second solver, come first in milestone 5: `programs/` holds no program yet, so nothing depends on them today, and the first real routine will. The rest are measurements that the real routines give anyway.
 
 
 ## Trusted base
