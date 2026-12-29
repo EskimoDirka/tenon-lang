@@ -894,3 +894,15 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested): the arena and the pool are L2 with their lines, both solvers, 1.3 s for the file. Reading a block after `pool_free` is refused, with a run as example. Of 24 mistakes planted in this code the tests notice all.
 - **Fresh memory:** `need forall i in 0..n: map[i] == 0` was refused with `E-UNKNOWN`, because no input drawn by chance fits. If none does, inputs with memory full of zeros are tried now, and larger inputs count too (tested).
 - **Beside it:** the check that a contract allows one result only now uses a result that it has just shown to be fixed when it asks about the next. Without that, the contract of an allocator that finds the first free place ran out of steps (tested).
+
+## D93. An allocator for blocks of any size
+
+- **Options:** (a) lists of free blocks with sizes written into the heap, as in `malloc`; (b) a separate map with one byte for each 16 bytes of the heap; (c) blocks split in halves (buddy system).
+- **Choice:** (b), `heap_alloc` and `heap_free` in `programs/heap.tn`. In the map 0 is free, 1 starts a block, 2 continues it.
+- **Why:** giving back needs no merging, since neighbouring zeros are one piece already. The heap itself is only read by its owner, so a write past a block cannot damage the bookkeeping. And its `live` line is short: `map[i >> 4] != 0`. (a) needs contracts about linked lists, which Tenon has no words for, and is faster with many blocks. (c) wastes up to half the memory.
+- **"The first place with room" without "there is":** a sequence counts how many free units in a row are still missing, `left[j + 1] = if map[j] == 0 && left[j] != 0 then left[j] - 1 else k`. The block ends where it is first 0. That fixes one result for each input.
+- **What it refuses at run time:** null, a pointer to the middle of a block, and the same block twice. `heap_free` returns how many units it gave back, or 0.
+- **Written in parts:** the search with vectors in one block was more than the solver could do. With `map_next` and `map_mark` as blocks of their own, each part is easy.
+- **Margins** (tested, four seeds): the hardest question takes at most 44 % of Z3's steps. Before, it was 80 to 120 %. What helped most was to write `a + k <= m` and not `a <= m - k` in `give` lines (84 % to 14 %), and to define a number in the header in the same way as the code computes it.
+- **Result** (tested): all four blocks are L2 with both solvers. A C program makes 300,000 steps and compares each result with a plain search. Two callers are proven, one that takes the place of a block it gave back, and one that leaves the map as it was.
+- **Speed** (tested, one Intel CPU, pairs of taking and giving back): 5 to 8 ns for up to 16 bytes, 24 to 30 ns for up to 100, about 440 ns with 1000 blocks in use. The same method in plain Rust: 6 to 9, 20 to 25 and 670. `malloc`: 14 to 18, 9 to 15 and 15.

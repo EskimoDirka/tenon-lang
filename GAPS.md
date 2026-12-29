@@ -44,7 +44,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A piece of memory from an allocator is still part of the whole region (D87). A loop that writes one piece must say in `inv` what stays the same in the others, or call a block for it | Accepted for now: owned pieces when real code needs them. The measure is a caller with five or more pieces |
 | A block that calls `pool_alloc` and then `pool_free` cannot show `forall i in 0..n: link[i] == old link[i]`: the solver gives up after 10 s (D91). With `need n <= 1000`, or with one `give` for the block and one for all others, it is proven | With the next change of `src/solve.rs`: split such a claim at the elements that were written |
 | `arena_alloc` and the pool take the heap itself, so a heap with secrets in it cannot be passed to them, and a pointer would count as secret (D87) | When crypto code needs an allocator |
-| No general allocator with blocks of any size that can be given back (D87) | After the first use of the pool |
+| `heap_alloc` looks for room from the start of the heap each time. With 1000 blocks in use, taking one and giving one back takes about 0.45 µs, `malloc` 15 ns. Next to the same method in plain Rust it takes 0.65 to 1.6 times as long (D93, one Intel CPU) | Lists of free blocks by size, when a program needs many blocks |
+| Contracts have no "there is a block so that". So `heap_alloc` says what it finds with a sequence, and a caller who must know the exact place has to name each byte of `map` that it relies on (D93) | When a second program needs it |
 | A pool block is taken and given back in 1.3 times the time of the same code in Rust; the arena is equal (D87, a short measurement on one Intel CPU) | With the next speed work |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
 | Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 2.5 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
@@ -88,6 +89,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 |---|---|
 | All speeds against Rust were measured on Intel, so limits such as 1024 bytes for `rep` could have been wrong on AMD (D84) | Measured on a Ryzen 5 7600X (`evidence/speed/README.md`). The limit fits |
 | The instruction model was tested on one CPU type (D14) | Online runs on three AMD and four Intel server CPUs, counted in D14. Tests: `tests/hardware.rs`, `tests/vectors.rs`, `tests/rep.rs` |
+| There was no allocator with blocks of any size (D87) | `programs/heap.tn` (D93). Tests: `tests/heap.rs`, `tests/heap.c` |
 | Memory could be used after it was given back, and only a contract about contents could notice (D87) | `live` lines (D91), in all three blocks of `programs/alloc.tn` that need one. Tests: `accepted`, `rejected`, `headers` in `tests/live.rs`, `allocators_are_proven_and_used` in `tests/pointers.rs` |
 | The comment in the C header did not say what a `ptr` argument must be (D87) | It does |
 | No block could return a pointer or take one back, so no allocator could be written for C (D13) | `ptr REGION` (D87), `programs/alloc.tn`. Tests: `accepted`, `rejected`, `allocators_are_proven_and_used`, `c_calls_the_allocators` in `tests/pointers.rs` |

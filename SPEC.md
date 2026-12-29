@@ -596,7 +596,7 @@ loop @next
 - It is a claim about the code like `give`, so it needs L2 and is no part of L0. Contract lines may speak of any element, live or not.
 - After a second `pool_alloc` has handed out the same place again, the line is true there again. A pointer kept from before then leads to the new owner's memory, and only `give` lines about its contents notice that.
 
-**An allocator, and a block that uses it.** Both are L2. `arena_alloc` cuts `n` bytes off the unused end of `heap`, at a multiple of 16, or returns null. It takes `heap` as `&`, so its callers know that it changes nothing there. That the two pieces of `two` do not overlap follows from `used`, which the first call moved. `programs/alloc.tn` also has a pool of 64-byte blocks with `pool_alloc` and `pool_free`.
+**An allocator, and a block that uses it.** Both are L2. `arena_alloc` cuts `n` bytes off the unused end of `heap`, at a multiple of 16, or returns null. It takes `heap` as `&`, so its callers know that it changes nothing there. That the two pieces of `two` do not overlap follows from `used`, which the first call moved. `programs/alloc.tn` also has a pool of 64-byte blocks with `pool_alloc` and `pool_free`. `programs/heap.tn` has `heap_alloc` and `heap_free` for blocks of any size: one byte of `map` for each 16 bytes of `heap` says 0 for free, 1 for the start of a block and 2 for the rest of it. Start with a `map` full of zeros.
 
 ```tenon
 block arena_alloc
