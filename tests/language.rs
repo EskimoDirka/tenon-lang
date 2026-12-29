@@ -173,6 +173,8 @@ fn rejected_lines() {
         ("wide past the end", w("give d[0..3] == a[0..2]"), "C-UNDEF"),
         ("wide of one", w("give d[0..1] == a[0..2]"), "E-PARSE"),
         ("wide backwards", w("give d[1..0] == a[0..2]"), "E-PARSE"),
+        ("wide of nothing, at the top", w("give d[0xffffffffffffffff..0xffffffffffffffff] == 0"), "E-PARSE"),
+        ("wide of two at the top", w("give d[0xfffffffffffffffd..0xffffffffffffffff] == 0"), "C-UNDEF"),
         ("wide of bytes", s("give s[0..4] == 0"), "E-PARSE"),
         ("wide up to a name", s("give s[0..n] == 0"), "E-PARSE"),
         ("wide product", w("give d[0..2] == a[0..2] * 2"), "E-PARSE"),

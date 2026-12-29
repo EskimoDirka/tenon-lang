@@ -151,7 +151,7 @@ impl Rs<'_> {
                 if self.region(*old, region)? != 8 {
                     return self.bad(format!("`{region}[{lo}..{hi}]`: only `u64` elements make a wide number"));
                 }
-                if *hi < lo.saturating_add(2) || hi - lo > WIDEST {
+                if !(2..=WIDEST).contains(&hi.saturating_sub(*lo)) {
                     return self.bad(format!("`{region}[{lo}..{hi}]`: a wide number has 2 to {WIDEST} elements"));
                 }
                 Wide
