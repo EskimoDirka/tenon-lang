@@ -2,7 +2,8 @@
 # Try tools/check-commits.py on commits that it must accept and must refuse.
 set -eu
 tool="$(cd "$(dirname "$0")/.." && pwd)/tools/check-commits.py"
-start=$(sed -n 's/^START = "\(.*\)"/\1/p' "$tool")
+start=$(sed -n 's/^START = ("\([0-9a-f]*\)".*/\1/p' "$tool")
+[ ${#start} = 40 ]
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -16,7 +17,6 @@ echo 1 >samples/a.tn
 echo 1 >samples/a.tn.log
 git add .
 git commit -qm base
-git tag "$start"
 base=$(git rev-parse HEAD)
 
 cases=0
@@ -55,4 +55,16 @@ echo 2 >samples/a.tn.log
 try 1 "log rewritten"
 git rm -q samples/a.tn.log
 try 1 "log removed"
+# A tag with the name of the first commit must not exempt anything.
+echo 2 >src/a.rs
+echo 2 >samples/a.tn
+git add -A
+git commit -qm "both, and a tag"
+git tag "$start" 2>/dev/null
+git tag "$(echo "$start" | cut -c1-7)"
+if "$tool" "$base" >/dev/null 2>&1; then
+  echo "a tag exempts commits"
+  exit 1
+fi
+cases=$((cases + 1))
 echo "check-commits: $cases cases passed"
