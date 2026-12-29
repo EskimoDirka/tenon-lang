@@ -42,7 +42,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
-| No vector instructions, so no competitive bulk copy or crypto speed (D8) | After the core is stable |
+| No vector instructions, so no competitive bulk copy or crypto speed (D8) | Brought forward by Ron: first 16-byte, then 32-byte ones, once a test shows that everyday Tenon stays as easy (D63) |
+| Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
+| Checking a hard block still takes 4 to 7 s after an edit (D64) | After the library of fast routines: remember answers in a running checker |
 | No check that timing is independent of secrets (D32) | 5, before any crypto routine |
 
 ## Not measured well enough

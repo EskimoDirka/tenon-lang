@@ -1,9 +1,8 @@
 """Time Tenon against Rust. Run from the repository root after `cargo build --release`.
 
 Builds the Rust side twice: for any x86-64 CPU, and for CPUs with AVX2.
-The first lines give the level of each block. The checker on `main` cannot prove
-`copy_words4` (L1); evidence/speed/wide-copy.patch, applied to a copy of the
-repository, can. TENON names another checker binary, TENON_Z3 its solver.
+The first lines give the level of each block. TENON names another checker binary,
+TENON_Z3 its solver.
 """
 import json, os, pathlib, subprocess, sys, tempfile
 

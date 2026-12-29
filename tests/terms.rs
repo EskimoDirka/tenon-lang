@@ -1,6 +1,7 @@
 //! The term constructors rewrite as they build. Check them against Z3 and
 //! against evaluation on constants.
 use std::collections::HashMap;
+use tenon::contract::Formula;
 use tenon::interp::Rng;
 use tenon::solve::{Solver, Verdict};
 use tenon::term::*;
@@ -161,4 +162,56 @@ fn fixed_places_in_memory_stay_apart() {
     // Two reads of one place agree, also when only one of them names it by a number.
     assert_eq!(sv.sat(&[eq(j, b64(9)), not(eq(sel(a, j), at(a, 9)))], &[]), Verdict::Proved);
     assert_eq!(sv.sat(&[eq(at(a, 9), bv(8, 1)), ult(bv(8, 1), at(a, 9))], &[]), Verdict::Proved);
+}
+
+/// A read sees a write exactly when both go to the same place, whatever the terms look like.
+#[test]
+fn reads_see_writes_to_the_same_place() {
+    let (x, y, m, v) = (var(64), var(64), arr_var(), var(8));
+    let consts = [0, 1, 7, u64::MAX];
+    for (p, q) in [(x, x), (x, y)] {
+        for (i, j) in consts.iter().flat_map(|i| consts.map(|j| (*i, j))) {
+            let read = sel(store(m, add(p, b64(i)), v), add(q, b64(j)));
+            for (a, b) in [(5, 5), (5, 6), (6, 5), (0, u64::MAX), (0, 1), (7, 0)] {
+                let at = subst(read, &mut HashMap::from([(x, b64(a)), (y, b64(b))]));
+                let (w, r) = (a.wrapping_add(i), if q == x { a } else { b }.wrapping_add(j));
+                let want = if w == r { v } else { sel(m, b64(r)) };
+                assert!(at == want, "write at {w}, read at {r}");
+            }
+        }
+    }
+}
+
+/// Claims about every element after a run of bytes was written, asked without the
+/// test runs that would show a false one first.
+#[test]
+fn claims_about_written_runs() {
+    let mut sv = Solver::new().unwrap();
+    for n in [8, 32] {
+        for first in [0, 5] {
+            let (p, t, d, src) = (var(64), var(64), arr_var(), arr_var());
+            let at = |k: u64| add(p, b64(first + k));
+            // `wrong` gets the byte of its neighbour.
+            let copy = |wrong: Option<u64>| {
+                (0..n).fold(d, |m, k| store(m, at(k), sel(src, at(if Some(k) == wrong { k + 1 } else { k }))))
+            };
+            // The first `len` bytes come from `src`, and all others are as before.
+            let claim = |m: T, len: u64| {
+                let inside = ult(sub(t, at(0)), b64(len));
+                let same = |from: T| eq(sel(m, t), sel(from, t));
+                Formula { vars: vec![t], m: conj(implies(inside, same(src)), implies(not(inside), same(d))), idx: vec![t] }
+            };
+            let mut ask = |m: T, len: u64| sv.prove(&[], false, &claim(m, len), &[], &[]);
+            assert_eq!(ask(copy(None), n), Verdict::Proved, "{n} bytes");
+            for (m, len, why) in [
+                (copy(None), n + 1, "one more than was written"),
+                (copy(None), n - 1, "one fewer"),
+                (copy(Some(0)), n, "the first byte is wrong"),
+                (copy(Some(n - 1)), n, "the last byte is wrong"),
+                (store(copy(None), add(p, b64(1000)), bv(8, 1)), n, "a byte elsewhere is written too"),
+            ] {
+                assert_ne!(ask(m, len), Verdict::Proved, "{n} bytes, {why}");
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Speed against Rust is measured and planned (D60 to D66). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Speed against Rust is measured and planned (D60 to D68). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -547,7 +547,7 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 - **Why not (a):** copies stay 2.8 times slower than Rust (tested). **Why not (c) at once:** it needs a CPU requirement in the header, a rule for the upper register halves (`vzeroupper`) and a new instruction encoding. The 16-byte set shares its model, and already gives searches 10 times Rust's speed in a sketch. **But SSE2 alone does not reach the goal for copies** (2.7 times); AVX2 does (1.07).
 - **First set:** `movdqu` load and store, `movq` from a 64-bit register, `punpcklqdq` (with `movq` it repeats 8 bytes), `pcmpeqb`, `pmovmskb`, `por`, and the scalar `bsf` to turn a mask into a position. `bsf` of zero leaves junk, so the checker requires a non-zero source.
 - **What is added to the trusted code** (assumed sizes): a vector is 16 separate byte values, so the solver never sees numbers wider than 64 bits and `src/term.rs` keeps its widths. New: the seven models and `bsf` (about 60 lines), their encodings (60), a second register file in parser, flow analysis, symbolic run, interpreter and native runner (200 to 300). Every form is tested on hardware and by both decoders, as today.
-- **Needed first:** the checker must prove wide writes. `main` cannot prove a 32-byte step; a prototype can (`evidence/speed/wide-copy.patch`). It also halves the time for 16-byte steps.
+- **Needed first:** the checker must prove wide writes. `main` cannot prove a 32-byte step; a prototype could, and D67 built it.
 - **For agents:** the everyday reference gets one changed line, `Vectors: tenon help vectors`. The rest is a chapter of its own in SPEC.md. No everyday rule, message or spelling changes.
 
 **The test for Ron's rule**, in order of cost:
@@ -566,6 +566,7 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 - **Why (a):** the questions are independent and each has its own step budget, so answers and reports do not change. From the measured times, four cores should bring 14 s to about 4 s (assumed).
 - **Why (c):** after an edit, half to nine tenths of the solver time went to questions that had been asked before, word for word. The key is the whole question, so an old answer is right exactly when it was right before. With (a), most edits that we tried should land between 0.5 and 2 s (assumed).
 - **Why not (b):** a file can be forged or damaged, and then a wrong program passes (D31). `build` never uses remembered answers.
+- **Later on the same day:** milestone 5 built (a) (D52). `delete_range` now takes 6.9 s, `hex_decode` 3.8 s, `reverse` 1.5 s, `insert_sorted` and `copy_line` 1.0 s, `insert_byte` 0.6 s. So (c) is still needed for the hardest blocks.
 - **Also:** the search for duplicate block names compares all pairs, which makes 1 million lines take 10 to 19 s. A set fixes that.
 
 ## D65. Order of the work
@@ -584,6 +585,24 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 - **Decided by Ron** on 2026-12-29, on our proposal. When a failed check offers a repair, one command applies it, so that the agent does not send the code again.
 - **Limits:** only when the agent asks; only repairs that Tenon has checked; never to a contract, a `need` or a `loose` line; and refused if the block has changed since. A repair can satisfy a weak contract and still be wrong, so it is never automatic.
 - **When:** a small change of its own, after step 1 of D65.
+
+## D67. Claims about wide writes are asked in pieces
+
+- **Why:** a loop that writes 24 or more bytes on each pass was refused, because the solver ran out of its budget (D63). Vectors write 16 or 32.
+- **Options:** (a) a larger budget; (b) one term for a wide write, as for calls (D35); (c) ask about each written byte alone, then about all other places.
+- **Choice:** (c), in `prove_written`. (a) makes refusals slower. (b) changes what a write means everywhere. (c) only splits a question: the pieces together cover every place, so it proves nothing that is not true.
+- **Rule for reads:** a read at `x + 1` no longer looks at a write to `x + 2`. The two can never be equal, also when the sum passes 2^64.
+- **Result** (tested, one machine): a copy of 32 bytes per pass is L2 in 1.2 s, and was refused before. 16 bytes per pass went from 1.9 to 1.2 s, 8 bytes from 0.9 to 0.6 s. Other programs are as fast as before.
+- **Limit:** it works for regions of bytes and for writes without a gap. Regions of wider elements are asked as before.
+- **Tests:** `wide_writes_are_proven`, `claims_about_written_runs`, `reads_see_writes_to_the_same_place`. Six planted bugs are all caught (`evidence/speed/sabotage.py`). In the first round three of the four in the proof code were missed, because test runs find a false claim before the solver is asked. The last two tests ask the solver directly.
+
+## D68. `tenon repair` makes the report again
+
+- **What:** D66 as built: `tenon repair FILE BLOCK N WHO --base REV`.
+- **Options:** (a) the agent hands back the edits from its report; (b) reports are stored and looked up; (c) the block is checked again and its N-th repair applied.
+- **Choice:** (c). With (a) anything could be sent under the name of a tested repair. (b) is a file that can be old or forged. (c) costs one more check, and gives the same list because reports repeat.
+- **Never the contract:** the header must be the same letter for letter, else nothing is stored. The change goes through `edit`, so the lock, the log and `rev` work as for any edit.
+- **For agents:** one half sentence in REFERENCE.md. That it saves tokens is **assumed**.
 
 ## Trusted base
 
