@@ -13,7 +13,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Two agents can agree on a bad contract, or share a blind spot (D12) | Never fully closed. The three routines were attacked by two models, one of them not the author's (`evidence/milestone5/`). Both are from one maker |
 | A precise contract can ask for the wrong thing (D11) | Never fully closed. Each real routine is compared with other code that does the same (`tests/routines.c`) |
 | `loose` may free more than the code needs (D26) | 6: warn when the block still passes with the line removed |
-| The instruction model was tested on one CPU type (D14) | 6: run the hardware tests on an AMD machine too |
 | If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51) | Accepted: CI compares each log with `main`, so such a line shows up unless it is in a new log |
 | CI knows who approved a trusted change, but not who wrote each commit; all agents here use one GitHub account (D51) | Accepted: the proposer signs for the whole change |
 | A pull request could remove the CI check that asks for its review (D51) | Accepted, with a rule: whoever merges sees that the job `trust` ran and passed |
@@ -58,6 +57,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
+| GitHub picks the CPU of each online run, so one change may be tested on Intel only or AMD only (D14) | Accepted: over many runs both come up, and each log names its CPU |
+| All speeds against Rust were measured on Intel CPUs. Limits such as 1024 bytes for `rep` may be wrong on AMD (D84) | Next: run `bench/speed` on an AMD machine |
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
 | Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 6: the ring buffer and end-index gaps above, which caused most of the refusals |
 | Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 6, if tokens are compared again: exact counts with `bench/run.py` |
@@ -77,6 +78,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| The instruction model was tested on one CPU type (D14) | Online runs on three AMD and four Intel server CPUs, counted in D14. Tests: `tests/hardware.rs`, `tests/vectors.rs`, `tests/rep.rs` |
 | Contracts could not describe checksums, running totals, bit operations or numbers over 64 bits | D53. Tests: `real_routines_are_proven`, `both_readings_agree`, `sequences_describe_loops` |
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |

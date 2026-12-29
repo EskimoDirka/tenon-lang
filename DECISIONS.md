@@ -105,6 +105,7 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 - **Options:** (a) trust the manual; (b) compare with an existing formal model; (c) run each form on a real CPU with random and edge-case inputs and compare all registers and flags.
 - **Choice:** (c) as a gate for every instruction form; (b) for a second opinion before milestone 7.
 - **Limit:** testing shows agreement on tried inputs, on the CPUs we have. It is not a proof.
+- **CPUs** (tested, 2026-12-29): the online tests run on whatever CPU GitHub gives, and each log names it. So far AMD EPYC 7763, 9V74 and 9V45, and Intel Xeon 8370C, 8573C, 6973P-C and 6975P-C. On AMD, `tests/hardware.rs` ran 30 times, `tests/rep.rs` 27 times and `tests/vectors.rs` 22 times, on Intel 12, 8 and 7 times. No run found a difference from the model. For commit 2963fc1 all three ran on AMD (run 52524449453). The runs span several versions of the model.
 
 ## D15. Counterexamples must be real
 
