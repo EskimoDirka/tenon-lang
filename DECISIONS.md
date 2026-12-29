@@ -838,9 +838,10 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 
 ## D85. One wrong byte settles a claim
 
-- **Why:** a wrong copy with 64 bytes per pass took up to 206 s to refuse. The search for repairs tries 12 changes, and for each the checker split the claim by the bytes written, met a byte that it could not prove, and then split it again by the bytes read. That second split took 85 % of the solver's time (tested), and it cannot succeed: it has to cover the failed byte too.
+- **Why:** a wrong copy with 64 bytes per pass took up to 206 s to refuse. The search for repairs tries 12 changes, and for each the checker split the claim by the bytes written, met a byte that it could not prove, and then split it again by the bytes read. That second split took 85 % of the solver's time (tested), and it has to cover the failed byte too.
 - **Choice:** after a written byte has failed, the bytes read are not asked about. The split by the values of `bsf` still is, because one byte may need it. The whole claim is still asked last, since it can give an example of what is wrong.
 - **Why it is sound:** it only leaves out attempts to prove. A claim that was refused stays refused.
+- **What it could cost:** a right block that passed before might now be refused. The second split first asks about all other places with fewer facts, so a byte that ran out of steps could be proved there (found by the reviewer, by reading). None was found: 279 random changes to seven blocks that copy or fill, 23 of them with repairs, and 100 older programs give the same reports as before (tested by the reviewer).
 - **Tried and dropped:** also leaving out the whole claim when the byte ran out of steps. 43 s instead of 51 s in that one case, no gain in another, and it could hide an example.
 - **Result** (tested, four cores): 206 s became 46 s. Two other wrong versions still take 48 and 14 s. 20 randomly changed programs whose check takes over 1.5 s give the same report as before, 5 of them with repairs.
 - **Also:** a bare solver name now leads to the first file in `PATH` that this user may run, and a name that leads to none is refused, also when `PATH` is not set (found by the reviews of D83).
