@@ -375,6 +375,9 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
     if let Some(line) = b.reveal.first().map(|x| x.1).or(b.wipe).filter(|_| b.secret.is_empty()) {
         return bad(line, "this line means nothing without a `secret` line".into());
     }
+    if let (Some(line), Some(o)) = (b.wipe, b.outs.iter().find(|o| o.reg.1 != 64)) {
+        return bad(line, format!("with `wipe`, `{}` must be a u64: nothing would say what the rest of its register holds", o.name));
+    }
     for i in &b.body {
         if let Kind::Loop { inv, dec, .. } = &i.kind {
             lines(&mut rs, Place::Inv, inv.iter().collect(), Sort::Bool)?;

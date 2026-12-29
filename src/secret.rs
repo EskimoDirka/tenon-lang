@@ -22,8 +22,9 @@ struct Taint {
     /// Contents, by region.
     mem: Vec<bool>,
     stack: Vec<bool>,
-    /// The next ones are only kept for `wipe`. Registers that may still hold what they held on
-    /// entry, where that is not an input: the caller's secrets, for all we know.
+    /// The next ones are only kept for `wipe`. Registers that may hold, at least in part, what
+    /// this block cannot know: what was there on entry and is not an input, or what a callee left.
+    /// The caller's secrets or our own, for all we know.
     old: [bool; ALL_REGS],
     /// Stack slots by depth, whatever was in them last. Below the live ones nobody clears them.
     slots: Vec<bool>,
@@ -42,6 +43,7 @@ impl Taint {
 struct Walk<'a> {
     b: &'a Block,
     callees: &'a Callees,
+    rs: &'a [Region],
     line: usize,
     errs: Vec<Diag>,
 }
@@ -126,26 +128,35 @@ impl Walk<'_> {
         }
         for r in c.b.clobber.iter().copied().chain(c.b.outs.iter().map(|o| o.reg.0)) {
             t.regs[r as usize] = any;
+            // Without `wipe`, a callee may have left a register of its `clobber` list as it was, or
+            // moved any other there, given to it or not. Of an `out` it sets the named part.
+            t.old[r as usize] = c.b.wipe.is_none() && !c.b.outs.iter().any(|o| o.reg == (r, 64));
         }
         written.into_iter().for_each(|p| t.mem[p] |= any);
-        t.flags = any && c.b.wipe.is_none();
         if c.b.wipe.is_some() {
             c.b.clobber.iter().for_each(|r| t.regs[*r as usize] = false);
+        }
+        if c.b.clobber_flags {
+            t.flags = c.b.wipe.is_none();
         }
         // What the callee says may be known.
         for (n, _) in &c.b.reveal {
             if let Some(o) = c.b.outs.iter().find(|o| o.name == *n) {
                 t.regs[o.reg.0 as usize] = false;
             }
-            if let Some(p) = c.b.ins.iter().find(|x| x.name == *n).and_then(|x| k.regs[x.reg.0 as usize].region()) {
+            let Some(x) = c.b.ins.iter().find(|x| x.name == *n) else { continue };
+            let (Some(p), Ty::Region { elem, len: Len::Num(len), .. }) = (k.regs[x.reg.0 as usize].region(), &x.ty) else { continue };
+            // The callee may have got a part of our region. Of the same length, it is all of it.
+            if self.rs[p].len == Len::Num(*len) && self.rs[p].elem == *elem {
                 t.mem[p] = false;
             }
         }
         // The address to come back to, and then whatever the callee pushed: that can be any
-        // register of ours, also one that it was not given.
+        // register of ours, also one that it was not given. With `wipe` it leaves nothing there,
+        // but it need not have used the space either.
         let depth = t.stack.len();
         for (n, s) in t.slots.iter_mut().skip(depth).take(1 + c.b.stack as usize / 8).enumerate() {
-            *s = n > 0 && c.b.wipe.is_none();
+            *s = n > 0 && (*s || c.b.wipe.is_none());
         }
     }
     /// What `wipe` promises, at a `ret`.
@@ -153,10 +164,10 @@ impl Walk<'_> {
         if self.b.wipe.is_none() {
             return;
         }
-        for r in self.b.clobber.iter().filter(|r| t.regs[**r as usize]) {
-            self.bad(format!("{} may still hold something that depends on a secret at this `ret`; clear it", reg_name((*r, if *r < XMM0 { 64 } else { 128 }))));
+        for r in self.b.clobber.iter().filter(|r| t.regs[**r as usize] || t.old[**r as usize]) {
+            self.bad(format!("{} may still hold a secret, or a register of the caller, at this `ret`; clear it", reg_name((*r, if *r < XMM0 { 64 } else { 128 }))));
         }
-        if t.flags {
+        if t.flags && self.b.clobber_flags {
             self.bad("the flags may still depend on a secret at this `ret`; `xor` a register with itself last".into());
         }
         if let Some(n) = t.slots.iter().position(|s| *s) {
@@ -192,6 +203,7 @@ impl Walk<'_> {
             Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) => (d, t.regs[d as usize] || t.regs[s as usize]),
         };
         t.regs[to as usize] = hot;
+        t.old[to as usize] = false;
     }
     fn item(&mut self, k: &Kinds, t: &mut Taint, i: &Kind) {
         match i {
@@ -227,7 +239,9 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
         start.regs[x.reg.0 as usize] = is(&x.name);
     }
     if b.wipe.is_some() {
-        start.old = std::array::from_fn(|r| !b.ins.iter().any(|x| x.reg.0 as usize == r));
+        // Of an input of 8 bits the other 56 are unknown.
+        start.old = std::array::from_fn(|r| !b.ins.iter().any(|x| x.reg == (r as u8, 64)));
+        start.flags = true;
         start.slots = vec![false; b.stack as usize / 8];
     }
     let mut seen: Vec<Option<Taint>> = vec![None; b.body.len()];
@@ -241,7 +255,7 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
         }
         seen[i] = Some(new.clone());
         let kind = &b.body[i].kind;
-        Walk { b, callees, line: 0, errs: vec![] }.item(&at[i], &mut new, kind);
+        Walk { b, callees, rs, line: 0, errs: vec![] }.item(&at[i], &mut new, kind);
         if let Kind::Jcc(_, l) | Kind::Jmp(l) = kind {
             todo.push((target(b, l).unwrap(), new.clone()));
         }
@@ -250,7 +264,7 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
         }
     }
     // Once more over the settled facts, so that each problem is reported once.
-    let mut w = Walk { b, callees, line: 0, errs: vec![] };
+    let mut w = Walk { b, callees, rs, line: 0, errs: vec![] };
     for (i, it) in b.body.iter().enumerate() {
         w.line = it.line;
         if let Some(mut t) = seen[i].clone() {

@@ -411,12 +411,66 @@ fn callees_may_wipe_and_reveal() {
         assert_eq!(codes(&c).iter().any(|x| x.0 == "E-APPROVAL"), text.contains("reveal"), "{why}: {}", c.json);
     }
 
+    // Ways around `wipe` that a reviewer found: what a callee leaves alone, or moves.
+    let two = |body: &str, callee: &str| {
+        let t = block("in rdi = x: u64 / in rsi = y: u64 / clobber rcx, rdx, r8, flags / stack 16 / give 0 == 0 / secret x / wipe", &format!("{body} / ret"));
+        let c = check(&format!("{t}\n{}", callee.replace("block t", "block m")));
+        assert!(codes(&c).iter().all(|x| x.0 == "E-SECRET"), "{body} | {callee}: {}", c.json);
+        c.ok
+    };
+    let plain = |clob: &str, st: &str, body: &str| block(&format!("in r8 = k: u64 / clobber {clob} / stack {st} / give 0 == 0"), body);
+    let wipes = |clob: &str, st: &str, body: &str| block(&format!("in r8 = k: u64 / in rsi = z: u64 / clobber {clob} / stack {st} / give 0 == 0 / secret z / wipe"), body);
+    let set = "mov ecx, 0 / mov edx, 0 / mov r8d, 0";
+    let stack = "push r8 / push r8 / pop r8 / pop r8";
+    let one_way = "test r8, r8 / je @a / mov ecx, 0 / @a: / test r8, r8 / ret";
+    for (good, body, callee) in [
+        // Flags that the callee does not touch.
+        (false, format!("{set} / {stack} / cmp rdi, rsi / call m / {stack}"), plain("none", "0", "ret")),
+        (false, format!("{set} / {stack} / cmp rdi, rsi / call m / {stack}"), wipes("none", "0", "ret")),
+        (true, format!("cmp rdi, rsi / {set} / call m / {stack} / xor r8d, r8d"), wipes("none", "0", "ret")),
+        // Flags of which it changes only some: a rotate leaves zf and sf.
+        (false, format!("{set} / {stack} / cmp rdi, rsi / call m / {stack}"), wipes("rcx, flags", "0", "mov ecx, 0 / rol ecx, 1 / ret")),
+        // A register that it sets on one way only. With `wipe` the callee itself is refused.
+        (false, format!("{set} / mov rcx, rdi / call m / {stack} / xor r8d, r8d"), plain("rcx, flags", "0", one_way)),
+        (false, format!("{set} / mov rcx, rdi / call m / {stack} / xor r8d, r8d"), wipes("rcx, flags", "0", one_way)),
+        (true, format!("{set} / mov rcx, rdi / call m / {stack} / xor ecx, ecx"), plain("rcx, flags", "0", one_way)),
+        (true, format!("{set} / mov rcx, rdi / call m / {stack}"), wipes("rcx, flags", "0", "xor ecx, ecx / ret")),
+        // A register that it was not given, moved to another.
+        (false, format!("{set} / mov rdx, rdi / call m / {stack} / xor edx, edx"), plain("rcx", "8", "push rdx / pop rcx / ret")),
+        (true, format!("{set} / mov rdx, rdi / call m / {stack} / xor edx, edx / xor ecx, ecx"), plain("rcx", "8", "push rdx / pop rcx / ret")),
+        // The same in one block, where the register is the caller's.
+        (false, format!("{set} / push rbx / pop rcx / {stack} / xor edx, edx / call m"), wipes("none", "0", "ret")),
+        // Stack space that it uses on one way only: the secret lies two slots deep, below the return address.
+        (false, format!("{set} / push r8 / push rdi / pop rcx / pop rcx / call m / xor ecx, ecx"), wipes("flags", "8", "test r8, r8 / je @a / push r8 / pop r8 / @a: / test r8, r8 / ret")),
+        (true, format!("{set} / {stack} / call m / xor ecx, ecx"), wipes("flags", "8", "test r8, r8 / je @a / push r8 / pop r8 / @a: / test r8, r8 / ret")),
+    ] {
+        assert_eq!(two(&body, &callee), good, "{body} | {callee}");
+    }
+    // The rest of a register beside a narrow input, and beside a narrow result.
+    for (head, body, code) in [
+        ("in rdi = x: u64 / in dl = k: u8 / clobber rdx / stack 0 / give 0 == 0 / secret x / wipe", "mov dl, 0 / ret", Some("E-SECRET")),
+        ("in rdi = x: u64 / in dl = k: u8 / clobber rdx / stack 0 / give 0 == 0 / secret x / wipe", "mov edx, 0 / ret", None),
+        ("in rdi = x: u64 / out eax = r: u32 / clobber none / stack 0 / give r == x & 0xffffffff / secret x / wipe", "mov rax, rdi / ret", Some("E-PARSE")),
+        ("in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r == x & 0xffffffff / secret x / wipe", "mov eax, edi / ret", None),
+    ] {
+        let c = check(&block(head, body));
+        assert_eq!(c.ok, code.is_none(), "{head}: {}", c.json);
+        assert!(code.is_none_or(|x| c.json.to_string().contains(x)), "{head}: {}", c.json);
+    }
+
     // A region: encrypted bytes are public, though a key went into them.
     let seal = |rest: &str| format!("block mix\n  in rdi = d: &mut [u8; 1]\n  in rsi = k: &[u8; 1]\n  clobber rcx, flags\n  stack 0\n  give d[0] == old d[0] ^ k[0]\n  secret k\n{rest}{{\n  mov cl, byte [rsi]\n  xor byte [rdi], cl\n  ret\n}}\n");
     let user = "block g\n  in rdi = d: &mut [u8; 1]\n  in rsi = k: &[u8; 1]\n  clobber rcx, flags\n  stack 8\n  give d[0] == old d[0] ^ k[0]\n  secret k\n{\n  call mix\n  cmp byte [rdi], 0\n  je @a\n@a:\n  ret\n}\n\n";
     for (rest, good) in [("", false), ("  reveal d\n", true)] {
         let c = check(&(user.to_string() + &seal(rest)));
         assert_eq!(codes(&c).iter().any(|x| x.0 == "E-SECRET"), !good, "{}", c.json);
+    }
+    // Of a longer region, the callee may have got and revealed only a part.
+    for (from, to) in [("in rdi = d: &mut [u8; 1]", "in rdi = d: &mut [u8; 2]"), ("in rdi = d: &mut [u8; 1]", "in rdi = d: &mut [u16; 1]"), ("in rdi = d: &mut [u8; 1]", "in rdx = n: u64\n  in rdi = d: &mut [u8; n]\n  need n > 0")] {
+        let longer = user.replacen("  in rsi = k: &[u8; 1]\n", "", 1).replacen(from, &format!("in rsi = k: &[u8; 1]\n  {to}"), 1);
+        let longer = longer.replace("  secret k\n", "  give forall i in 1..LEN: d[i] == old d[i]\n  secret d\n  secret k\n").replace("LEN", if to.contains("; n]") { "n" } else { "2" });
+        let c = check(&(longer + &seal("  reveal d\n").replace("  secret k\n", "  secret d\n  secret k\n")));
+        assert!(codes(&c).iter().any(|x| x.0 == "E-SECRET"), "{}", c.json);
     }
 
     for (why, from, to) in [
