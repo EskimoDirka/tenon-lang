@@ -1,27 +1,27 @@
 # Known gaps
 
-Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 to 3 and the milestone 4 pilots. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
+Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 to 4. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
 
-**Rule:** a change that finds or leaves a gap adds it here in the same pull request. A fix moves its line to "Closed", with the test that shows it. Before a milestone is called done, every gap planned for it is closed or moved, with the reason.
+**Rule:** a change that finds or leaves a gap adds it here in the same pull request. A fix moves its line to "Closed", with the test that shows it. Before a milestone is called done, every gap planned for it is closed or moved, with the reason. Milestone 4 moved what it left open to milestone 5; the reasons are in D48.
 
 ## Could let something wrong through
 
 | Gap | Plan |
 |---|---|
 | Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
-| If the issuer's machine is reset, its key is lost (D33) | 4: a way to name a new issuer without starting the logs again |
+| If the issuer's machine is reset, its key is lost (D33) | 5, first: before a real routine is approved. A way to name a new issuer without starting the logs again |
 | Agents on one machine can read each other's key files (D33) | Accepted, with a rule: one key per machine or session, never per helper agent |
-| `tenon.trust` can be replaced together with a new log. Reports then show a different `issuer`, but no tool compares it (D33) | 4: CI compares the issuer and the logs with `main` |
-| Nobody knows who wrote headers that were in a file before its log began (D27) | 4: with the comparison above, files on `main` must have a log |
-| Two agents can agree on a bad contract, or share a blind spot (D12) | 4: a different model as challenger, measured. Never fully closed |
-| A precise contract can ask for the wrong thing (D11) | 4: task examples as well as challengers. Never fully closed |
-| `loose` may free more than the code needs (D26) | 4: warn when the block still passes with the line removed |
-| One solver decides L2 (D10) | 4: `build` asks a second solver before the comparison with Zero |
+| `tenon.trust` can be replaced together with a new log. Reports then show a different `issuer`, but no tool compares it (D33) | 5, first: before a real routine is approved. CI compares the issuer and the logs with `main` |
+| Nobody knows who wrote headers that were in a file before its log began (D27) | 5, first: before a real routine is approved. With the comparison above, files on `main` must have a log |
+| Two agents can agree on a bad contract, or share a blind spot (D12) | 5: a different model as challenger, measured on the real routines. Never fully closed |
+| A precise contract can ask for the wrong thing (D11) | 5: task examples as well as challengers, as the benchmark does already (examples and hidden cases). Never fully closed |
+| `loose` may free more than the code needs (D26) | 5: warn when the block still passes with the line removed |
+| One solver decides L2 (D10) | 5, first: before a real routine is approved. `build` asks a second solver. It was planned for before the comparison with Zero and was not done, so L2 there rests on Z3 alone; the hidden cases found no accepted run that was wrong |
 | The instruction model was tested on one CPU type (D14) | 5: run the hardware tests on an AMD machine too |
 | Term rewriting is tested on random terms, not proven (D18) | 7 |
 | The encoder is tested, not proven (D9) | 7 |
 | The commit rule does not see programs inside SPEC.md or tests (D30) | Accepted: they are examples, and nothing depends on them |
-| The commit rule separates commits, not people: one agent can write both (D30) | 4: trusted code needs a signed review by another agent |
+| The commit rule separates commits, not people: one agent can write both (D30) | 5, first: before a real routine is approved. Trusted code needs a signed review by another agent |
 
 ## Limits what Tenon can do
 
@@ -51,14 +51,14 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| All 82 pilot runs were right in every language, also on harder tasks, so success cannot rank the languages (D42, D43) | 4: compare tokens and tries, and add tasks that Tenon was not tuned on |
-| Error reports: 18 refused submissions so far, all fixed within two more tries | 4: more in the full benchmark |
-| Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 4: exact counts with `bench/run.py` |
-| The tasks leave out what Tenon cannot specify, which favours Tenon (D42) | 4: say so with every result, and count such tasks as failures in the harder set |
-| The pilot counted tokens as one total per agent, without input, output or price | 4: use `bench/run.py` where the command line can sign in |
-| Planted wrong contracts were short, and we chose the faults | 4: longer contracts, faults chosen by another agent |
-| Pilot agents had a shell and the session's tools. Commands were recorded, not blocked (D41) | 4: `bench/run.py` gives an agent only the benchmark tools |
-| Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 4 |
+| Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
+| Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 5: the ring buffer and end-index gaps above, which caused most of the refusals |
+| Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 5, if tokens are compared again: exact counts with `bench/run.py` |
+| The tasks leave out what Tenon cannot specify, such as checksums, which favours Tenon (D42, D45) | 5: the checksum routine decides what contracts must be able to say |
+| Every benchmark counted tokens as one total per agent, without input, output or price | 5, if tokens are compared again: use `bench/run.py` where the command line can sign in |
+| Planted wrong contracts were short, and we chose the faults | 5: longer contracts, faults chosen by another agent |
+| Benchmark agents had a shell and the session's tools. Commands were recorded, not blocked (D41, D45) | 5, if agents are measured again: `bench/run.py` gives an agent only the benchmark tools |
+| Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 5: the real routines call each other |
 | Speed was measured on small blocks on one machine (D10, D31) | 5: under 1 second on real routines |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
 | Zero's prover was tried by agents once per task and model, with a guide by us; we could not prove two of the tasks either (D46) | Accepted for the decision on Zero. Repeat when Zero's prover leaves its experimental state |
