@@ -36,9 +36,12 @@ Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 an
 
 | Routine | 8 to 32 bytes | 100 bytes | 1000 bytes | 16 KB |
 |---|---|---|---|---|
-| `find_byte` | 0.34 to 0.57 | 0.26 to 0.28 | 0.24 | 0.25 |
-| `find_difference`, against a Rust loop | 0.15 to 0.62 | 0.10 to 0.19 | 0.06 to 0.13 | 0.06 to 0.13 |
-| `find_difference`, against Rust's `==` | 0.90 to 1.1 | 1.4 | 2.8 to 3.1 | 3.8 to 3.9 |
+| `find_byte`, with vectors (D78) | 0.23 to 0.64 | 0.13 | 0.08 | 0.08 |
+| the same against `memchr` | 0.33 to 0.75 | 0.85 to 0.95 | 2.1 to 2.3 | 3.0 to 3.1 |
+| the same before D78, against a Rust loop | 0.34 to 0.57 | 0.26 to 0.28 | 0.24 | 0.25 |
+| `find_difference`, with vectors (D78), against a Rust loop | 0.13 to 0.55 | 0.07 to 0.13 | 0.04 to 0.09 | 0.04 to 0.08 |
+| the same against Rust's `==` | 0.80 to 0.92 | 0.97 to 1.1 | 1.9 to 2.2 | 2.5 |
+| the same before D78, against `==` | 0.90 to 1.1 | 1.4 | 2.8 to 3.1 | 3.8 to 3.9 |
 | `copy_bytes` | 0.70 to 1.0 | 1.5 to 1.9 | 1.9 to 2.4 | 0.87 to 1.0 |
 | the same without `rep` | 0.75 to 1.0 | 1.5 to 1.7 | 2.8 to 3.4 | 3.4 to 5.5 |
 | `fill_bytes` | 0.72 to 1.0 | 1.0 to 1.5 | 1.6 to 2.4 | 0.87 to 1.0 |
