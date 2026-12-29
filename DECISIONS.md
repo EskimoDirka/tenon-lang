@@ -734,7 +734,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **Found by the reviewer:** some wrong edits of a 16-byte comparison take over 30 s to refuse; the right one takes 8 s.
 - **Cause** (tested on the slowest one): the search for repairs. The right block asks the solver 230 questions, the wrong one 1337. Up to 12 repairs are tried, and each asks again about the same bytes.
 - **Tried:** stopping at the first case that is not proven. 33 s became 32 s, or 28 s when a case that ran out of budget also stopped the attempt. Not worth a change in trusted code.
-- **Next:** remembered answers (D64 c), or fewer repairs for blocks whose check is slow. Measure on wrong programs first, as in D57.
+- **Next:** remembered answers (D64 c), or fewer repairs for blocks whose check is slow. Measure on wrong programs first, as in D57. Done in part: D79.
 
 ## D78. The library searches and compares 32 bytes per pass
 
@@ -762,3 +762,13 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 | Native runner, when its results are used as evidence | `src/native.rs` |
 
 Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating system and the CPU. For what `build` writes, so are the assembler and linker. Callers outside Tenon are trusted to pass valid regions and to keep every `need`.
+
+## D79. One check never asks the solver the same question twice
+
+- **Measured first** (tested): in the slow refusal of D77, 836 of 1340 questions were word for word repeats within that one check, and took 55 of 77 s of solver time. The check asks, then each tried repair asks again, then the full proof of a repair.
+- **Options:** (a) pass all answers on inside one check, not only the refuted questions of D57; (b) try fewer repairs; (c) remembered answers in a checker that keeps running (D64 c).
+- **Choice:** (a). It loses no repair, needs no new program, and (c) can build on it. (b) loses repairs, which save agents attempts.
+- **Why it is sound:** the key is the whole text that the solver reads and the values asked for, never a hash. Only `Proved` counts as proved; refuted and unknown both count as not proved. The answers live in memory, belong to one block's check and end with it. `build` passes on only answers on which both solvers agreed, because all solvers of one check are of the same kind.
+- **Same report on every machine:** answers are handed over only when all parts of a step are done. If a failed claim stopped the other parts halfway, their answers are dropped.
+- **Result** (tested, four cores): the slowest refusal 36 s to 13 s, another one 11.4 s to 7.5 s. 39 ordinary programs with one wrong line took 141 s in all and now 131 s; the best one went from 13.0 to 9.0 s. All 51 programs that we compared give the same report as before.
+- **What is left:** the check itself, 1 to 8 s for hard blocks, right or wrong. 16 or 32 parts instead of 8 gave at most a fifth and sometimes nothing, so it stays at 8. After an edit most questions are the ones of the last check (D64), so (c) is next.

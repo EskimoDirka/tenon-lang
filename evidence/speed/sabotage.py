@@ -16,6 +16,8 @@ TERMS = ["--test", "terms"]
 REPAIR = ["--test", "changes", "repair"]
 REP = ["--test", "rep"]
 VEC = ["--test", "vectors"]
+SHARE = ["--test", "terms", "answers"]
+COUNT = ["--test", "programs", "questions"]
 BUGS = [
     ("src/solve.rs", "b64(at.len() as u64))", "b64(at.len() as u64 + 1))", TERMS, "one byte after the written run is not asked about"),
     ("src/solve.rs", "if !at.iter().all(|j| self.prove_at", "if false && !at.iter().all(|j| self.prove_at", TERMS, "the written bytes are not asked about"),
@@ -67,6 +69,12 @@ BUGS = [
     ("src/solve.rs", "runs.concat().iter().all(|j|", "runs.concat().iter().skip(1).all(|j|", VEC, "vectors: the first byte read is not asked about"),
     ("src/solve.rs", "&& (ask(&few, &rest) || ask(facts, &rest))", "&& { let _ = (&few, &rest); true }", VEC, "vectors: all bytes not read are not asked about"),
     ("src/solve.rs", "(0..n).all(|k| {", "(1..n).all(|k| {", VEC, "vectors: position 0 of bsf is not asked about"),
+    ("src/solve.rs", "Some(_) => return Verdict::Unknown(\"not proved before\".into()),", "Some(_) => return Verdict::Proved,", SHARE, "answers: whatever was asked before counts as proved"),
+    ("src/solve.rs", "self.before.get(&key)", "self.before.iter().find(|x| x.0.0 == key.0).map(|x| x.1)", SHARE, "answers: the values asked for are not compared"),
+    ("src/solve.rs", "self.before.get(&key)", "self.before.values().next()", SHARE, "answers: the answer to another question is used"),
+    ("src/solve.rs", "before: self.before.clone(), ..self.fresh()", "..self.fresh()", SHARE, "answers: nothing is passed on"),
+    ("src/solve.rs", "        if answers {\n", "        if true {\n", SHARE, "answers: what a stopped part answered is kept"),
+    ("src/check.rs", "    solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), true));\n    let first", "    solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), false));\n    let first", COUNT, "answers: the search for repairs asks everything again"),
     ("src/solve.rs", "as_bool(f.f.m) == Some(false)) ||", "as_bool(f.f.m) != Some(true)) ||", VEC, "vectors: a value of bsf counts as impossible too early"),
 ]
 
