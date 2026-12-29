@@ -58,7 +58,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Planted wrong contracts were short, and we chose the faults | 6: longer contracts, faults chosen by another agent |
 | Benchmark agents had a shell and the session's tools. Commands were recorded, not blocked (D41, D45) | 6, if agents are measured again: `bench/run.py` gives an agent only the benchmark tools |
 | Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 6: a routine that calls others. The three of milestone 5 do not |
-| A wrong edit of `parse_u64` is answered after 2 to 3.5 s, not under 1 (D57, `evidence/milestone5/`). Each counterexample takes the solver half a second. Speed was measured on one machine | 6: cheaper questions for claims that turn out false |
+| A wrong edit of `parse_u64` is answered after 2 to 4 s, and one after 9 s, not under 1 (D57, `evidence/milestone5/`). Each counterexample takes the solver half a second. Speed was measured on one machine | 6: cheaper questions for claims that turn out false |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
 | Zero's prover was tried by agents once per task and model, with a guide by us; we could not prove two of the tasks either (D46) | Accepted for the decision on Zero. Repeat when Zero's prover leaves its experimental state |
 | Tenon's and Zero's references in the full comparison were both written by us, after the pilots showed how much their length matters (D43, D45) | Accepted: both got the same care, and both are in the repository |

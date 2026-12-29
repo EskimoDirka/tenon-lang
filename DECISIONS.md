@@ -552,9 +552,9 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 
 - **Why:** a wrong edit of `parse_u64` was answered after 6 to 11 s, and five sixths of that went into trying repairs, each with a full check.
 - **Choice:** a repair must first survive all test runs. Then only the claims that failed are proved again, for all repairs at the same time. Only what passes both is proved in full. The first claim that fails ends an attempt, and nothing is asked twice that had a counterexample.
-- **Smaller budget:** a question for a repair gets a twentieth of the solver steps. A good repair can be missed that way, but none is offered that was not proved in full.
+- **No smaller budget:** at first, a question for a repair got a twentieth of the solver steps. The reviewer tried 45 wrong programs: that lost 6 of 30 good repairs and saved no time over all, because a missed repair leads to the longer search for pairs. With all steps, the 30 are back (49 s instead of 74 s before this change). One wrong parser takes longer with it, 9.3 s instead of 6.9 s.
 - **More attempts:** 12 instead of 6. This finds the repair of a wrong last jump in `parse_u64`, which was missed before.
-- **Result:** 2 to 3.5 s on four cores. The rest is the check itself, about 1 to 2 s, because the solver needs half a second for each counterexample.
+- **Result:** 2.2 and 4.1 s on four cores for the two wrong edits that we measure. The rest is the check itself, about 1 to 2 s, because the solver needs half a second for each counterexample.
 - **Rejected:** no repairs unless asked. They saved agents attempts, which comes before speed.
 
 ## D58. What moves on from milestone 5
