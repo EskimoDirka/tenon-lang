@@ -1,0 +1,37 @@
+block copy_words
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  clobber rax, rcx, r8, flags
+  stack 0
+  give forall i in 0..n: dst[i] == src[i]
+{
+  xor ecx, ecx
+  mov r8, rdx
+  sub r8, 8
+  jb @rest
+loop @words
+  inv n >= 8
+  inv rcx <= n - 8
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec n - rcx
+  mov rax, qword [rsi + rcx]
+  mov qword [rdi + rcx], rax
+  add rcx, 8
+  cmp rcx, r8
+  jbe @words
+@rest:
+  cmp rcx, rdx
+  jae @done
+loop @next
+  inv rcx < n
+  inv forall i in 0..rcx: dst[i] == src[i]
+  dec n - rcx
+  movzx eax, byte [rsi + rcx]
+  mov byte [rdi + rcx], al
+  add rcx, 1
+  cmp rcx, rdx
+  jb @next
+@done:
+  ret
+}
