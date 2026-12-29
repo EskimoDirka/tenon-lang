@@ -33,7 +33,7 @@ BUGS = [
     ("src/cabi.rs", "const ARGS: [u8; 6] = [7, 6, 2, 1, 8, 9];", "const ARGS: [u8; 6] = [7, 6, 1, 2, 8, 9];", BUILD, "two C arguments swapped"),
     ("src/cabi.rs", "[o] if o.reg.0 == crate::model::RAX =>", "[o] =>", BUILD, "a result in another register"),
     ("src/cabi.rs", "const KEPT: [u8; 6] = [3, 5, 12, 13, 14, 15];", "const KEPT: [u8; 5] = [5, 12, 13, 14, 15];", BUILD, "C's rbx is lost"),
-    ("src/contract.rs", "return Err(TooLong);", "{}", programs("long_ranges"), "a long forall counts as tested"),
+    ("src/contract.rs", "if long {\n                    return Err(TooLong);", "if long {", programs("long_ranges"), "a long forall counts as tested"),
     ("src/check.rs", "Some(Ok(d)) if d.skipped => t.skipped += 1,", "", programs("long_ranges"), "a skipped run counts as passed"),
     ("src/check.rs", ".skip((k - 1) % PARTS).step_by(PARTS)", ".skip((k - 1) % PARTS + 1).step_by(PARTS)", programs("every_claim"), "the first claim is never proved"),
     ("src/check.rs", "if flow.is_ok() { 2 * PARTS + 1 } else { 1 }", "if flow.is_ok() { 2 * PARTS } else { 1 }", programs("every_claim"), "one part of the claims is dropped"),

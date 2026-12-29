@@ -895,6 +895,16 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Fresh memory:** `need forall i in 0..n: map[i] == 0` was refused with `E-UNKNOWN`, because no input drawn by chance fits. If none does, inputs with memory full of zeros are tried now, and larger inputs count too (tested).
 - **Beside it:** the check that a contract allows one result only now uses a result that it has just shown to be fixed when it asks about the next. Without that, the contract of an allocator that finds the first free place ran out of steps (tested).
 
+## D92. Both solvers get one question, so the question itself is tested
+
+- **Why:** `symex.rs` turns a block into questions, and `term.rs` rewrites them on the way. A mistake there passes both solvers (D49). So far random terms and planted faults were all that stood against it.
+- **Options:** (a) a second translation, written by another agent, and compare the answers; (b) compare the walk with real runs; (c) move the translation into a proof assistant. (b) now: (a) doubles the trusted code and the author may misread the same line in the same way, and (c) is milestone 7.
+- **How:** `tests/walk.rs` runs a block on real numbers in `interp.rs`, which is itself compared with the CPU, and asks the solver at each step whether the walk allows this state there. If it does not, the walk believes something false. It covers every program in the repository, random code of every form, and `rep` between different places.
+- **Rewriting:** `tests/rules.rs` gives each constructor of terms every kind of operand and lets Z3 prove that the result equals the plain operation. No rule was wrong.
+- **What this does not show:** that the walk asks about everything it should. That stays with the planted faults and the review.
+- **Tested against itself:** `evidence/gaps/sabotage.py` plants 17 mistakes in both files. The first round missed four. For three no program copied between different places with `rep`, looked at the count after it, or moved a pointer down. A test was added for these. The fourth showed that the test of rewriting skipped results it had seen from other operands.
+- **Planted bugs that no longer fit:** 8 of the 240 matched no line any more, or more than one. They are matched again, and `tests/planted.py` runs with the ordinary tests. The price: whoever changes such a line of the checker also has to adjust the planted bug.
+
 ## D96. An allocator for blocks of any size
 
 - **Options:** (a) lists of free blocks with sizes written into the heap, as in `malloc`; (b) a separate map with one byte for each 16 bytes of the heap; (c) blocks split in halves (buddy system).

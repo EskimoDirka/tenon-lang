@@ -15,7 +15,7 @@ CPU = ["--test", "hardware", "--test", "encoder"]
 TERMS = ["--test", "terms"]
 BUGS = [
     ("src/symex.rs", "self.ob(st, true, bad(m), Formula::plain(goal), &show);", "", CALLS, "a passed region may leave ours"),
-    ("src/symex.rs", "self.ob(st, true, bad(m), goal.clone(), &show);", "", CALLS, "passed regions may overlap"),
+    ("src/symex.rs", "can overlap\", rs[j].name, rs[i].name);\n                self.ob(st, true, bad(m), goal.clone(), &show);", "can overlap\", rs[j].name, rs[i].name);\n                let _ = m;", CALLS, "passed regions may overlap"),
     ("src/symex.rs", "self.ob(st, !reads_memory(f.m), bad(m), f.clone(), &show);", "", CALLS, "a callee's need is not checked"),
     ("src/symex.rs", "st.mem[p] = splice(st.mem[p], parts[k].0, parts[k].1, now[k]);", "let _ = p;", CALLS, "memory written by a callee is remembered"),
     ("src/symex.rs", "now: &now, entry: &before, view: &views", "now: &now, entry: &now, view: &views", CALLS, "old in a callee's give means after the call"),
@@ -26,8 +26,8 @@ BUGS = [
     ("src/flow.rs", "(self.stack.len() == o.stack.len()).then_some(r)", "Some(r)", CALLS, "different stack depths meet"),
     ("src/flow.rs", "deepest = deepest.max(c.b.stack.saturating_add(saved + 8));", "deepest = deepest.max(saved + 8);", CALLS, "stack used by a callee is not counted"),
     ("src/flow.rs", "k.regs[*r as usize] = Know::Int(0);", "let _ = r;", CALLS, "clobbered registers are still known"),
-    ("src/flow.rs", "k.flags = 0;\n    }\n    /// Anything", "}\n    /// Anything", CALLS, "flags survive a call"),
-    ("src/flow.rs", "(Ty::Region { mutable: true, .. }, Know::Ptr(p)) if !self.rs[p].mutable => {", "(Ty::Region { mutable: true, .. }, Know::Ptr(p)) if false && !self.rs[p].mutable => {", CALLS, "a read-only region is passed as writable"),
+    ("src/flow.rs", "        k.flags = 0;\n    }\n", "    }\n", CALLS, "flags survive a call"),
+    ("src/flow.rs", "(Ty::Region { mutable: true, .. }, Know::Ptr(p) | Know::Near(p)) if !self.rs[p].mutable => {", "(Ty::Region { mutable: true, .. }, Know::Ptr(p) | Know::Near(p)) if false && !self.rs[p].mutable => {", CALLS, "a read-only region is passed as writable"),
     ("src/flow.rs", "callees[n].b.ins.iter().filter(mutable).for_each(|x| through(x.reg.0));", "callees[n].b.ins.iter().filter(mutable).take(0).for_each(|x| through(x.reg.0));", CALLS, "a loop forgets that its call writes memory"),
     ("src/check.rs", "let most = if relies && !h { Level::None } else { l };", "let most = l;", CALLS, "safety rests on an unproven promise"),
     ("src/check.rs", "level = level.min(most);", "let _ = most;", CALLS, "a caller keeps its level whatever it calls"),
