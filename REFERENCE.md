@@ -100,7 +100,7 @@ loop @next
 | `jmp` `je` `jne` `jb` `jae` `jbe` `ja` `jl` `jge` `jle` `jg` | label | kept |
 | `call` `ret` | block name; none | junk after `call` |
 
-`jb jae jbe ja` are unsigned. Constants are sign-extended from 32 bits, except in `mov r64, i`; write -1 for all ones. Numbers from 65536 on are hex: `0x10000`. No `div` or float instructions. Vectors: `tenon help vectors`. To return a pointer, as an allocator does: `tenon help pointers`.
+`jb jae jbe ja` are unsigned. Constants are sign-extended from 32 bits, except in `mov r64, i`; write -1 for all ones. Numbers from 65536 on are hex: `0x10000`. No `div` or float instructions. Vectors: `tenon help vectors`. To return a pointer, as an allocator does, or call a block with a `live` line: `tenon help pointers`.
 
 ## Calls
 

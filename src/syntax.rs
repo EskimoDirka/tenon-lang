@@ -90,6 +90,15 @@ pub struct Loose {
     pub line: usize,
 }
 
+/// `live region[var]: rule`. Element `var` may be read or written only while the rule holds.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Live {
+    pub region: String,
+    pub var: String,
+    pub rule: Expr,
+    pub line: usize,
+}
+
 /// `seq name[0] = first, name[var + 1] = step, var < end`. In `step`, the element before is `name[var]`.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Seq {
@@ -184,6 +193,7 @@ pub struct Block {
     pub stack: u64,
     pub stack_line: usize,
     pub defs: Vec<(String, Clause)>,
+    pub live: Vec<Live>,
     pub need: Vec<Clause>,
     pub seqs: Vec<Seq>,
     pub give: Vec<Clause>,
@@ -893,6 +903,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         stack: 0,
         stack_line: 0,
         defs: vec![],
+        live: vec![],
         need: vec![],
         seqs: vec![],
         give: vec![],
@@ -951,6 +962,14 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
                 let n = l.name()?;
                 l.want("=")?;
                 b.defs.push((n, Clause { e: l.expr()?, line: l.no }));
+            }
+            "live" => {
+                let region = l.name()?;
+                l.want("[")?;
+                let var = l.name()?;
+                l.want("]")?;
+                l.want(":")?;
+                b.live.push(Live { region, var, rule: l.expr()?, line: l.no });
             }
             "need" => b.need.push(Clause { e: l.expr()?, line: l.no }),
             "seq" => b.seqs.push(l.seq()?),
@@ -1157,6 +1176,9 @@ fn print_bind(k: &str, b: &Bind) -> String {
     };
     format!("  {k} {} = {}: {ty}\n", reg_name(b.reg), b.name)
 }
+pub fn print_live(l: &Live) -> String {
+    format!("live {}[{}]: {}", l.region, l.var, print_expr(&l.rule))
+}
 pub fn print_loose(l: &Loose) -> String {
     match &l.range {
         None => format!("loose {}", l.name),
@@ -1186,6 +1208,7 @@ pub fn print_header(b: &Block) -> String {
     }
     s += &format!("  clobber {}\n  stack {}\n", c.join(", "), num(b.stack));
     b.defs.iter().for_each(|(n, c)| s += &format!("  def {n} = {}\n", print_expr(&c.e)));
+    b.live.iter().for_each(|l| s += &format!("  {}\n", print_live(l)));
     b.need.iter().for_each(|c| s += &format!("  need {}\n", print_expr(&c.e)));
     b.seqs.iter().for_each(|q| s += &format!("  {}\n", print_seq(q)));
     b.give.iter().for_each(|c| s += &format!("  give {}\n", print_expr(&c.e)));
