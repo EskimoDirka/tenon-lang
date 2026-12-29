@@ -8,19 +8,18 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
-| Agents on one machine can read each other's key files (D33) | Accepted, with a rule: one key per machine or session, never per helper agent |
+| Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33). Reduced by D93: `tenon key issue` refuses a second name or key, a log takes one key under one name only, and CI compares all logs. An agent that makes two keys and gets a name for each is still not noticed | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
+| Agents that run as one user on one machine can read each other's key files (D33). For other users, a key file that they may read is refused (D93) | Accepted, with a rule: one key per machine or session, never per helper agent |
 | Two agents can agree on a bad contract, or share a blind spot (D12) | Never fully closed. The three routines were attacked by two models, one of them not the author's (`evidence/milestone5/`). Both are from one maker |
 | A precise contract can ask for the wrong thing (D11) | Never fully closed. Each real routine is compared with other code that does the same (`tests/routines.c`) |
-| `loose` may free more than the code needs (D26) | 6: warn when the block still passes with the line removed |
-| If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51) | Accepted: CI compares each log with `main`, so such a line shows up unless it is in a new log |
+| `loose` may free more than the code needs (D26). A line that frees nothing is refused (D94), but if the code always leaves the freed bytes alone, nobody says so | The approver judges it. The mutation report shows an example of what the line lets through |
+| If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51). In CI they no longer count: new lines need the current issuer, also in a new log (D93). Outside this repository, whoever takes over a log has to compare it with an older copy | Accepted |
 | CI knows who approved a trusted change, but not who wrote each commit; all agents here use one GitHub account (D51) | Accepted: the proposer signs for the whole change |
 | A pull request could remove the CI check that asks for its review (D51) | Accepted, with a rule: whoever merges sees that the job `trust` ran and passed |
 | Both solvers get the same question from us, so a mistake in our translation passes both (D49). Reduced by D92: about 20,000 states that real runs pass through are compared with what the checker believes there. That tests our reading of instructions, calls and loops; it proves nothing, and it does not test whether the checker asks about everything it should | 7. For the second half: native runs, planted faults, and the review of trusted code |
 | C callers are not checked: a wrong length or a `need` that does not hold is up to them (D49) | Accepted: the header repeats the contract as a comment |
 | Term rewriting: the solver has proven about 18,000 rewrites and 7,000 reads of memory, which meet every rule for the shapes and constants we listed (D92). Other constants, and folding of two constants, are only tested, on random terms (D18) | Accepted: a rule that holds for the listed constants and fails for others would have to depend on the constant itself |
-| The encoder is tested, not proven (D9) | 7 |
-| `tools/check-commits.py` can be made to skip commits by a replace ref or a graft file in the local repository; the reviewer of D86 found it. `tools/check-trust.py` calls git in the same way and was not tried. A clone does not bring either along (tested), so we do not expect it in CI | With the next change of these scripts: run git with `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null` |
+| The encoder is tested, not proven (D9). Since D93 a decoder that shares nothing with it reads back every block before `build` writes it. What stays: the same mistake in both, and in the two decoders and the CPUs they were tested against | 7 |
 | The commit rule does not see programs inside SPEC.md or tests (D30) | Accepted: they are examples, and nothing depends on them |
 
 ## Limits what Tenon can do
@@ -53,9 +52,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | After `tenon serve` has seen a block, 5 of 19 edits of ordinary hard blocks still took 1.1 to 5.1 s, and edits of vector code up to 13 s, because an edit near the start changes most questions. The first check of a block is not faster (D81) | Faster questions: later, when a real routine needs it |
 | A copy of 64 bytes per pass with `inv rcx <= n - 64` and `jbe` is refused with `E-UNKNOWN`: the solver runs out of steps at `ret`. With `<` and `jb` it is proven (D83) | Split the claim at `ret` by the parts that the `inv` lines cover |
 | Refusing wrong code that copies 64 bytes per pass takes 14 to 48 s in what we measured (D85), most of it the search for repairs (D77) | 6: stop the search after a fixed number of attempts that run out of steps, if a measurement as in D57 shows that no good repairs are lost |
-| `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions, which now include `rep movsb` and `rep stosb`, with Intel's list (D54, D71) | 6: compare with the list, which we could not open so far. The rest is accepted, and in every report that relies on it |
-| A block with `secret` may leave secret values in its `clobber` registers and in its old stack space. An attacking agent found this in `mod_add256` (D54) | Accepted, as in C. A line that asks for wiping, when a routine needs it |
-| `secret` cannot make anything public again, so a routine that may reveal a result by a jump is refused (D54) | When a routine needs it |
+| `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation and power use are not covered. All instructions that may touch a secret are on Intel's list, read on 2026-12-29 (D95). AMD publishes no such list that we could find | Accepted, and in every report that relies on it. Compare again when Intel changes its list |
+| `wipe` does not cover regions: a scratch region may keep secrets, and only `give` can say what it holds at the end. Nor does it cover what the operating system copies when it interrupts a block (D95) | Accepted: `give forall i in 0..n: tmp[i] == 0` says it for a region |
 
 ## Not measured well enough
 
@@ -82,6 +80,10 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| A block with `secret` left secret values in its `clobber` registers and old stack space (D54) | `wipe` (D95). Tests: `wipe_leaves_nothing_behind`, `callees_may_wipe_and_reveal` |
+| `secret` could not make anything public again, so a routine that may reveal a result by a jump was refused (D54) | `reveal`, with approval (D95). Test: `callees_may_wipe_and_reveal` |
+| `tools/check-commits.py` could be made to skip commits by a replace ref or a graft file in the local repository (D86) | Both scripts tell git to ignore them (D93). Test: `tests/check-commits.sh` |
+| We had not compared our instructions with Intel's list for secrets (D54, D71) | D95. `rep stosb` of a secret byte is refused now. Test: `rejected` in `tests/rep.rs` |
 | 8 of 240 planted bugs no longer matched the code, so they tested nothing | Matched to the code of today. Test: `planted_bugs_still_fit`, which fails online as soon as one does not fit (D92) |
 | All speeds against Rust were measured on Intel, so limits such as 1024 bytes for `rep` could have been wrong on AMD (D84) | Measured on a Ryzen 5 7600X (`evidence/speed/README.md`). The limit fits |
 | The instruction model was tested on one CPU type (D14) | Online runs on three AMD and four Intel server CPUs, counted in D14. Tests: `tests/hardware.rs`, `tests/vectors.rs`, `tests/rep.rs` |

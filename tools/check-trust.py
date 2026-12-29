@@ -9,7 +9,10 @@ usage: check-trust.py print [COMMIT]          fingerprint of the trusted files i
 2. `programs/` holds nothing but programs, their logs, `tenon.trust` and
    `trusted.log`, and no folders. All files are plain ones with plain names, so that
    git, the shell and Tenon mean the same file. Each program there has a signed log that began with its first block,
-   and every log of BASE is still there, with nothing but new lines at its end.
+   and every log of BASE is still there, with nothing but new lines at its end. Every new
+   line is certified by the last issuer in `tenon.trust`, so whoever has the key of an
+   earlier one cannot add lines, not even in a new log. No key signs under two names, in
+   all the logs together.
 3. If trusted files differ from BASE, `programs/trusted.log` holds an approval of
    exactly these files, signed by another agent than the one who proposed them. It is
    on a line that BASE does not have, so an old version cannot come back unseen. And
@@ -19,6 +22,7 @@ bring its own judge. `.github/workflows/trust.yml` does so.
 """
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -38,8 +42,12 @@ def trusted(f):
 LOG = "programs/trusted.log"
 
 
+# A replace ref or a graft in the local repository would show git another history.
+PLAIN = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull + "/none"}
+
+
 def git(*a, ok=True):
-    r = subprocess.run(["git", *a], capture_output=True)
+    r = subprocess.run(["git", *a], capture_output=True, env=PLAIN)
     if ok and r.returncode:
         sys.exit(r.stderr.decode().strip())
     return r.stdout if r.returncode == 0 else b""
@@ -67,6 +75,23 @@ def fingerprint(commit):
 
 def lines(text):
     return [json.loads(l) for l in text.decode().splitlines()]
+
+
+def signers(base, head):
+    """Who signed the new lines of every log, and under which issuer."""
+    issuers = show(head, "programs/tenon.trust").decode().split()
+    names = {}
+    for f in (f for f in files(head) if f.startswith("programs/") and f.endswith(".log")):
+        old, issuer = len(show(base, f).splitlines()), None
+        for n, e in enumerate(lines(show(head, f)), 1):
+            if e["do"] == "trust":
+                issuer = e.get("issuer")
+            if e["by"] == "-" or "key" not in e:
+                continue
+            if names.setdefault(e["key"], e["by"]) != e["by"]:
+                yield f"{f}, line {n}: the key of {e['by']} also signs as {names[e['key']]}"
+            if n > old and issuer != issuers[-1]:
+                yield f"{f}, line {n}: certified by an issuer that has been replaced; run `tenon key renew` first"
 
 
 def programs(base, head):
@@ -115,11 +140,11 @@ def main():
     if sys.argv[1:2] != ["check"] or len(sys.argv) != 5:
         sys.exit(__doc__)
     base, head, tenon = sys.argv[2:]
-    bad = sorted(set(programs(base, head)))
+    bad = sorted({*programs(base, head), *signers(base, head)})
     if fingerprint(base) != fingerprint(head):
         if not reviewed(base, head, tenon):
             bad.append(f"trusted files changed, and no other agent has approved {fingerprint(head)} in {LOG} since")
-        if subprocess.run(["git", "merge-base", "--is-ancestor", base, head]).returncode:
+        if subprocess.run(["git", "merge-base", "--is-ancestor", base, head], env=PLAIN).returncode:
             bad.append("the base has moved on; merge it into this branch, so that the review is about the result")
     for b in bad:
         print(b)

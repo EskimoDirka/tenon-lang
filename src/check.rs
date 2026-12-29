@@ -610,27 +610,7 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
     }
 
     // 3. Strong.
-    let mut goals = vec![];
-    let all_loose = |n: &str| b.loose.iter().any(|l| l.name == n && l.range.is_none());
-    for o in b.outs.iter().filter(|o| !all_loose(&o.name)) {
-        goals.push((o.name.clone(), Formula::plain(eq(na[&o.name], nb[&o.name]))));
-    }
-    for (k, r) in e.regions.iter().enumerate().filter(|(_, r)| r.mutable && !all_loose(&r.name)) {
-        let i = var(64);
-        // Loose only where both results say so.
-        let mut fixed = ult(i, len_term(&r.len, &e.names));
-        for l in b.loose.iter().filter(|l| l.name == r.name) {
-            let (lo, hi) = l.range.as_ref().unwrap();
-            let within = |names: &HashMap<String, T>, now: &Vec<T>| {
-                let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem, view: &[] };
-                conj(ule(cx.int(lo).0, i), ult(i, cx.int(hi).0))
-            };
-            fixed = conj(fixed, not(conj(within(&na, &ma), within(&nb, &mb))));
-        }
-        let at = |m: T| load(m, elem_off(i, r.elem), r.elem);
-        let m = implies(fixed, eq(at(ma[k]), at(mb[k])));
-        goals.push((r.name.clone(), Formula { vars: vec![i], m, idx: vec![i] }));
-    }
+    let goals = one_result(b, e, &b.loose.iter().collect::<Vec<_>>(), [(&na, &ma), (&nb, &mb)]);
     let outs: Vec<T> = b.outs.iter().flat_map(|o| [na[&o.name], nb[&o.name]]).collect();
     for (name, g) in goals {
         let why = match sv.prove_shifted(&facts, &g, &outs) {
@@ -653,10 +633,46 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
             }
         };
     }
+    // Each `loose` line must free something that the `give` lines do not fix already.
+    for l in &b.loose {
+        let others: Vec<&Loose> = b.loose.iter().filter(|x| !std::ptr::eq(*x, l)).collect();
+        let mut without = one_result(b, e, &others, [(&na, &ma), (&nb, &mb)]).into_iter().filter(|g| g.0 == l.name);
+        if without.all(|(_, g)| matches!(sv.prove_shifted(&facts, &g, &outs), Verdict::Proved)) {
+            let m = format!("the `give` lines fix `{}` without `{}`; remove the line", l.name, print_loose(l));
+            return ("strong", vec![Diag::new("C-LOOSE", l.line, m).into()]);
+        }
+    }
     ("strong", vec![])
 }
 
 type Side<'a> = (&'a HashMap<String, T>, &'a Vec<T>);
+
+/// For each result, by name: two worlds that both satisfy the contract agree on it, except where
+/// `loose` frees it in both.
+fn one_result(b: &Block, e: &Entry, loose: &[&Loose], [(na, ma), (nb, mb)]: [Side; 2]) -> Vec<(String, Formula)> {
+    let mut goals = vec![];
+    let all_loose = |n: &str| loose.iter().any(|l| l.name == n && l.range.is_none());
+    for o in b.outs.iter().filter(|o| !all_loose(&o.name)) {
+        goals.push((o.name.clone(), Formula::plain(eq(na[&o.name], nb[&o.name]))));
+    }
+    for (k, r) in e.regions.iter().enumerate().filter(|(_, r)| r.mutable && !all_loose(&r.name)) {
+        let i = var(64);
+        // Loose only where both results say so.
+        let mut fixed = ult(i, len_term(&r.len, &e.names));
+        for l in loose.iter().filter(|l| l.name == r.name) {
+            let (lo, hi) = l.range.as_ref().unwrap();
+            let within = |names: &HashMap<String, T>, now: &Vec<T>| {
+                let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem, view: &[] };
+                conj(ule(cx.int(lo).0, i), ult(i, cx.int(hi).0))
+            };
+            fixed = conj(fixed, not(conj(within(na, ma), within(nb, mb))));
+        }
+        let at = |m: T| load(m, elem_off(i, r.elem), r.elem);
+        let m = implies(fixed, eq(at(ma[k]), at(mb[k])));
+        goals.push((r.name.clone(), Formula { vars: vec![i], m, idx: vec![i] }));
+    }
+    goals
+}
 
 /// Look for a small pair of results, then confirm both by evaluation.
 fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab: [Side; 2], sv: &mut Solver) -> Option<J> {
@@ -919,8 +935,8 @@ fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, erro
     };
     let Some(Logged { log, whole }) = logged else {
         for (b, r) in blocks.iter().zip(reports) {
-            if let Some(l) = b.loose.first() {
-                cap(r, Diag::new("E-APPROVAL", l.line, "`loose` needs another agent's approval; submit the block with `tenon edit`").into());
+            if let Some((line, word)) = gives_up(b) {
+                cap(r, Diag::new("E-APPROVAL", line, format!("`{word}` needs another agent's approval; submit the block with `tenon edit`")).into());
             }
         }
         return;

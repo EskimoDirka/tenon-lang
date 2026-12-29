@@ -15,7 +15,7 @@ use tenon::log::State;
 use tenon::native::{self, Outcome};
 use tenon::solve::Solver;
 use tenon::syntax::*;
-use tenon::{cabi, encode, help, known};
+use tenon::{cabi, decode, encode, help, known};
 
 const USAGE: &str = "usage:
   tenon help [SECTION|vectors|CODE]          the short reference, a section of SPEC.md, or an error code
@@ -196,7 +196,7 @@ fn key(args: &[&str]) {
         }
         ["issue", issuer, name, public] => {
             let k = Identity::load(Path::new(issuer)).unwrap_or_else(|m| fail(m));
-            let cert = k.certify(name, public).unwrap_or_else(|m| fail(m));
+            let cert = k.issue(Path::new(issuer), name, public).unwrap_or_else(|m| fail(m));
             answer(true, vec![("name", s(*name)), ("cert", s(cert)), ("issuer", s(k.public()))])
         }
         ["accept", file, name, cert, issuer] => {
@@ -441,7 +441,9 @@ fn build(file: &str, out: &str) {
     let mut j = c.json;
     if c.ok {
         let all: Vec<&Block> = c.blocks.iter().collect();
-        let text = cabi::assembly(&c.blocks, &encode::place(&all));
+        let parts = encode::place(&all);
+        decode::confirm(&all, &parts).unwrap_or_else(|d| refuse(d.into()));
+        let text = cabi::assembly(&c.blocks, &parts);
         for (name, text) in names.iter().zip([text, cabi::header(&c.blocks)]) {
             std::fs::write(name, text).unwrap_or_else(|e| die(&format!("cannot write `{name}`: {e}")));
         }
@@ -483,13 +485,21 @@ fn accepted(file: &str, block: &str) -> (Block, Flow) {
     (b, f)
 }
 
+/// The bytes of a block and all it calls, read back by a decoder of our own.
+fn linked(b: &Block, f: &Flow) -> Vec<encode::Placed> {
+    let parts = encode::link(b, &f.callees);
+    let all: Vec<&Block> = parts.iter().map(|p| if p.id == b.name { b } else { &f.callees[&p.id].b }).collect();
+    decode::confirm(&all, &parts).unwrap_or_else(|d| refuse(d.into()));
+    parts
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn list(file: &str, block: &str) {
     let (b, f) = accepted(file, block);
-    let parts = encode::link(&b, &f.callees);
+    let parts = linked(&b, &f);
     let mut at = 0;
     let mut out = vec![];
     for (it, bytes) in b.body.iter().zip(&parts[0].items) {
@@ -516,6 +526,7 @@ fn run(file: &str, block: &str, args: &[&str]) {
     if interp::allowed(&b, &rs, &input).is_none() {
         die("these inputs do not satisfy every `need` line");
     }
+    linked(&b, &f);
     let mut kv = vec![("v", J::Num(1)), ("id", s(b.name.clone()))];
     let ok = match native::run(&b, &f.callees, &input, true) {
         Outcome::Signal(n) => {

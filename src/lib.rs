@@ -5,6 +5,7 @@ pub mod challenge;
 pub mod check;
 pub mod contract;
 pub mod encode;
+pub mod decode;
 pub mod edit;
 pub mod flow;
 pub mod help;

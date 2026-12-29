@@ -190,12 +190,16 @@ pub struct Block {
     pub loose: Vec<Loose>,
     /// `in` names whose contents may not show in the running time, with their lines.
     pub secret: Vec<(String, usize)>,
+    /// Results that callers may treat as public although secrets went into them, with their lines.
+    pub reveal: Vec<(String, usize)>,
+    /// Line of `wipe`: nothing secret stays behind in registers, flags or old stack space.
+    pub wipe: Option<usize>,
     pub body: Vec<Item>,
 }
 
-const KEYWORDS: [&str; 23] = [
+const KEYWORDS: [&str; 25] = [
     "MAX", "block", "byte", "clobber", "dec", "def", "dword", "else", "flags", "forall", "give", "if", "in", "inv", "loop",
-    "loose", "old", "qword", "secret", "seq", "then", "word", "xmmword",
+    "loose", "old", "qword", "reveal", "secret", "seq", "then", "wipe", "word", "xmmword",
 ];
 const CONDS: [(&str, Cond); 10] = [
     ("e", Cond::E),
@@ -898,6 +902,8 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         give: vec![],
         loose: vec![],
         secret: vec![],
+        reveal: vec![],
+        wipe: None,
         body: vec![],
     };
     l.end()?;
@@ -956,6 +962,8 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
             "seq" => b.seqs.push(l.seq()?),
             "give" => b.give.push(Clause { e: l.expr()?, line: l.no }),
             "secret" => b.secret.push((l.name()?, l.no)),
+            "reveal" => b.reveal.push((l.name()?, l.no)),
+            "wipe" if b.wipe.is_none() => b.wipe = Some(l.no),
             "loose" => {
                 let name = l.name()?;
                 let mut range = None;
@@ -1191,7 +1199,16 @@ pub fn print_header(b: &Block) -> String {
     b.give.iter().for_each(|c| s += &format!("  give {}\n", print_expr(&c.e)));
     b.loose.iter().for_each(|l| s += &format!("  {}\n", print_loose(l)));
     b.secret.iter().for_each(|x| s += &format!("  secret {}\n", x.0));
+    b.reveal.iter().for_each(|x| s += &format!("  reveal {}\n", x.0));
+    if b.wipe.is_some() {
+        s += "  wipe\n";
+    }
     s
+}
+/// The first line that gives something up and so needs another agent's yes even in a new block.
+pub fn gives_up(b: &Block) -> Option<(usize, &'static str)> {
+    let loose = b.loose.first().map(|l| (l.line, "loose"));
+    loose.or(b.reveal.first().map(|x| (x.1, "reveal")))
 }
 pub fn print_block(b: &Block) -> String {
     let mut s = print_header(b) + "{\n";

@@ -12,6 +12,14 @@ SRC = Path(__file__).resolve().parents[2]
 WORK = Path("/tmp/sab-gaps")
 WALK = ["--test", "walk"]
 RULES = ["--test", "rules"]
+ENC = ["--test", "encoder"]
+NAMES = ["--test", "changes"]
+PROG = ["--test", "programs", "--", "rejected", "loose"]
+LANG = ["--test", "language", "--", "wipe", "secret"]
+REP = ["--test", "rep"]
+# Scripts, not Rust tests.
+COMMITS = "tests/check-commits.sh"
+TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
     ("src/symex.rs", "            st.mem[*r] = arr_var();\n", "", WALK, "a loop remembers memory that it writes"),
     ("src/symex.rs", "                _ => forget(kinds.regs[*r as usize], reg_name((*r, 64))),", "                _ => { let _ = forget(kinds.regs[*r as usize], reg_name((*r, 64))); continue }", WALK, "a loop remembers registers that it writes"),
@@ -30,6 +38,35 @@ BUGS = [
     ("src/term.rs", "        (Some(x), _) if x == mask(width(a)) => bool(false),", "        (Some(x), _) if x >= mask(width(a)) - 1 => bool(false),", RULES, "nothing is above the second largest number"),
     ("src/term.rs", "        _ if matches!(node(b), N::Sub(_, q) if q == a) => kids(node(b))[0],", "        _ if matches!(node(b), N::Sub(p, _) if p == a) => kids(node(b))[1],", RULES, "a sum with a difference"),
     ("src/term.rs", "i.0 == j.0 && i.1 != j.1", "i.0 != j.0 || i.1 != j.1", RULES, "places with other names count as different"),
+    # The checker changes of D93 to D95.
+    ("src/decode.rs", "if !same {", "if false {", ENC, "bytes that say something else are confirmed"),
+    ("src/decode.rs", "c == d && label(l) == Some(end + far)", "c == d", ENC, "a jump may lead anywhere"),
+    ("src/decode.rs", "block(n) == Some(end + far)", "true", ENC, "a call may lead anywhere"),
+    ("src/decode.rs", "if at != image.len() || ", "if ", ENC, "code behind the last block"),
+    ("src/decode.rs", "(self.r + self.x == 0).then_some(n + self.b)", "Some(n + self.b)", ENC, "an unneeded prefix byte"),
+    ("src/log.rs", "if let Some(n) = other {", "if let (Some(n), false) = (other, true) {", NAMES, "a key signs under two names"),
+    ("src/log.rs", "self.keys.get(name).is_some_and(|k| k != key)", "false", NAMES, "a name has two keys"),
+    ("src/log.rs", "                st.met(&e.by, &key).map_err(bad)?;", "                let _ = &key;", NAMES, "a log written by hand may break the rule"),
+    ("src/keys.rs", "mode() & 0o077 != 0", "mode() & 0o007 != 0", NAMES, "the group may read a key file"),
+    ("src/keys.rs", "if l != line && (n == name || k == key) {", "if l != line && n == name {", NAMES, "the issuer gives a key a second name"),
+    ("src/keys.rs", "if l != line && (n == name || k == key) {", "if l != line && k == key {", NAMES, "the issuer gives a name a second key"),
+    ("src/check.rs", "let others: Vec<&Loose> = b.loose.iter().filter(|x| !std::ptr::eq(*x, l)).collect();", "let others: Vec<&Loose> = b.loose.iter().collect();", PROG, "every `loose` line counts as unneeded"),
+    ("src/check.rs", "if without.all(", "if false && without.all(", PROG, "unneeded `loose` lines pass"),
+    ("src/log.rs", ' || l.starts_with("  reveal ")', "", LANG, "`reveal` needs no approval in a log"),
+    ("src/syntax.rs", "loose.or(b.reveal.first().map(|x| (x.1, \"reveal\")))", "loose", LANG, "`reveal` needs no approval without a log"),
+    ("src/secret.rs", "        if !copy && t.regs[RAX as usize] {", "        if false {", REP, "a fill with a secret byte"),
+    ("src/secret.rs", "        t.flags = any && c.b.wipe.is_none();", "        t.flags = false;", LANG, "a callee leaves its flags"),
+    ("src/secret.rs", "            *s = n > 0 && c.b.wipe.is_none();", "            *s = n > 99;", LANG, "a callee leaves its stack"),
+    ("src/secret.rs", ".take(1 + c.b.stack as usize / 8)", ".take(1)", LANG, "only the return address of a callee counts"),
+    ("src/secret.rs", "t.regs[*r as usize] || t.old[*r as usize];", "t.regs[*r as usize];", LANG, "the caller's registers stay on the stack"),
+    ("src/secret.rs", "            t.old[*r as usize] &= *w < 32;", "            t.old[*r as usize] = false;", LANG, "a narrow write replaces the register"),
+    ("src/secret.rs", "                t.old[*r as usize] = t.slots.get(t.stack.len()).is_some_and(|s| *s);\n", "", LANG, "a popped register is known"),
+    ("src/secret.rs", "        self.slots.iter_mut().zip(&o.slots).for_each(|(a, b)| *a |= b);\n", "", LANG, "slots differ between two ways"),
+    ("src/secret.rs", "        if t.flags {\n            self.bad(\"the flags may", "        if false {\n            self.bad(\"the flags may", LANG, "flags are left behind"),
+    ("tools/check-commits.py", '"GIT_NO_REPLACE_OBJECTS": "1", ', "", COMMITS, "a replace ref hides a commit"),
+    ("tools/check-commits.py", '"GIT_GRAFT_FILE": os.devnull + "/none"', '"X": ""', COMMITS, "a graft hides a commit"),
+    ("tools/check-trust.py", "if n > old and issuer != issuers[-1]:", "if False:", TRUST, "an old issuer still counts"),
+    ("tools/check-trust.py", "if names.setdefault(e[\"key\"], e[\"by\"]) != e[\"by\"]:", "if False:", TRUST, "one key signs under two names in two logs"),
 ]
 
 
@@ -40,9 +77,10 @@ def run(d, bugs):
         old = p.read_text()
         assert old.count(a) == 1, (f, a, old.count(a))
         p.write_text(old.replace(a, b))
-        r = subprocess.run(["cargo", "test", "--release", "--locked", *tests], cwd=d, capture_output=True, text=True, timeout=600)
+        script = isinstance(tests, str)
+        r = subprocess.run(["sh", "-c", tests] if script else ["cargo", "test", "--release", "--locked", *tests], cwd=d, capture_output=True, text=True, timeout=600)
         t = r.stdout + r.stderr
-        fails = re.findall(r"^test (\S+) \.\.\. FAILED", t, re.M)
+        fails = [t.strip().splitlines()[-1]] if script and r.returncode else re.findall(r"^test (\S+) \.\.\. FAILED", t, re.M)
         out.append("CAUGHT" if fails else "COMPILE?" if "could not compile" in t else "MISSED")
         print(out[-1], "-", why, fails[:3], flush=True)
         p.write_text(old)

@@ -6,7 +6,7 @@
 use crate::json::{self, obj, s, J};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub const TRUST_FILE: &str = "tenon.trust";
@@ -75,12 +75,38 @@ impl Identity {
         }
         Ok(hex(&self.key.sign(cert_text(&self.public(), name, key).as_bytes()).to_bytes()))
     }
+    /// `certify`, with a list beside the issuer's key file of every name and key so far. A name
+    /// gets a second key, or a key a second name, only after someone edits that list by hand.
+    pub fn issue(&self, file: &Path, name: &str, key: &str) -> Result<String, String> {
+        let cert = self.certify(name, key)?;
+        let list = PathBuf::from(format!("{}.issued", file.display()));
+        let bad = |e: std::io::Error| format!("cannot use the list of issued names `{}`: {e}", list.display());
+        let mut f = std::fs::OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(&list).map_err(bad)?;
+        f.lock().map_err(bad)?;
+        let mut text = String::new();
+        f.read_to_string(&mut text).map_err(bad)?;
+        let line = format!("{name} {key}");
+        for l in text.lines() {
+            let (n, k) = l.split_once(' ').ok_or_else(|| format!("`{}` holds a line that is not a name and a key", list.display()))?;
+            if l != line && (n == name || k == key) {
+                return Err(format!("`{n}` already has the key {k}, says `{}`; one agent has one name and one key", list.display()));
+            }
+        }
+        if !text.lines().any(|l| l == line) {
+            f.write_all(format!("{line}\n").as_bytes()).map_err(bad)?;
+        }
+        Ok(cert)
+    }
     fn json(&self) -> J {
         let seed = hex(&self.key.to_bytes());
         obj(vec![("secret", s(seed)), ("name", s(&self.name)), ("cert", s(&self.cert))])
     }
     pub fn load(file: &Path) -> Result<Identity, String> {
         let bad = |m: String| format!("cannot use the key file `{}`: {m}", file.display());
+        let meta = std::fs::metadata(file).map_err(|e| bad(e.to_string()))?;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(bad("others on this machine may read it; if nobody has, run `chmod 600` on it, else ask for a new key".into()));
+        }
         let t = std::fs::read_to_string(file).map_err(|e| bad(e.to_string()))?;
         let read = || {
             let j = json::parse(t.trim_end())?;

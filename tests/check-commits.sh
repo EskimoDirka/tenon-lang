@@ -67,4 +67,24 @@ if "$tool" "$base" >/dev/null 2>&1; then
   exit 1
 fi
 cases=$((cases + 1))
+# Nor may another history that only the local repository knows.
+git reset -q --hard "$base"
+echo 2 >src/a.rs
+echo 2 >samples/a.tn
+git add -A
+git commit -qm "both, hidden by a replace ref"
+bad=$(git rev-parse HEAD)
+git replace "$bad" "$(git commit-tree "$base^{tree}" -p "$base" -m clean)"
+if "$tool" "$base" >/dev/null 2>&1; then
+  echo "a replace ref hides a commit"
+  exit 1
+fi
+git replace -d "$bad" >/dev/null
+echo "$bad" >.git/info/grafts
+if "$tool" "$base" "$bad" >/dev/null 2>&1; then
+  echo "a graft hides a commit"
+  exit 1
+fi
+rm .git/info/grafts
+cases=$((cases + 2))
 echo "check-commits: $cases cases passed"

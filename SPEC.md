@@ -68,7 +68,7 @@ loop @next
 }
 ```
 
-Header lines come in this order. `in`, `out`, `def`, `need`, `seq`, `give`, `loose`, `secret` may repeat or be absent; `clobber`, `stack` and at least one `give` are required.
+Header lines come in this order. `in`, `out`, `def`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
 
 | Line | Meaning |
 |---|---|
@@ -80,8 +80,10 @@ Header lines come in this order. `in`, `out`, `def`, `need`, `seq`, `give`, `loo
 | `need EXPR` | Must be true on entry. The caller proves it. |
 | `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | Names the sequence of numbers `s[0]` to `s[END]` for contract lines (section 6). |
 | `give EXPR` | True at every `ret`. This block proves it. |
-| `loose NAME` or `loose NAME[a..b]` | This output is deliberately not fixed by the contract: an `out`, a `&mut` region, or its elements `a` to `b - 1`. The range may use entry and `out` names and `def`s, not `REGION[...]`. Needs approval (section 9). |
+| `loose NAME` or `loose NAME[a..b]` | This output is deliberately not fixed by the contract: an `out`, a `&mut` region, or its elements `a` to `b - 1`. The range may use entry and `out` names and `def`s, not `REGION[...]`. A line that frees nothing, because `give` fixes the value anyway, is `C-LOOSE`. Needs approval (section 9). |
 | `secret NAME` | The value of this `in` name, or for a region its contents, must not show in the running time (section 7). |
+| `reveal NAME` | An `out` or a `&mut` region that callers may treat as public at `ret`, although secrets went into it (section 7). Needs approval (section 9). |
+| `wipe` | At every `ret`, nothing secret is left in `clobber` registers, in the flags, or in stack space that the block used (section 7). |
 
 The body holds one instruction or label per line. The last instruction is `ret` or `jmp`. Unreachable code and unused labels are errors.
 
@@ -209,7 +211,7 @@ Every block gets a level. A level is granted only when every obligation below it
 
 1. **Possible.** Some input satisfies all `need` lines, else `C-VACUOUS` and the block is rejected.
 2. **Defined.** No contract line can overflow or index out of range, else `C-UNDEF`.
-3. **Strong.** If two different results satisfy the contract for the same input, it is too weak: `C-WEAK`, with both results shown. "Result" means every `out` and every byte of every `&mut` region. Deliberate freedom is declared with `loose`. An element is free only if both results put it in a `loose` range.
+3. **Strong.** If two different results satisfy the contract for the same input, it is too weak: `C-WEAK`, with both results shown. "Result" means every `out` and every byte of every `&mut` region. Deliberate freedom is declared with `loose`. An element is free only if both results put it in a `loose` range. If the contract is still strong without one of the `loose` lines, that line must go: `C-LOOSE`.
 4. **Mutation.** The tool breaks the code in small ways (`code`), and changes single bits of correct results (`result`), then sees whether safety rules or `give` lines notice; `inv` and `dec` are ignored. The report counts each as `caught`, `same` (no difference on the inputs tried), `loose` (differs only where `loose` allows) or `missed`, with an example of what got through. If the strength of a contract is unknown, `missed` above 0 is `C-MUTANT`.
 5. **Challenge.** Another agent, given only the task text and the header (`tenon read FILE BLOCK --header`), looks for something the contract gets wrong and submits one input with `tenon challenge`:
    - with `--code FILE`: a block with the same header that reaches L2 but gives a wrong result on this input;
@@ -225,7 +227,33 @@ Every block gets a level. A level is granted only when every obligation below it
 
    The tool confirms these facts (`"stands":true`); that they are *wrong for the task* is the challenger's claim, stated in `--why`. A confirmed challenge is logged, and the block reports `C-CHALLENGED` and stays below L2 until its header changes or an agent who neither wrote the block nor raised the challenge dismisses it.
 
-**Secrets.** Where a header says `secret NAME`, nothing computed from it may decide a jump, an address, or an argument that a callee does not call `secret` too; otherwise `E-SECRET`, and the block gets no level. Use `cmov`, masks and `adc`/`sbb` in place of jumps. The check follows whole registers and whole regions: a region that got one secret byte is secret from then on, and so is everything that a callee returns or writes after it got a secret. `xor r, r` clears. That the instructions of section 4 take the same time for all values is assumed, and listed as `timing-independent-of-values`. Intel's guidance promises it for the instructions on its list, on Core CPUs from Ice Lake on only with the mode DOITM switched on, which the operating system does. Speculation and power use are not covered, and neither is what stays behind in registers and below the stack pointer after `ret`.
+**Secrets.** Where a header says `secret NAME`, nothing computed from it may decide a jump, an address, or an argument that a callee does not call `secret` too; otherwise `E-SECRET`, and the block gets no level. Use `cmov`, masks and `adc`/`sbb` in place of jumps. The check follows whole registers and whole regions: a region that got one secret byte is secret from then on, and so is everything that a callee returns or writes after it got a secret. `xor r, r` clears. `rep stosb` of a secret byte is refused, because Intel takes it off its list; store such bytes in a loop. That the instructions of section 4 take the same time for all values is assumed, and listed as `timing-independent-of-values`. Intel's guidance promises it for the instructions on its list, on Core CPUs from Ice Lake on only with the mode DOITM switched on, which the operating system does. Speculation and power use are not covered.
+
+`reveal NAME` makes a result public for callers: whether a tag matched, or the encrypted bytes. Within the block itself it stays secret, so put the comparison in a block of its own and jump in its caller. It covers a whole region, also bytes that the block did not write. The tool cannot tell whether a secret can be worked out from the result; that is why another agent must approve the line.
+
+```tenon
+block same_u64
+  in rdi = x: u64
+  in rsi = y: u64
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  give r == (if x == y then 1 else 0)
+  secret x
+  reveal r
+  wipe
+{
+  xor eax, eax
+  xor ecx, ecx
+  cmp rdi, rsi
+  mov ecx, 1
+  cmove rax, rcx
+  xor ecx, ecx
+  ret
+}
+```
+
+`wipe` asks that no secret stays behind: at every `ret`, each `clobber` register, the flags, and each stack slot that the block used hold nothing computed from a `secret`, else `E-SECRET`. Results may, and so may registers that the caller gets back unchanged. A value stays in its slot after `pop`: push 0 over it. A slot counts as secret too if it held a register that is no input of the block, since the caller may keep a secret there, and if a callee without `wipe` used it. Regions are not covered: say in `give` what a scratch region holds at the end. Neither is what the operating system copies when it interrupts the code.
 
 Checks 1 to 4 cannot tell that a strong contract asks for the wrong thing. Only check 5 and task examples address that.
 
@@ -252,7 +280,7 @@ A callee's `clobber` registers and `flags` belong in the caller's `clobber`, unl
 
 ### Calls from C
 
-`tenon build prog.tn out` writes `out.s` and `out.h`, only if every block is L2 with both solvers; otherwise it removes older ones. `out.s` holds the exact bytes of `tenon list`, block after block; assemble it with `cc -c out.s`. `out.h` holds the C declarations, each with the block's header as a comment. **C does not check that header.** The caller must keep every `need`, pass regions as long as it says, and let no `&mut` region share a byte with another.
+`tenon build prog.tn out` writes `out.s` and `out.h`, only if every block is L2 with both solvers; otherwise it removes older ones. Before anything is written, a decoder that shares no code with the encoder reads the bytes back and compares them with the program; `tenon list` and `tenon run` do the same. `out.s` holds the exact bytes of `tenon list`, block after block; assemble it with `cc -c out.s`. `out.h` holds the C declarations, each with the block's header as a comment. **C does not check that header.** The caller must keep every `need`, pass regions as long as it says, and let no `&mut` region share a byte with another.
 
 A `ptr` is a C pointer, `NULL` for null. A result has no `const`, as with `strchr`, even if the region is `&`.
 
@@ -267,14 +295,14 @@ C can call a block whose inputs are in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, i
 - An edit under an unchanged header is stored at once (`"applied":true`), even if the block then fails its checks. The answer includes the block's report in `block`; its line numbers count from the block's own first line. No other block needs checking, since callers rely on the header alone.
 - `tenon repair FILE BLOCK N WHO --base REV` stores the N-th repair of the block's report, counted from 1 (section 11).
 - `tenon check FILE BLOCK...` checks only the named blocks. `ok` then speaks for those alone, and `unchecked` lists the rest. If one of them calls a block that was not checked, `assumes` names it, and the level holds only if that block is L2. A changed header, proposed or approved, is also checked against its direct callers, whose reports are in `callers`. Check the whole file before relying on it.
-- **Any header change, any `loose` line and any removal needs approval** by an agent who has not written any version of the block. Give `--why`; the change is then stored as a numbered proposal and the file stays as it was. `tenon review` shows it, `tenon approve FILE N` applies it, `reject` closes it. If the block changed in the meantime, approval fails with `E-STALE`; propose again. A new block without `loose` needs no approval, unless a block of that name was removed before.
+- **Any header change, any `loose` or `reveal` line and any removal needs approval** by an agent who has not written any version of the block. Give `--why`; the change is then stored as a numbered proposal and the file stays as it was. `tenon review` shows it, `tenon approve FILE N` applies it, `reject` closes it. If the block changed in the meantime, approval fails with `E-STALE`; propose again. A new block without these two lines needs no approval, unless a block of that name was removed before.
 - A block that is still called cannot be removed (`E-CALL`).
 - To rename, add the new block, change its callers and remove the old one.
 - Everything is recorded in `FILE.log`, one JSON object per line, each with the hash of the line before. Never edit it. A log that breaks a rule is `E-LOG`. Once it exists, every header in the file must be the approved one, else `E-APPROVAL`. Without a log, the report lists `headers-unlogged` under `assumed`: nobody has vouched for the headers. With an unsigned one, it lists `agent-names`; with a signed one, `key-issuer`, and `issuer` holds the issuer's public key.
 - **Approving, rejecting and dismissing need a signed log.** It starts when the program's folder, or one above it, holds `tenon.trust`: one line with the public key of an issuer. Every agent then has one key, certified by the issuer under one name, and signs each line it writes. A line without a certified signature is `E-LOG`. Without `tenon.trust`, `--as NAME` is only a claim: you can edit, propose and challenge, but nobody can approve.
-- To get a key: run `tenon key new KEYFILE`, send the printed `public` value to the issuer, then run `tenon key accept` with the `name`, `cert` and `issuer` you get back. The certificate is not secret. Never show, copy, commit or lend the key file, and never ask for a second name.
+- To get a key: run `tenon key new KEYFILE`, send the printed `public` value to the issuer, then run `tenon key accept` with the `name`, `cert` and `issuer` you get back. The certificate is not secret. Never show, copy, commit or lend the key file, and never ask for a second name. A key file that other users of the machine may read is refused. One key signs under one name, and under one issuer a name has one key, else `E-LOG`. `tenon key issue` keeps a list of names and keys beside the issuer's file (`FILE.issued`) and refuses a second of either.
 - **If the issuer's key is lost,** a new issuer's public key is added as the last line of `tenon.trust`, and `tenon key renew FILE` adds it to a log; any other change to the log does so too. From there on only the new issuer's certificates count, so every agent needs a new one. What was signed before stays valid. A log must name the issuers in the order of `tenon.trust`, else `E-LOG`. In Tenon's own repository a change of `tenon.trust` fails in CI until its owner allows it.
-- **Changes to Tenon's own trusted code** need an approval by another agent, in `programs/trusted.log`. `tools/check-trust.py print` gives the fingerprint of the trusted files in a commit. Its author runs `tenon trusted programs/trusted.log propose PRINT`, and the agent who has read the change runs `approve PRINT`. All files are trusted except tests, evidence, samples, benchmark, programs and documents. Any later change to a trusted file changes the fingerprint and needs a new approval, also when it brings back an approved version. A log of reviews holds nothing else: `tenon trusted` refuses a log with block edits. CI refuses a pull request without one.
+- **Changes to Tenon's own trusted code** need an approval by another agent, in `programs/trusted.log`. `tools/check-trust.py print` gives the fingerprint of the trusted files in a commit. Its author runs `tenon trusted programs/trusted.log propose PRINT`, and the agent who has read the change runs `approve PRINT`. All files are trusted except tests, evidence, samples, benchmark, programs and documents. Any later change to a trusted file changes the fingerprint and needs a new approval, also when it brings back an approved version. A log of reviews holds nothing else: `tenon trusted` refuses a log with block edits. CI refuses a pull request without one. It also refuses new log lines that are certified by an issuer who has been replaced, and one key that signs under two names in different logs.
 - There is one canonical form: two-space indent, single spaces, sorted clobbers, numbers in decimal below 65536 and lowercase hex from there. `check` refuses other spellings with `E-CANON`, `fmt` rewrites them, and `edit` stores the canonical text and says `"respelled":true`. The program stays the same.
 
 ## 10. Trusted blocks
@@ -331,7 +359,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-LOG` `E-FILE` | the approval log is damaged, forged or from another issuer; a file cannot be read or written | restore the log and `tenon.trust` from version control |
 | `E-INTERNAL` | Tenon's own checks disagree | a Tenon bug; report it |
 | `E-TRUSTED` | trusted block without approval | request review |
-| `C-VACUOUS` `C-UNDEF` `C-WEAK` `C-MUTANT` `C-CHALLENGED` | contract checks, section 7 | propose a header change |
+| `C-VACUOUS` `C-UNDEF` `C-WEAK` `C-LOOSE` `C-MUTANT` `C-CHALLENGED` | contract checks, section 7 | propose a header change |
 
 ## 12. More examples
 

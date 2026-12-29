@@ -19,7 +19,7 @@ pub const BEFORE: &str = "-";
 pub enum Act {
     /// First line of a signed log. Later in the log: a new issuer takes over, because the old key is lost.
     Trust { issuer: String },
-    /// First header of a block. It weakens nothing, but may not be `loose`.
+    /// First header of a block. It weakens nothing, but may not hold `loose` or `reveal`.
     Add { id: String, header: String },
     /// New body under the same header.
     Edit { id: String, rev: String },
@@ -73,6 +73,10 @@ pub struct State {
     /// The log holds more than reviews: a line that only the log of a program can have.
     pub of_program: bool,
     last: String,
+    /// The name that each key signed under. One agent has one name for good, whoever certifies it.
+    names: BTreeMap<String, String>,
+    /// The key of each name, since the current issuer took over.
+    keys: BTreeMap<String, String>,
     /// An agent has acted, so the opening lines are over.
     begun: bool,
 }
@@ -84,8 +88,9 @@ pub fn valid_name(n: &str) -> bool {
     let ok = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
     (1..=40).contains(&n.len()) && n.chars().all(ok) && n != BEFORE
 }
-fn is_loose(header: &str) -> bool {
-    header.lines().any(|l| l.starts_with("  loose "))
+/// The text form of `syntax::gives_up`.
+fn gives_up(header: &str) -> bool {
+    header.lines().any(|l| l.starts_with("  loose ") || l.starts_with("  reveal "))
 }
 type R<X> = Result<X, String>;
 
@@ -104,7 +109,7 @@ impl State {
         match self.headers.get(id) {
             Some(Some(h)) => h != header,
             Some(None) => true,
-            None => is_loose(header),
+            None => gives_up(header),
         }
     }
     fn judge(&self, by: &str, id: &str, other: &str) -> R<()> {
@@ -140,9 +145,10 @@ impl State {
                 }
                 self.issuer = Some(issuer.clone());
                 self.issuers.push(issuer.clone());
+                self.keys.clear();
             }
             Act::Add { id, header } => {
-                if self.headers.contains_key(id) || is_loose(header) {
+                if self.headers.contains_key(id) || gives_up(header) {
                     return Err(format!("this header of `{id}` needs approval"));
                 }
                 self.headers.insert(id.clone(), Some(header.clone()));
@@ -217,7 +223,23 @@ impl State {
                 Some(w)
             }
         };
+        if let Some(w) = sign {
+            self.met(&w.name, &w.public())?;
+        }
         self.step(e, |body| sign.map(|w| [w.public(), w.cert.clone(), w.sign_line(body)]))
+    }
+    /// One key has one name, and under one issuer one name has one key.
+    fn met(&mut self, name: &str, key: &str) -> R<()> {
+        let other = self.names.get(key).filter(|n| *n != name);
+        if let Some(n) = other {
+            return Err(format!("the key of `{name}` has signed as `{n}` before; one agent has one name"));
+        }
+        if self.keys.get(name).is_some_and(|k| k != key) {
+            return Err(format!("`{name}` has signed with another key before, certified by the same issuer"));
+        }
+        self.names.insert(key.into(), name.into());
+        self.keys.insert(name.into(), key.into());
+        Ok(())
     }
     fn step(&mut self, e: &Entry, seal: impl FnOnce(&str) -> Option<[String; 3]>) -> R<String> {
         let prev = self.last.clone();
@@ -243,6 +265,7 @@ impl State {
             let seal = if let [Some(k), Some(c), Some(g)] = seal { Some([k, c, g]) } else { None };
             // In a signed log every line after the opening ones is certified and signed.
             let issuer = st.issuer.clone().filter(|_| e.by != BEFORE);
+            let signer = seal.as_ref().filter(|_| issuer.is_some()).map(|x| x[0].clone());
             let mut good = true;
             let line = st.step(&e, |body| {
                 let Some(issuer) = issuer else { return None };
@@ -257,6 +280,9 @@ impl State {
             }
             if !good {
                 return Err(bad(format!("`{}` did not sign this line with a certified key", e.by)));
+            }
+            if let Some(key) = signer {
+                st.met(&e.by, &key).map_err(bad)?;
             }
         }
         Ok(st)

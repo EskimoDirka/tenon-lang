@@ -28,7 +28,7 @@ Needs Python 3 with `z3-solver` and `bitwuzla`, plus `nasm` and `gcc` on x86-64 
 
 ## Gaps
 
-- `gaps/sabotage.py`: breaks the translation for the solvers and the rewriting of terms, to test `tests/walk.rs` and `tests/rules.rs` (D92)
+- `gaps/sabotage.py`: breaks the translation for the solvers and the rewriting of terms, to test `tests/walk.rs` and `tests/rules.rs` (D92), and the changes of D93 to D95
 - Every `sabotage.py` plants its bugs by the text it replaces. `tests/planted.py` checks that each still matches exactly one place
 
 ## Pointers into a region

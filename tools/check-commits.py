@@ -4,6 +4,7 @@ and approval logs that lost or changed a line.
 
 usage: check-commits.py BASE [HEAD]     checks every commit in BASE..HEAD
 """
+import os
 import subprocess
 import sys
 
@@ -22,8 +23,12 @@ def is_trusted(f):
     return not f.startswith(HARMLESS) and not f.endswith(PROGRAMS) and not (f.endswith(".md") and "/" not in f)
 
 
+# A replace ref or a graft in the local repository would show git another history.
+PLAIN = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull + "/none"}
+
+
 def git(*a, ok=True):
-    r = subprocess.run(["git", *a], capture_output=True, text=True)
+    r = subprocess.run(["git", *a], capture_output=True, text=True, env=PLAIN)
     if ok and r.returncode:
         sys.exit(r.stderr.strip())
     return r.stdout if r.returncode == 0 else ""

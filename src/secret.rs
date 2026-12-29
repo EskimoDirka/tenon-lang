@@ -1,5 +1,7 @@
 //! Data that a header calls `secret` may not decide where a jump goes, which
 //! address is used, or anything that a callee does not call secret too.
+//! A result that the header `reveal`s counts as public for callers. After `wipe`, no secret
+//! stays in a register that the block changes, in the flags or in stack space it has used.
 //!
 //! TRUSTED. This follows whole registers and whole regions, so it can refuse
 //! code that leaks nothing. That each instruction takes the same time whatever
@@ -8,7 +10,7 @@
 use crate::calls::Callees;
 use crate::contract::Region;
 use crate::flow::{target, Kinds};
-use crate::model::{Op, ALL_FLAGS, ALL_REGS, RAX, RCX, RDI, RDX, RSI};
+use crate::model::{Op, ALL_FLAGS, ALL_REGS, RAX, RCX, RDI, RDX, RSI, XMM0};
 use crate::syntax::*;
 use crate::Diag;
 
@@ -20,6 +22,11 @@ struct Taint {
     /// Contents, by region.
     mem: Vec<bool>,
     stack: Vec<bool>,
+    /// The next ones are only kept for `wipe`. Registers that may still hold what they held on
+    /// entry, where that is not an input: the caller's secrets, for all we know.
+    old: [bool; ALL_REGS],
+    /// Stack slots by depth, whatever was in them last. Below the live ones nobody clears them.
+    slots: Vec<bool>,
 }
 impl Taint {
     fn join(&mut self, o: &Taint) {
@@ -27,10 +34,13 @@ impl Taint {
         self.flags |= o.flags;
         self.mem.iter_mut().zip(&o.mem).for_each(|(a, b)| *a |= b);
         self.stack.iter_mut().zip(&o.stack).for_each(|(a, b)| *a |= b);
+        self.old.iter_mut().zip(o.old).for_each(|(a, b)| *a |= b);
+        self.slots.iter_mut().zip(&o.slots).for_each(|(a, b)| *a |= b);
     }
 }
 
 struct Walk<'a> {
+    b: &'a Block,
     callees: &'a Callees,
     line: usize,
     errs: Vec<Diag>,
@@ -86,9 +96,11 @@ impl Walk<'_> {
         }
         if i.op == Op::Mul {
             (t.regs[RAX as usize], t.regs[RDX as usize]) = (out, out);
+            (t.old[RAX as usize], t.old[RDX as usize]) = (false, false);
         } else if let (Opnd::Reg((r, w)), true) = (&i.dst, i.op.writes_dst()) {
             // A narrow write leaves the upper part as it was.
             t.regs[*r as usize] = out || *w < 32 && t.regs[*r as usize];
+            t.old[*r as usize] &= *w < 32;
         }
     }
     fn call(&mut self, k: &Kinds, t: &mut Taint, name: &str) {
@@ -116,13 +128,49 @@ impl Walk<'_> {
             t.regs[r as usize] = any;
         }
         written.into_iter().for_each(|p| t.mem[p] |= any);
-        t.flags = any;
+        t.flags = any && c.b.wipe.is_none();
+        if c.b.wipe.is_some() {
+            c.b.clobber.iter().for_each(|r| t.regs[*r as usize] = false);
+        }
+        // What the callee says may be known.
+        for (n, _) in &c.b.reveal {
+            if let Some(o) = c.b.outs.iter().find(|o| o.name == *n) {
+                t.regs[o.reg.0 as usize] = false;
+            }
+            if let Some(p) = c.b.ins.iter().find(|x| x.name == *n).and_then(|x| k.regs[x.reg.0 as usize].region()) {
+                t.mem[p] = false;
+            }
+        }
+        // The address to come back to, and then whatever the callee pushed: that can be any
+        // register of ours, also one that it was not given.
+        let depth = t.stack.len();
+        for (n, s) in t.slots.iter_mut().skip(depth).take(1 + c.b.stack as usize / 8).enumerate() {
+            *s = n > 0 && c.b.wipe.is_none();
+        }
+    }
+    /// What `wipe` promises, at a `ret`.
+    fn wiped(&mut self, t: &Taint) {
+        if self.b.wipe.is_none() {
+            return;
+        }
+        for r in self.b.clobber.iter().filter(|r| t.regs[**r as usize]) {
+            self.bad(format!("{} may still hold something that depends on a secret at this `ret`; clear it", reg_name((*r, if *r < XMM0 { 64 } else { 128 }))));
+        }
+        if t.flags {
+            self.bad("the flags may still depend on a secret at this `ret`; `xor` a register with itself last".into());
+        }
+        if let Some(n) = t.slots.iter().position(|s| *s) {
+            self.bad(format!("the stack {} bytes below `rsp` may still hold a secret, or a register of the caller; push 0 over it", 8 * (n + 1)));
+        }
     }
     /// How many bytes, and where, shows in the time. The bytes themselves do not.
     fn rep(&mut self, k: &Kinds, t: &mut Taint, copy: bool) {
         let at = |base| Mem { size: 1, base, index: None, disp: 0 };
         if t.regs[RCX as usize] {
             self.bad("the number of bytes in rcx depends on a secret".into());
+        }
+        if !copy && t.regs[RAX as usize] {
+            self.bad("`rep stosb` of a secret byte: Intel takes it off the list of instructions whose time does not depend on their data; store it in a loop".into());
         }
         let to = self.region(k, t, &at(RDI));
         let hot = if copy { self.region(k, t, &at(RSI)).is_none_or(|p| t.mem[p]) } else { t.regs[RAX as usize] };
@@ -150,11 +198,20 @@ impl Walk<'_> {
             Kind::Vector(v) => self.vector(k, t, v),
             Kind::Ins(x) => self.ins(k, t, x),
             Kind::Call(n) => self.call(k, t, n),
-            Kind::Push(r) => t.stack.push(t.regs[*r as usize]),
-            Kind::Pop(r) => t.regs[*r as usize] = t.stack.pop().unwrap_or(true),
+            Kind::Push(r) => {
+                if let Some(s) = t.slots.get_mut(t.stack.len()) {
+                    *s = t.regs[*r as usize] || t.old[*r as usize];
+                }
+                t.stack.push(t.regs[*r as usize]);
+            }
+            Kind::Pop(r) => {
+                t.regs[*r as usize] = t.stack.pop().unwrap_or(true);
+                t.old[*r as usize] = t.slots.get(t.stack.len()).is_some_and(|s| *s);
+            }
             Kind::Rep { copy } => self.rep(k, t, *copy),
             Kind::Jcc(..) if t.flags => self.bad("this jump depends on a secret".into()),
-            Kind::Label(_) | Kind::Loop { .. } | Kind::Jcc(..) | Kind::Jmp(_) | Kind::Ret => {}
+            Kind::Ret => self.wiped(t),
+            Kind::Label(_) | Kind::Loop { .. } | Kind::Jcc(..) | Kind::Jmp(_) => {}
         }
     }
 }
@@ -169,6 +226,10 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
     for x in b.ins.iter().filter(|x| matches!(x.ty, Ty::Int(_))) {
         start.regs[x.reg.0 as usize] = is(&x.name);
     }
+    if b.wipe.is_some() {
+        start.old = std::array::from_fn(|r| !b.ins.iter().any(|x| x.reg.0 as usize == r));
+        start.slots = vec![false; b.stack as usize / 8];
+    }
     let mut seen: Vec<Option<Taint>> = vec![None; b.body.len()];
     let mut todo = vec![(0, start)];
     // Taint only ever grows, so this ends.
@@ -180,7 +241,7 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
         }
         seen[i] = Some(new.clone());
         let kind = &b.body[i].kind;
-        Walk { callees, line: 0, errs: vec![] }.item(&at[i], &mut new, kind);
+        Walk { b, callees, line: 0, errs: vec![] }.item(&at[i], &mut new, kind);
         if let Kind::Jcc(_, l) | Kind::Jmp(l) = kind {
             todo.push((target(b, l).unwrap(), new.clone()));
         }
@@ -189,7 +250,7 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
         }
     }
     // Once more over the settled facts, so that each problem is reported once.
-    let mut w = Walk { callees, line: 0, errs: vec![] };
+    let mut w = Walk { b, callees, line: 0, errs: vec![] };
     for (i, it) in b.body.iter().enumerate() {
         w.line = it.line;
         if let Some(mut t) = seen[i].clone() {
