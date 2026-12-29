@@ -76,7 +76,7 @@ fn byte_len(r: &Region, ints: &[(String, u64)]) -> Option<usize> {
 /// `None` if some `need` is false or undefined.
 pub fn allowed(b: &Block, rs: &[Region], i: &Input) -> Option<()> {
     let ints = |n: &str| i.ints.iter().find(|x| x.0 == n).map(|x| x.1);
-    let w = World { b, regions: rs, ints: &ints, reg: &|_| None, now: &i.mem, entry: &i.mem };
+    let w = World { b, regions: rs, ints: &ints, reg: &|_| None, now: &i.mem, entry: &i.mem, seqs: &Default::default() };
     b.need.iter().all(|c| w.truth(&c.e) == Ok(true)).then_some(())
 }
 
@@ -121,7 +121,8 @@ pub fn small_inputs(b: &Block) -> Vec<Input> {
     let mut out = vec![];
     for p in picks {
         let ints: Vec<(String, u64)> = names.iter().zip(&p).map(|(n, v)| (n.0.to_string(), low(*v, n.1))).collect();
-        for style in 0..3 {
+        // Without numbers among the inputs, only the contents of memory can differ.
+        for style in 0..if k == 0 { 60 } else { 3 } {
             let Some(mem) = fill(&rs, &ints, &mut rng, style) else { continue };
             let i = Input { ints: ints.clone(), mem };
             if !out.contains(&i) && allowed(b, &rs, &i).is_some() {
@@ -142,7 +143,8 @@ fn turning_points(b: &Block) -> Vec<u64> {
     fn go(e: &Expr, out: &mut Vec<u64>) {
         match e {
             Expr::Num(n) => out.extend([n.wrapping_sub(1), *n, n.wrapping_add(1)]),
-            Expr::Max | Expr::Name(_) | Expr::Reg(_) => {}
+            Expr::Max | Expr::Name(_) | Expr::Reg(_) | Expr::Wide { .. } => {}
+            Expr::If(c, a, b) => [c, a, b].iter().for_each(|x| go(x, out)),
             Expr::Elem { ix: a, .. } | Expr::Not(a) => go(a, out),
             Expr::Bin(_, a, c) | Expr::Implies(a, c) => [a, c].iter().for_each(|x| go(x, out)),
             Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().for_each(|x| go(x, out)),
@@ -151,6 +153,7 @@ fn turning_points(b: &Block) -> Vec<u64> {
     let mut out = vec![];
     let lines = b.defs.iter().map(|d| &d.1).chain(&b.need).chain(&b.give);
     lines.for_each(|c| go(&c.e, &mut out));
+    b.seqs.iter().for_each(|q| [&q.first, &q.step, &q.end].iter().for_each(|e| go(e, &mut out)));
     out.sort();
     out.dedup();
     out
@@ -201,10 +204,16 @@ pub fn run(b: &Block, flow: &Flow, input: &Input) -> Option<Result<Done, Box<Fai
 
 /// Without `proofs`, `inv` and `dec` lines are skipped: they help the proof and promise nothing to a caller.
 pub fn run_with(b: &Block, flow: &Flow, input: &Input, proofs: bool) -> Option<Result<Done, Box<Fail>>> {
-    run_traced(b, flow, input, proofs, None)
+    launch(b, flow, input, proofs, None, &Seqs::default())
 }
-
+/// `run_with` for many runs on one input under one header: `seqs` keeps what they all compute.
+pub fn run_again(b: &Block, flow: &Flow, input: &Input, seqs: &Seqs) -> Option<Result<Done, Box<Fail>>> {
+    launch(b, flow, input, false, None, seqs)
+}
 pub fn run_traced(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Option<&mut Vec<Step>>) -> Option<Result<Done, Box<Fail>>> {
+    launch(b, flow, input, proofs, trace, &Seqs::default())
+}
+fn launch(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Option<&mut Vec<Step>>, seqs: &Seqs) -> Option<Result<Done, Box<Fail>>> {
     let mut rng = Rng(input.mem.iter().map(|m| m.len() as u64).sum());
     let mut start = [V::Int(0); 16].map(|_| V::Int(rng.next()));
     let (mut p, mut n) = (0, 0);
@@ -222,7 +231,7 @@ pub fn run_traced(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Op
         }
     }
     let mut fuel = 20_000 + 64 * input.mem.iter().map(|m| m.len()).sum::<usize>();
-    enter(b, flow, input, start, proofs, &mut fuel, trace)
+    enter(b, flow, input, start, proofs, &mut fuel, trace, seqs)
 }
 
 /// Run `b` from these registers. Calls share the step budget of their caller.
@@ -234,6 +243,7 @@ fn enter(
     proofs: bool,
     fuel: &mut usize,
     mut trace: Option<&mut Vec<Step>>,
+    seqs: &Seqs,
 ) -> Option<Result<Done, Box<Fail>>> {
     let rs = regions(b);
     let mut m = Machine { regs: start, mem: input.mem.clone(), flags: Flags::default(), stack: vec![], skipped: false };
@@ -274,7 +284,7 @@ fn enter(
                 let when = if active.iter().any(|a| a.0 == i) { "after a pass through the loop" } else { "when the loop is first reached" };
                 let ints = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
                 let reg = |r: Reg| m.int(r);
-                let w = World { b, regions: &rs, ints: &ints, reg: &reg, now: &m.mem, entry: &input.mem };
+                let w = World { b, regions: &rs, ints: &ints, reg: &reg, now: &m.mem, entry: &input.mem, seqs };
                 for c in inv {
                     match w.truth(&c.e) {
                         Ok(true) => {}
@@ -303,7 +313,7 @@ fn enter(
                 let outs: Option<Vec<_>> = b.outs.iter().map(|o| Some((o.name.clone(), m.int(o.reg)?))).collect();
                 let outs = outs?;
                 let ints = |n: &str| input.ints.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
-                let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &m.mem, entry: &input.mem };
+                let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &m.mem, entry: &input.mem, seqs };
                 let mut skipped = m.skipped;
                 for c in &b.give {
                     match w.truth(&c.e) {
@@ -431,7 +441,7 @@ impl Machine {
         let input = Input { ints, mem };
         let mut skipped = false;
         let get = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
-        let w = World { b: c, regions: &rs, ints: &get, reg: &|_| None, now: &input.mem, entry: &input.mem };
+        let w = World { b: c, regions: &rs, ints: &get, reg: &|_| None, now: &input.mem, entry: &input.mem, seqs: &Default::default() };
         for l in &c.need {
             match w.truth(&l.e) {
                 Ok(true) => {}
@@ -450,7 +460,7 @@ impl Machine {
         let whole = |code| inner(Box::new(Fail { code, line: c.line, regs: self.regs, access: None, l0: false, place: None, callee: None }));
         // A body that cannot run, or does not end, is the callee's fault and not ours.
         let Some(its) = &callee.flow else { return whole("E-CALL") };
-        let d = match enter(c, its, &input, start, false, fuel, None) {
+        let d = match enter(c, its, &input, start, false, fuel, None, &Seqs::default()) {
             Some(Ok(d)) => d,
             Some(Err(f)) => return inner(f),
             None => return whole("E-DEC"),

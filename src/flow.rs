@@ -385,6 +385,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
             errs.push(Diag::new("E-CLOBBER", b.clobber_line, m));
         }
     }
+    errs.extend(crate::secret::check(b, &rs, callees, &at));
     if !errs.is_empty() {
         return Err(errs);
     }

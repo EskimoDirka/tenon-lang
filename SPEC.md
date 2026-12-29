@@ -65,7 +65,7 @@ loop @next
 }
 ```
 
-Header lines come in this order. `in`, `out`, `def`, `need`, `give`, `loose` may repeat or be absent; `clobber`, `stack` and at least one `give` are required.
+Header lines come in this order. `in`, `out`, `def`, `need`, `seq`, `give`, `loose`, `secret` may repeat or be absent; `clobber`, `stack` and at least one `give` are required.
 
 | Line | Meaning |
 |---|---|
@@ -75,8 +75,10 @@ Header lines come in this order. `in`, `out`, `def`, `need`, `give`, `loose` may
 | `stack N` | Exactly the most bytes used below the entry `rsp`: 8 for each value pushed, and for each call 8 plus the callee's `stack`. |
 | `def name = EXPR` | Shorthand usable in contract lines. Memory inside a `def` means memory on entry. It may use `in` names and earlier `def` names. |
 | `need EXPR` | Must be true on entry. The caller proves it. |
+| `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | Names the sequence of numbers `s[0]` to `s[END]` for contract lines (section 6). |
 | `give EXPR` | True at every `ret`. This block proves it. |
 | `loose NAME` or `loose NAME[a..b]` | This output is deliberately not fixed by the contract: an `out`, a `&mut` region, or its elements `a` to `b - 1`. The range may use entry and `out` names and `def`s, not `REGION[...]`. Needs approval (section 9). |
+| `secret NAME` | The value of this `in` name, or for a region its contents, must not show in the running time (section 7). |
 
 The body holds one instruction or label per line. The last instruction is `ret` or `jmp`. Unreachable code and unused labels are errors.
 
@@ -160,18 +162,24 @@ These 41 are all there are; anything else is `E-INSTR`. Destination first. At mo
 ## 6. Contract expressions
 
 ```text
-EXPR  = forall x in A..B: EXPR | OR [=> EXPR]        forall covers A <= x < B and runs to the end of the line
-OR    = AND {|| AND}      AND = CMP {&& CMP}      CMP = ! CMP | SUM [== != < <= > >= SUM]
-SUM   = MUL {+ - MUL}     MUL = ATOM {* ATOM}     ATOM = number | MAX | name | register | REGION[SUM] | old REGION[SUM] | ( EXPR )
+EXPR  = forall x in A..B: EXPR | if OR then EXPR else EXPR | OR [=> EXPR]        forall covers A <= x < B
+OR    = AND {|| AND}      AND = CMP {&& CMP}      CMP = ! CMP | BITS [== != < <= > >= BITS]
+BITS  = SUM {& SUM} | SUM {"|" SUM} | SUM {^ SUM} | SUM {>> SUM}
+SUM   = MUL {+ - MUL}     MUL = ATOM {* ATOM}
+ATOM  = number | MAX | name | register | REGION[BITS] | old REGION[BITS] | REGION[NUM..NUM] | SEQUENCE[BITS] | ( EXPR )
 ```
 
 - All values are unsigned 64-bit. Smaller values are zero-extended. `MAX` is 2^64 - 1.
 - `dst[i]` is element `i` now (at `ret` in a `give`). `old dst[i]` is element `i` on entry. `old` on a read-only region is an error; it cannot change.
 - **Contracts may not overflow.** `+`, `-`, `*` must not wrap, and an index must be in range, for every input. Otherwise `C-UNDEF`. The right side of `=>` and `&&` is judged assuming the left side; the right side of `||` assuming the left is false; a `forall` body assuming its range. So `n > 0 && buf[n - 1] == 0` is fine and `buf[n - 1] == 0` alone is not.
 - Each `need`, `give` and `inv` line may rely on the lines of its kind above it, and `give` on `need`. Put `give r <= n` before `give forall i in 0..r: ...`.
-- `forall` may only start a line, or follow `=>` or another `forall ..:`. It cannot sit under `!`, `&&`, `||` or in a `def`.
+- `forall` may only start a line, or follow `=>` or another `forall ..:`. It cannot sit under `!`, `&&`, `||`, in an `if` or in a `def`. `forall` and `if` run to the end of the line, so inside another expression they stand in brackets.
 - `old` is allowed only in `give`, `inv` and `dec`.
 - Register names are allowed only in `inv` and `dec`, and only when the register holds a known integer.
+- **Bits.** `&`, `|`, `^` bind weaker than `+` and stronger than `==`. Two different ones, or one and `>>`, need brackets. `a >> b` needs `b < 64`. There is no `<<` and no `~`: write `x * 8` and `x ^ MAX`.
+- **Choice.** `if C then A else B`: both are numbers, or both true or false. Each side is judged assuming that it is chosen.
+- **Wide numbers.** `a[0..4]` is elements 0 to 3 of a `u64` region as one 256-bit number, element 0 lowest. The bounds are written out, 2 to 32 elements. Wide numbers take `+`, `-`, comparisons, `if` and `def`, also together with ordinary ones. `+` never overflows here, since the result is as long as it needs to be; `-` must not go below zero.
+- **Sequences** say what a loop computes. `seq crc[0] = 0xffffffff, crc[k + 1] = STEP, k < 8 * n` defines `crc[0]` to `crc[8 * n]`; any other index is `C-UNDEF`. FIRST and END use entry values, `def`s and earlier sequences. STEP may also use `k` and the element before, `crc[k]`, but no other element of its own. Memory in them means memory on entry. STEP must be defined for every `k < END` **whatever number `crc[k]` is**, so bound a sum in the step itself: `(s[k] & 0xffffffff) + d[k]`. Use a sequence in `give`, `inv` and `dec`: `inv rax == crc[8 * rcx]`. The solver looks at an element and up to 8 steps before it, so one pass of a loop may take 8 steps. It does no induction: what holds for all elements must be stated and proved in an `inv`.
 
 ## 7. What gets checked
 
@@ -209,6 +217,8 @@ Every block gets a level. A level is granted only when every obligation below it
    ```
 
    The tool confirms these facts (`"stands":true`); that they are *wrong for the task* is the challenger's claim, stated in `--why`. A confirmed challenge is logged, and the block reports `C-CHALLENGED` and stays below L2 until its header changes or an agent who neither wrote the block nor raised the challenge dismisses it.
+
+**Secrets.** Where a header says `secret NAME`, nothing computed from it may decide a jump, an address, or an argument that a callee does not call `secret` too; otherwise `E-SECRET`, and the block gets no level. Use `cmov`, masks and `adc`/`sbb` in place of jumps. The check follows whole registers and whole regions: a region that got one secret byte is secret from then on, and so is everything that a callee returns or writes after it got a secret. `xor r, r` clears. That the instructions of section 4 take the same time for all values is assumed, and listed as `timing-independent-of-values`. Intel's guidance promises it for the instructions on its list, on Core CPUs from Ice Lake on only with the mode DOITM switched on, which the operating system does. Speculation and power use are not covered, and neither is what stays behind in registers and below the stack pointer after `ret`.
 
 Checks 1 to 4 cannot tell that a strong contract asks for the wrong thing. Only check 5 and task examples address that.
 
@@ -300,6 +310,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-CLOBBER` `E-STACK` `E-OUT` | header does not match what the body does, or `push` and `pop` do not pair up | save the register, or propose a header change |
 | `E-FLOW` | jump breaks section 5 | use `loop` for backward jumps |
 | `E-INV` | `inv` false on entry or after a pass | the report says which |
+| `E-SECRET` | a jump, address or call argument depends on a `secret` | compute both results and choose with `cmov` |
 | `E-DEC` | measure does not shrink | fix the step or the measure |
 | `E-CALL` | callee requirement not met, no such block, or recursion | check sizes before the call |
 | `E-GIVE` | contract not met at a `ret` | fix code, or strengthen `inv` |
@@ -380,6 +391,39 @@ block read_msg
 }
 ```
 
+**Accepted, L2.** A contract with a sequence and bit operations: the CRC-32 of zlib and PNG, one bit at a time. `d[k >> 3] >> (k & 7)` brings bit `k` of the message to the bottom.
+
+```text
+block crc32
+  in rdi = d: &[u8; n]
+  in rsi = n: u64
+  out rax = r: u64
+  clobber rcx, rdx, flags
+  stack 0
+  seq crc[0] = 0xffffffff, crc[k + 1] = (crc[k] >> 1) ^ ((crc[k] ^ (d[k >> 3] >> (k & 7))) & 1) * 0xedb88320, k < 8 * n
+  give r == crc[8 * n] ^ 0xffffffff
+```
+
+**Accepted, L2.** 256-bit addition modulo `m`, with `a` and `b` secret.
+
+```text
+block mod_add256
+  in rdi = r: &mut [u64; 4]
+  in rsi = a: &[u64; 4]
+  in rdx = b: &[u64; 4]
+  in rcx = m: &[u64; 4]
+  clobber rax, r8, r9, r10, r11, flags
+  stack 32
+  def s = a[0..4] + b[0..4]
+  need a[0..4] < m[0..4]
+  need b[0..4] < m[0..4]
+  give r[0..4] == (if s >= m[0..4] then s - m[0..4] else s)
+  secret a
+  secret b
+```
+
+Both bodies are in `tests/programs/`.
+
 **Rejected, `E-BOUNDS`.** `copy`, but `jbe` runs the loop once too often. Smallest failing input: `n` = 1; the second pass reads `src[1]`, and would then write `dst[1]`. With `inv rcx < n` instead, the same bug is reported as `E-INV`.
 
 ```tenon
@@ -444,4 +488,4 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory, linked structures, allocation and ownership transfer (so no allocators yet), trusted blocks, hardware access, bit operations in contracts, blocks that run forever, threads, recursion, vector instructions, any timing or side-channel claim, any CPU other than x86-64.
+Pointers stored in memory, linked structures, allocation and ownership transfer (so no allocators yet), trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions, any side-channel claim beyond `secret`, any CPU other than x86-64.

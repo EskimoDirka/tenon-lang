@@ -49,16 +49,20 @@ loop @next
 | `stack N` | bytes used: 8 for each `push`, and 8 plus the callee's `stack` for a `call` |
 | `def name = EXPR` | shorthand for contract lines; memory in it means memory on entry |
 | `need EXPR` | true on entry; the caller proves it |
+| `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | a sequence for `inv` and `give`: what a loop computes. STEP may use `k`, `s[k]` and memory on entry, and must be defined whatever number `s[k]` is |
 | `give EXPR` | true at every `ret`; you prove it. At least one |
+| `secret NAME` | last: this input may not decide a jump or an address, else `E-SECRET` |
 
 **The contract must fix one result for each input:** every `out` and every element of every `&mut` region, in every case. State also what stays the same: `give forall i in n..cap: d[i] == old d[i]`. Else `C-WEAK`.
 
 ## Expressions
 
 - `forall x in A..B: EXPR` covers `A <= x < B`. It starts a line or follows `=>` or another `forall ..:`, never `&&`, `||` or `!`.
-- Operators `=> || && ! == != < <= > >= + - *`, constant `MAX` = 2^64 - 1, element `d[i]` now, `old d[i]` on entry. `old` works only on `&mut` regions.
+- Operators `=> || && ! == != < <= > >= & | ^ >> + - *` (brackets between different bit operators) and `(if C then A else B)`, constant `MAX` = 2^64 - 1, element `d[i]` now, `old d[i]` on entry. `old` works only on `&mut` regions.
 - All values are unsigned 64-bit. **Nothing may wrap or index outside a region, for any input,** else `C-UNDEF`. The left side of `=>` and `&&` protects the right side, and each line may rely on those above it. So write `n > 0 && d[n - 1] == 0`, and `give r <= n` before `forall i in 0..r: ...`.
 - A region is at most 2^56 bytes, so its length plus 1 never wraps and an index is never `MAX`.
+- `a[0..4]` on `u64` elements is one 256-bit number, element 0 lowest. It takes `+`, `-`, comparisons and `if`.
+- Example: `seq x[0] = 0, x[k + 1] = x[k] ^ d[k], k < n`, then `inv rax == x[rcx]` and `give r == x[n]`.
 - Register names are allowed only in `inv` and `dec`, for registers that hold a number.
 
 ## Body
@@ -113,6 +117,7 @@ loop @next
 | `E-CLOBBER` `E-STACK` | make the header match the body |
 | `E-CALL` | check sizes before the call |
 | `E-UNKNOWN` | the solver ran out: simplify, or add an `inv` |
+| `E-SECRET` | compute both results and choose with `cmov` |
 | `C-WEAK` | see the two results it shows; add the missing `give`. If it found none, state the rule with entry values, `old d[i]` |
 | `C-UNDEF` | put the condition before `=>` or `&&` |
 

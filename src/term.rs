@@ -32,6 +32,10 @@ pub enum N {
     Not(T),
     Conj(T, T),
     Disj(T, T),
+    /// The first moved right by the second, which may be any number.
+    Lshr(T, T),
+    /// Element of a contract's sequence: its number in the table of definitions, and the index.
+    Seq(u32, T),
     /// Bits hi..=lo.
     Ext(u8, u8, T),
     /// First operand is the high part.
@@ -53,6 +57,16 @@ struct Arena {
     nodes: Vec<N>,
     ids: HashMap<N, T>,
     vars: u32,
+    seqs: Vec<SeqDef>,
+    /// What stands for the index and the element before in every `SeqDef::step`.
+    holes: Option<(T, T)>,
+}
+/// `s[0] == first`, and `s[k + 1] == step` for every `k < end`, where `step` speaks of `k` and `s[k]`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SeqDef {
+    pub first: T,
+    pub step: T,
+    pub end: T,
 }
 thread_local!(static A: RefCell<Arena> = RefCell::default());
 
@@ -77,6 +91,37 @@ fn next_var() -> u32 {
 }
 pub fn var(w: u8) -> T {
     mk(N::Var(w, next_var()))
+}
+/// The terms for the index and for the element before it, in the step of any sequence.
+pub fn seq_holes() -> (T, T) {
+    if let Some(h) = A.with(|a| a.borrow().holes) {
+        return h;
+    }
+    let h = (var(64), var(64));
+    A.with(|a| a.borrow_mut().holes = Some(h));
+    h
+}
+/// Equal definitions are one sequence, so what is known of one is known of the other.
+pub fn seq(d: SeqDef, i: T) -> T {
+    assert!([d.first, d.step, d.end, i].iter().all(|t| width(*t) == 64));
+    let k = A.with(|a| {
+        let seqs = &mut a.borrow_mut().seqs;
+        seqs.iter().position(|x| *x == d).unwrap_or_else(|| {
+            seqs.push(d);
+            seqs.len() - 1
+        })
+    });
+    mk(N::Seq(k as u32, i))
+}
+/// What the definition says about one element, for `Seq` terms.
+pub fn unfold(t: T) -> T {
+    let N::Seq(k, i) = node(t) else { panic!("not an element of a sequence") };
+    let d = A.with(|a| a.borrow().seqs[k as usize]);
+    let (index, before) = seq_holes();
+    let p = add(i, b64(u64::MAX));
+    let step = subst(d.step, &mut HashMap::from([(index, p), (before, mk(N::Seq(k, p)))]));
+    let zero = eq(i, b64(0));
+    conj(implies(zero, eq(t, d.first)), implies(conj(not(zero), ule(i, d.end)), eq(t, step)))
 }
 pub fn arr_var() -> T {
     mk(N::ArrVar(next_var()))
@@ -105,6 +150,13 @@ pub fn as_const(t: T) -> Option<u64> {
         None
     }
 }
+/// Is this true or false, and not a number?
+pub fn is_truth(t: T) -> bool {
+    match node(t) {
+        N::Bool(_) | N::Not(_) | N::Conj(..) | N::Disj(..) | N::Eq(..) | N::Ult(..) | N::MulOk(..) | N::SmulOk(..) => true,
+        _ => false,
+    }
+}
 pub fn as_bool(t: T) -> Option<bool> {
     if let N::Bool(b) = node(t) {
         Some(b)
@@ -118,7 +170,8 @@ pub fn width(t: T) -> u8 {
     match node(t) {
         N::Bv(w, _) | N::Var(w, _) | N::Zx(w, _) | N::Sx(w, _) => w,
         N::Add(a, _) | N::Sub(a, _) | N::Mul(a, _) | N::MulHigh(a, _) => width(a),
-        N::And(a, _) | N::Or(a, _) | N::Xor(a, _) | N::Ite(_, a, _) => width(a),
+        N::And(a, _) | N::Or(a, _) | N::Xor(a, _) | N::Lshr(a, _) | N::Ite(_, a, _) => width(a),
+        N::Seq(..) => 64,
         N::Ext(h, l, _) => h - l + 1,
         N::Cat(a, b) => width(a) + width(b),
         N::Sel(..) => 8,
@@ -333,6 +386,15 @@ pub fn shr(a: T, k: u8) -> T {
         zx(64, ext(63, k, a))
     }
 }
+/// a / 2^b for 64-bit values. Moving by 64 or more gives 0.
+pub fn lshr(a: T, b: T) -> T {
+    assert_eq!(same(a, b), 64);
+    match as_const(b) {
+        Some(k @ 0..=63) => shr(a, k as u8),
+        Some(_) => b64(0),
+        None => mk(N::Lshr(a, b)),
+    }
+}
 /// Is there a `Splice` under these stores?
 fn spliced(m: T) -> bool {
     match node(m) {
@@ -389,7 +451,8 @@ pub fn kids(n: N) -> Vec<T> {
         N::Or(a, b) | N::MulHigh(a, b) | N::SmulOk(a, b) => vec![a, b],
         N::Add(a, b) | N::Sub(a, b) | N::Mul(a, b) | N::And(a, b) | N::Xor(a, b) => vec![a, b],
         N::MulOk(a, b) | N::Eq(a, b) | N::Ult(a, b) | N::Conj(a, b) => vec![a, b],
-        N::Disj(a, b) | N::Cat(a, b) | N::Sel(a, b) => vec![a, b],
+        N::Disj(a, b) | N::Cat(a, b) | N::Sel(a, b) | N::Lshr(a, b) => vec![a, b],
+        N::Seq(_, i) => vec![i],
     }
 }
 
@@ -408,6 +471,8 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
         N::And(..) => and(k[0], k[1]),
         N::Or(..) => or(k[0], k[1]),
         N::Xor(..) => xor(k[0], k[1]),
+        N::Lshr(..) => lshr(k[0], k[1]),
+        N::Seq(d, _) => mk(N::Seq(d, k[0])),
         N::MulHigh(..) => mul_high(k[0], k[1]),
         N::MulOk(..) => mul_ok(k[0], k[1]),
         N::SmulOk(..) => smul_ok(k[0], k[1]),
@@ -429,10 +494,10 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
     r
 }
 
-/// Does the term depend on memory contents?
+/// Does the term depend on memory contents? An element of a sequence counts as if it does.
 pub fn reads_memory(t: T) -> bool {
     fn go(t: T, seen: &mut std::collections::HashSet<T>) -> bool {
-        seen.insert(t) && (matches!(node(t), N::Sel(..)) || kids(node(t)).into_iter().any(|k| go(k, seen)))
+        seen.insert(t) && (matches!(node(t), N::Sel(..) | N::Seq(..)) || kids(node(t)).into_iter().any(|k| go(k, seen)))
     }
     go(t, &mut Default::default())
 }

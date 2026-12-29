@@ -515,6 +515,30 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Result:** we ran the 30 `ring_read` submissions of D45 again that had been refused by a proof. 15 are now proven, most in 5 to 10 s on four cores. 8 have a real fault in the code or a line that is not always defined. 7 still run out of budget. Writing into a ring is still open.
 - **Rejected:** a larger step budget. It made refusals slower and proved nothing more.
 
+## D53. Contracts can say what checksums, big numbers and parsers compute
+
+- **Why:** a contract without bit operations, sums over a buffer or numbers over 64 bits cannot describe any of the three real routines.
+- **Sums and checksums, options:** (a) recursive functions with proofs by induction, as in Dafny; (b) fixed built-in functions such as `crc32(..)`; (c) a sequence given by its first element and one step.
+- **Choice:** (c), `seq`. The loop of the program does the induction: `inv rax == crc[8 * rcx]` is proved for one pass, which needs a few steps of the definition. (a) needs proofs that agents must guide. (b) puts each algorithm into the trusted part.
+- **To the solver** a sequence is a function that it knows nothing about, plus what the definition says about each element in the question, first 1 and then up to 8 steps back. Leaving steps out can only lose a proof. A sequence always exists, because each element follows from the one before, so a definition cannot contradict anything.
+- **Total steps:** the step must be defined for any element before it. This keeps the check of a definition free of induction. Its price is a mask or an `if` in the step.
+- **Big numbers, options:** (a) 256-bit operations of the solver; (b) lists of 64-bit elements with the carry as `adc` and `sbb` compute it. **Choice:** (b). The question then has the same shape as the code, and 256-bit addition modulo m is proved in under a second. The test runner computes them byte by byte instead, so that one can catch a mistake in the other.
+- **Left out:** `<<`, `~`, division, wide products and "some element", until a routine needs them.
+- **Test of the meaning:** 600 random lines are read by both the solver's translation and the test runner, which must agree on true, false and undefined (`both_readings_agree`).
+
+## D54. `secret` keeps data out of jumps and addresses
+
+- **Options:** (a) no claim; (b) a taint check over registers and regions; (c) a proof over two runs that differ in the secret.
+- **Choice:** (b), as in Jasmin. (a) makes crypto code pointless. (c) accepts more, for a solver question per jump; nothing so far needs it.
+- **Rules:** no way to declare something public again. A block's callees must declare the same. The line is part of the header, so dropping it needs approval.
+- **Assumed, not checked:** that each of our instructions takes the same time for all values. Intel's guidance says that listed instructions do. On Core CPUs from Ice Lake on (and Atom from Gracemont on) this holds only with the mode DOITM switched on, which the operating system decides; older ones behave as if it were on. We read the guidance, not the list itself, so whether all our instructions are on it is still to be checked. The timing of shifts and rotates may depend on a count of zero (Intel's DOITM draft of November 2026); our counts are constants from 1 on.
+
+## D55. Tests run once, and in parallel
+
+- **Why:** the target is under 1 second after an edit, and the checksum took 2.5 s, most of it in test runs and not in the solver.
+- **What changed:** a run that kept all `inv` and `dec` lines is not repeated without them; runs and changed programs are tried in fixed pieces on all cores and put together in order; elements of a sequence are computed once for each input.
+- **Result** (tested, four cores): `crc32` 0.7 to 0.8 s, `parse_u64` 0.6 s, `mod_add256` 0.6 to 0.7 s for a whole check.
+
 ## D60. The speed goal: match or beat Rust on small, critical routines
 
 - **Decided by Ron** on 2026-12-29. The order of priorities stays, so speed never weakens soundness, control, agent success or fast feedback. **His rule:** a speed feature goes in only if tests show that it does not make everyday Tenon harder for agents to write.
@@ -610,6 +634,7 @@ D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/an
 |---|---|
 | Parser, control-flow, register, stack and call-graph checks | `src/syntax.rs`, `src/flow.rs`, `src/calls.rs` |
 | Contract meaning and obligations | `src/contract.rs`, `src/symex.rs` |
+| Secrets | `src/secret.rs` |
 | Verdicts | `src/check.rs` (levels and contract checks) |
 | Approvals, for who may change a header | `src/log.rs`, `src/edit.rs`, `src/keys.rs`, the `ed25519-dalek` crate, the issuer named in `tenon.trust` |
 | Interpreter and input generator, for L1 | `src/interp.rs` |
