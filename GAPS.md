@@ -38,7 +38,10 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | `build` depends on the time Bitwuzla takes, because it has no step budget (D49) | Accepted: it can only refuse |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 6, if real routines hit the limit |
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
-| No allocators or ownership transfer (D13) | 6 |
+| A piece of memory from an allocator is still part of the whole region (D87). A write into a piece after giving it back is safe but not an error in itself; only the contract of the caller can notice. A loop that writes one piece must say in `inv` what stays the same in the others, or call a block for it | Accepted for now: owned pieces when real code needs them. The measure is a caller with five or more pieces |
+| `arena_alloc` and the pool take the heap itself, so a heap with secrets in it cannot be passed to them, and a pointer would count as secret (D87) | When crypto code needs an allocator |
+| No general allocator with blocks of any size that can be given back (D87) | After the first use of the pool |
+| A pool block is taken and given back in 1.3 times the time of the same code in Rust; the arena is equal (D87, a short measurement on one Intel CPU) | With the next speed work |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
 | Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 2.5 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
 | Copies and fills of about 100 to 2000 bytes take up to 2.5 times as long as in Rust, also with 16-byte registers (D73, D84). At 16 KB they are equal on the Intel and the AMD CPU we measured | With 32-byte registers, if they come |
@@ -59,6 +62,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | GitHub picks the CPU of each online run, so one change may be tested on Intel only or AMD only (D14) | Accepted: over many runs both come up, and each log names its CPU |
+| No agent that knows only the reference has written code with `ptr` yet (D87) | 6: a small test, once Ron sets a token limit |
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
 | Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 6: the ring buffer and end-index gaps above, which caused most of the refusals |
 | Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 6, if tokens are compared again: exact counts with `bench/run.py` |
@@ -80,6 +84,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 |---|---|
 | All speeds against Rust were measured on Intel, so limits such as 1024 bytes for `rep` could have been wrong on AMD (D84) | Measured on a Ryzen 5 7600X (`evidence/speed/README.md`). The limit fits |
 | The instruction model was tested on one CPU type (D14) | Online runs on three AMD and four Intel server CPUs, counted in D14. Tests: `tests/hardware.rs`, `tests/vectors.rs`, `tests/rep.rs` |
+| No block could return a pointer or take one back, so no allocator could be written for C (D13) | `ptr REGION` (D87), `programs/alloc.tn`. Tests: `tests/pointers.rs` |
 | Contracts could not describe checksums, running totals, bit operations or numbers over 64 bits | D53. Tests: `real_routines_are_proven`, `both_readings_agree`, `sequences_describe_loops` |
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |

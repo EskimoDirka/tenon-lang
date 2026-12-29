@@ -46,6 +46,26 @@ pub fn regions(b: &Block) -> Vec<Region> {
         .collect()
 }
 
+/// The region that a `ptr` name points into, by number.
+pub fn points_into(rs: &[Region], ty: &Ty) -> Option<usize> {
+    match ty {
+        Ty::Ptr(to) => rs.iter().position(|r| r.name == *to),
+        _ => None,
+    }
+}
+/// Is every `ptr` name among these null or the index of an element? No run can give anything else.
+pub fn pointers_fit(b: &Block, rs: &[Region], vals: &[(String, u64)]) -> bool {
+    let get = |n: &str| vals.iter().find(|x| x.0 == n).map(|x| x.1);
+    b.ins.iter().chain(&b.outs).all(|x| {
+        let (Some(k), Some(v)) = (points_into(rs, &x.ty), get(&x.name)) else { return true };
+        let len = match &rs[k].len {
+            Len::Num(n) => Some(*n),
+            Len::Name(n) => get(n),
+        };
+        v == u64::MAX || len.is_some_and(|n| v < n)
+    })
+}
+
 // ---- static checks ----
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -110,7 +130,7 @@ impl Rs<'_> {
                 if let Some(d) = self.defs.iter().find(|d| d.0 == n) {
                     return Ok(d.1);
                 }
-                if self.b.ins.iter().any(|x| x.name == *n && matches!(x.ty, Ty::Int(_))) {
+                if self.b.ins.iter().any(|x| x.name == *n && x.ty.number().is_some()) {
                     return Ok(Int);
                 }
                 if self.regions.iter().any(|x| x.name == *n) {
@@ -258,7 +278,7 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
             }
             match &x.ty {
                 Ty::Region { .. } if what == "out" => {
-                    return Err(Diag::new("E-PTR", x.line, "a pointer cannot be returned"))
+                    return Err(Diag::new("E-PTR", x.line, "a block cannot return a region; return `ptr REGION`, a pointer into one that it was given"))
                 }
                 Ty::Region { len, .. } => {
                     if x.reg.1 != 64 {
@@ -268,6 +288,14 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
                         if !b.ins.iter().any(|y| y.name == *n && matches!(y.ty, Ty::Int(_))) {
                             return bad(x.line, format!("length `{n}` is not an integer `in` name"));
                         }
+                    }
+                }
+                Ty::Ptr(to) => {
+                    if x.reg.1 != 64 {
+                        return bad(x.line, format!("a pointer needs the 64-bit register {r}"));
+                    }
+                    if !b.ins.iter().any(|y| y.name == *to && matches!(y.ty, Ty::Region { .. })) {
+                        return bad(x.line, format!("`{to}` is not a region of this block"));
                     }
                 }
                 Ty::Int(w) if *w != x.reg.1 => {
@@ -325,8 +353,11 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         }
     }
     for (i, (n, line)) in b.secret.iter().enumerate() {
-        if !b.ins.iter().any(|x| x.name == *n) {
+        let Some(x) = b.ins.iter().find(|x| x.name == *n) else {
             return bad(*line, format!("`{n}` is not an `in` name"));
+        };
+        if matches!(x.ty, Ty::Ptr(_)) {
+            return bad(*line, format!("`{n}` is a pointer, and an address cannot be secret"));
         }
         if b.secret[..i].iter().any(|x| x.0 == *n) {
             return bad(*line, format!("`{n}` is already secret"));
@@ -488,6 +519,11 @@ pub fn len_term(l: &Len, names: &HashMap<String, T>) -> T {
         Len::Num(n) => b64(*n),
         Len::Name(n) => names[n],
     }
+}
+
+/// A `ptr` value as contract lines see it: null, or the index of an element.
+pub fn pointer_fits(p: T, len: T) -> T {
+    disj(eq(p, b64(u64::MAX)), ult(p, len))
 }
 
 impl Cx<'_> {

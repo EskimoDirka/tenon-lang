@@ -4,7 +4,7 @@
 //! everything the loop writes is forgotten, and only the `inv` lines are kept.
 use crate::contract::*;
 use crate::calls::regs_written;
-use crate::flow::{target, Flow, Know};
+use crate::flow::{followed, target, Flow, Know};
 use crate::model::{self, Flags, Op};
 use crate::syntax::*;
 use crate::term::*;
@@ -15,6 +15,8 @@ use std::collections::HashMap;
 pub enum Val {
     Int(T),
     Ptr(usize, T), // region, byte offset
+    /// Null if the condition holds, else a pointer: region, condition, byte offset.
+    Near(usize, T, T),
     /// A vector register.
     Vec(model::Bytes),
 }
@@ -25,6 +27,18 @@ fn junk(r: usize) -> Val {
     } else {
         Val::Vec(std::array::from_fn(|_| var(8)))
     }
+}
+/// The pointer that contract lines call `p`: null, or element `p` of a region that starts at byte `from` of region `k`.
+fn near(k: usize, p: T, elem: u8, from: T) -> Val {
+    Val::Near(k, eq(p, b64(u64::MAX)), add(from, elem_off(p, elem)))
+}
+/// Does this offset lead to the first byte of an element?
+fn at_element(off: T, bytes: T, elem: u8) -> T {
+    conj(eq(and(off, b64(elem as u64 - 1)), b64(0)), ult(off, bytes))
+}
+/// The inverse of `near`, for a pointer that is null or passes `at_element`.
+fn element(null: T, off: T, elem: u8) -> T {
+    ite(null, b64(u64::MAX), shr(off, elem.trailing_zeros() as u8))
 }
 #[derive(Clone)]
 pub struct Fact {
@@ -80,9 +94,16 @@ pub fn entry(b: &Block) -> Entry {
     let mut regs = std::array::from_fn(junk);
     let mut names = HashMap::new();
     let mut nth = 0;
+    let mut pointers = vec![];
     for x in &b.ins {
         let r = &mut regs[x.reg.0 as usize];
         match (&x.ty, *r) {
+            (Ty::Ptr(_), _) => {
+                let (k, v) = (points_into(&rs, &x.ty).expect("`resolve` finds the region"), var(64));
+                names.insert(x.name.clone(), v);
+                *r = near(k, v, rs[k].elem, b64(0));
+                pointers.push((k, v));
+            }
             (Ty::Int(w), Val::Int(v)) => {
                 names.insert(x.name.clone(), zx(64, ext(w - 1, 0, v)));
             }
@@ -99,6 +120,7 @@ pub fn entry(b: &Block) -> Entry {
         .iter()
         .map(|r| Fact::new(Formula::plain(ule(len_term(&r.len, &names), b64(model::MAX_REGION / r.elem as u64)))))
         .collect();
+    facts.extend(pointers.into_iter().map(|(k, v)| Fact::new(Formula::plain(pointer_fits(v, len_term(&rs[k].len, &names))))));
     let mut defined = vec![];
     for c in &b.need {
         let cx = Cx { b, regions: &rs, names: &names, reg: &|_| unreachable!(), now: &mem, entry: &mem, view: &[] };
@@ -203,6 +225,25 @@ impl Exec<'_> {
             _ => panic!("not a vector register"),
         }
     }
+    /// Region and offset of a pointer that has been shown not to be null, or never could be.
+    fn at(&self, st: &State, r: u8) -> (usize, T) {
+        match st.regs[r as usize] {
+            Val::Ptr(p, off) | Val::Near(p, _, off) => (p, off),
+            _ => panic!("flow analysis let a number be an address"),
+        }
+    }
+    /// Require that no pointer this line follows is null, then rely on that.
+    fn not_null(&mut self, i: usize, st: &mut State) {
+        let it = &self.b.body[i];
+        for r in followed(&self.flow.at[i], &it.kind, &self.flow.callees) {
+            let Val::Near(p, null, _) = st.regs[r as usize] else { panic!("flow analysis and this walk disagree about a pointer") };
+            let n = reg_name((r, 64));
+            let m = format!("{n} can be null here; first `test {n}, {n}` and jump away with `je`, or prove from the contract that `{}` has room", self.e.regions[p].name);
+            let goal = Formula::plain(not(null));
+            self.ob(st, true, Diag::new("E-NULL", it.line, m), goal.clone(), &[]);
+            st.facts.push(Fact::new(goal));
+        }
+    }
     fn show(&self, st: &State, regs: &[Reg]) -> Vec<(String, T)> {
         let known = regs.iter().filter(|r| matches!(st.regs[r.0 as usize], Val::Int(_)));
         known.map(|r| (reg_name(*r), zx(64, self.int(st, *r)))).collect()
@@ -214,7 +255,7 @@ impl Exec<'_> {
 
     /// Resolve an address, require it to be in bounds, then rely on that.
     fn access(&mut self, st: &mut State, m: &Mem, line: usize) -> (usize, T) {
-        let Val::Ptr(r, base) = st.regs[m.base as usize] else { panic!("flow analysis let a number be an address") };
+        let (r, base) = self.at(st, m.base);
         let index = m.index.map(|(i, s)| (self.int(st, (i, 64)), s));
         let off = model::address(base, index, m.disp);
         let goal = Formula::plain(model::in_bounds(off, m.size, self.e.bytes[r]));
@@ -257,6 +298,7 @@ impl Exec<'_> {
             if self.watch == Some(i) {
                 self.seen.push(st.clone());
             }
+            self.not_null(i, &mut st);
             match &b.body[i].kind {
                 Kind::Label(_) => {}
                 Kind::Jmp(l) => {
@@ -297,14 +339,30 @@ impl Exec<'_> {
 
     fn ins(&mut self, st: &mut State, x: &Ins, line: usize) {
         let w = x.width();
+        if let (Op::Test, Opnd::Reg((r, 64)), true) = (x.op, x.dst, x.dst == x.src) {
+            if let Val::Near(_, null, _) = st.regs[r as usize] {
+                // Regions leave out address 0, so only null is 0. The other flags depend on the address.
+                st.flags = Flags { zf: Some(null), ..Flags::default() };
+                return;
+            }
+        }
+        if let (Op::Sub, Opnd::Reg((d, 64)), Opnd::Reg((s, 64))) = (x.op, x.dst, x.src) {
+            if let (Val::Ptr(..) | Val::Near(..), Val::Ptr(..) | Val::Near(..)) = (st.regs[d as usize], st.regs[s as usize]) {
+                let ((p, a), (q, b)) = (self.at(st, d), self.at(st, s));
+                assert_eq!(p, q, "flow analysis let pointers into two regions be subtracted");
+                st.regs[d as usize] = Val::Int(sub(a, b));
+                st.flags = Flags::default();
+                return;
+            }
+        }
         // Pointer results: copy, or offset by a number.
         if let (Opnd::Reg((d, 64)), true) = (x.dst, x.op.writes_dst()) {
             match (x.op, x.src, st.regs[d as usize]) {
-                (Op::Mov, Opnd::Reg((s, 64)), _) if matches!(st.regs[s as usize], Val::Ptr(..)) => {
+                (Op::Mov, Opnd::Reg((s, 64)), _) if matches!(st.regs[s as usize], Val::Ptr(..) | Val::Near(..)) => {
                     st.regs[d as usize] = st.regs[s as usize];
                     return;
                 }
-                (Op::Add | Op::Sub, _, Val::Ptr(r, off)) => {
+                (Op::Add | Op::Sub, _, Val::Ptr(r, off) | Val::Near(r, _, off)) => {
                     let v = self.read(st, &x.src, 64, line);
                     st.regs[d as usize] = Val::Ptr(r, if x.op == Op::Add { add(off, v) } else { sub(off, v) });
                     st.flags = Flags::default();
@@ -314,7 +372,7 @@ impl Exec<'_> {
                     let index = m.index.map(|(i, s)| (self.int(st, (i, 64)), s));
                     let at = |base| model::address(base, index, m.disp);
                     st.regs[d as usize] = match st.regs[m.base as usize] {
-                        Val::Ptr(r, off) => Val::Ptr(r, at(off)),
+                        Val::Ptr(r, off) | Val::Near(r, _, off) => Val::Ptr(r, at(off)),
                         Val::Int(v) => Val::Int(at(v)),
                         Val::Vec(_) => unreachable!("an address starts with a 64-bit register"),
                     };
@@ -423,7 +481,7 @@ impl Exec<'_> {
         let count = (model::RCX, 64);
         let n = self.int(st, count);
         let mut part = |x: &mut Self, r: u8| {
-            let Val::Ptr(p, off) = st.regs[r as usize] else { panic!("flow analysis let a number be an address") };
+            let (p, off) = x.at(st, r);
             let goal = Formula::plain(model::range_fits(off, n, x.e.bytes[p]));
             let text = format!("the rcx bytes from {} can leave `{}`", reg_name((r, 64)), x.e.regions[p].name);
             x.ob(st, true, Diag::new("E-BOUNDS", line, text), goal.clone(), &[count]);
@@ -461,8 +519,9 @@ impl Exec<'_> {
                 (Ty::Int(_), _) => {
                     names.insert(x.name.clone(), zx(64, self.int(st, x.reg)));
                 }
-                (Ty::Region { .. }, Val::Ptr(r, off)) => at.push((r, off)),
-                (Ty::Region { .. }, _) => panic!("flow analysis let a number be passed as a region"),
+                (Ty::Region { .. }, _) => at.push(self.at(st, x.reg.0)),
+                // Below, once the regions are known.
+                (Ty::Ptr(_), _) => {}
             }
         }
         let show: Vec<Reg> = c.ins.iter().filter(|x| matches!(x.ty, Ty::Int(_))).map(|x| x.reg).collect();
@@ -490,6 +549,21 @@ impl Exec<'_> {
             }
         }
 
+        for x in &c.ins {
+            let Some(k) = points_into(&rs, &x.ty) else { continue };
+            let (null, off) = match st.regs[x.reg.0 as usize] {
+                Val::Near(_, null, off) => (null, off),
+                Val::Ptr(_, off) => (bool(false), off),
+                _ => panic!("flow analysis let a number be passed as a pointer"),
+            };
+            let off = sub(off, parts[k].0);
+            let goal = Formula::plain(disj(null, at_element(off, parts[k].1, rs[k].elem)));
+            let m = format!("`{}` of `{name}` must be null or lead to an element of what `{name}` gets as `{}`", x.name, rs[k].name);
+            self.ob(st, true, bad(m), goal.clone(), &show);
+            st.facts.push(Fact::new(goal));
+            names.insert(x.name.clone(), element(null, off, rs[k].elem));
+        }
+
         let views: Vec<View> = rs
             .iter()
             .zip(&at)
@@ -513,7 +587,14 @@ impl Exec<'_> {
         }
         for o in &c.outs {
             let v = var(64);
-            st.regs[o.reg.0 as usize] = Val::Int(v);
+            st.regs[o.reg.0 as usize] = match points_into(&rs, &o.ty) {
+                // The callee proves this at its `ret`, at L0 and whatever its `give` lines say.
+                Some(k) => {
+                    st.facts.push(Fact::new(Formula::plain(pointer_fits(v, len_term(&rs[k].len, &names)))));
+                    near(at[k].0, v, rs[k].elem, at[k].1)
+                }
+                None => Val::Int(v),
+            };
             names.insert(o.name.clone(), zx(64, low(v, o.reg.1)));
             self.labels.insert(v, format!("{name}.{}@{line}", o.name));
         }
@@ -567,6 +648,7 @@ impl Exec<'_> {
             self.labels.insert(v, format!("{what}@{name}"));
             match k {
                 Know::Ptr(p) => Val::Ptr(p, v),
+                Know::Near(p) => Val::Near(p, eq(var(8), bv(8, 0)), v),
                 Know::Int(_) => Val::Int(v),
             }
         };
@@ -609,6 +691,7 @@ impl Exec<'_> {
             let goal = match (st.regs[r as usize], self.e.regs[r as usize]) {
                 (Val::Int(x), Val::Int(y)) => eq(x, y),
                 (Val::Ptr(p, x), Val::Ptr(q, y)) if p == q => eq(x, y),
+                (Val::Near(p, n, x), Val::Near(q, m, y)) if p == q => conj(eq(x, y), conj(implies(n, m), implies(m, n))),
                 (Val::Vec(x), Val::Vec(y)) => (0..16).fold(bool(true), |all, k| conj(all, eq(x[k], y[k]))),
                 _ => bool(false),
             };
@@ -620,7 +703,21 @@ impl Exec<'_> {
         }
         let mut names = self.e.names.clone();
         for o in &b.outs {
-            names.insert(o.name.clone(), zx(64, self.int(&st, o.reg)));
+            let Some(k) = points_into(&self.e.regions, &o.ty) else {
+                names.insert(o.name.clone(), zx(64, self.int(&st, o.reg)));
+                continue;
+            };
+            let (elem, bytes) = (self.e.regions[k].elem, self.e.bytes[k]);
+            let (null, off, goal) = match st.regs[o.reg.0 as usize] {
+                Val::Int(v) => (bool(true), b64(0), eq(v, b64(0))),
+                Val::Ptr(_, off) => (bool(false), off, at_element(off, bytes, elem)),
+                Val::Near(_, null, off) => (null, off, disj(null, at_element(off, bytes, elem))),
+                Val::Vec(_) => unreachable!("an output is no vector"),
+            };
+            let m = format!("`{}` must be null, which is 0, or lead to an element of `{}` at the `ret` on line {line}", o.name, self.e.regions[k].name);
+            self.ob(&st, true, Diag::new("E-OUT", o.line, m), Formula::plain(goal), &[]);
+            st.facts.push(Fact::new(Formula::plain(goal)));
+            names.insert(o.name.clone(), element(null, off, elem));
         }
         let outs: Vec<Reg> = b.outs.iter().map(|o| o.reg).collect();
         for c in &b.give {

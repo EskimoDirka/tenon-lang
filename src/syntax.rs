@@ -55,6 +55,19 @@ pub enum Len {
 pub enum Ty {
     Int(u8),
     Region { mutable: bool, elem: u8, len: Len },
+    /// `ptr REGION`: null, or the address of an element of that region. In contract lines
+    /// it is a number: the element's index, or `MAX` for null.
+    Ptr(String),
+}
+impl Ty {
+    /// The width of the number that the name stands for in contract lines.
+    pub fn number(&self) -> Option<u8> {
+        match self {
+            Ty::Int(w) => Some(*w),
+            Ty::Ptr(_) => Some(64),
+            Ty::Region { .. } => None,
+        }
+    }
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bind {
@@ -540,6 +553,9 @@ impl Line {
             self.want("]")?;
             return Ok(Ty::Region { mutable, elem: elem / 8, len });
         }
+        if self.eat("ptr") {
+            return Ok(Ty::Ptr(self.name()?));
+        }
         Ok(Ty::Int(self.int_ty()?))
     }
     fn int_ty(&mut self) -> R<u8> {
@@ -549,7 +565,7 @@ impl Line {
             "u16" => Ok(16),
             "u32" => Ok(32),
             "u64" => Ok(64),
-            _ => err(self.no, format!("`{w}` is not a type; use u8 u16 u32 u64, &[T; len] or &mut [T; len]")),
+            _ => err(self.no, format!("`{w}` is not a type; use u8 u16 u32 u64, &[T; len], &mut [T; len] or ptr REGION")),
         }
     }
     fn seq(&mut self) -> R<Seq> {
@@ -1130,6 +1146,7 @@ fn print_bind(k: &str, b: &Bind) -> String {
     let int = |w: u8| format!("u{w}");
     let ty = match &b.ty {
         Ty::Int(w) => int(*w),
+        Ty::Ptr(r) => format!("ptr {r}"),
         Ty::Region { mutable, elem, len } => {
             let len = match len {
                 Len::Num(n) => num(*n),

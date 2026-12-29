@@ -2,7 +2,7 @@
 //! placed against an unmapped page.
 //!
 //! TRUSTED when its results are used as evidence.
-use crate::contract::regions;
+use crate::contract::{points_into, regions};
 use crate::calls::Callees;
 use crate::encode::{image, link};
 use crate::interp::Input;
@@ -135,6 +135,20 @@ pub enum Outcome {
     Signal(i32),
 }
 
+/// An output as contract lines see it. None if it should be a pointer and leads nowhere.
+pub fn output(b: &Block, before: &Regs, after: &Regs, o: &Bind) -> Option<u64> {
+    let v = after.r[o.reg.0 as usize];
+    let rs = regions(b);
+    let Some(k) = points_into(&rs, &o.ty) else { return Some(v & crate::term::mask(o.reg.1)) };
+    let start = before.r[b.ins.iter().find(|x| x.name == rs[k].name)?.reg.0 as usize];
+    let size = rs[k].elem as u64;
+    match v.checked_sub(start) {
+        _ if v == 0 => Some(u64::MAX),
+        Some(off) if off % size == 0 => Some(off / size),
+        _ => None,
+    }
+}
+
 pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
     let code = Map::code(&image(&link(b, callees)));
     let rs = regions(b);
@@ -144,9 +158,9 @@ pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
     let (mut p, mut n) = (0, 0);
     for x in &b.ins {
         let r = &mut regs.r[x.reg.0 as usize];
-        match x.ty {
+        match &x.ty {
             Ty::Int(w) => {
-                *r = *r & !crate::term::mask(w) | input.ints[n].1;
+                *r = *r & !crate::term::mask(*w) | input.ints[n].1;
                 n += 1;
             }
             Ty::Region { .. } => {
@@ -155,6 +169,14 @@ pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
                     mem[p].protect();
                 }
                 p += 1;
+            }
+            Ty::Ptr(_) => {
+                let k = points_into(&rs, &x.ty).expect("`resolve` finds the region");
+                *r = match input.ints[n].1 {
+                    u64::MAX => 0,
+                    i => mem[k].addr() + i * rs[k].elem as u64,
+                };
+                n += 1;
             }
         }
     }

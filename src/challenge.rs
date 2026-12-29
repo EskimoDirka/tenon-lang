@@ -50,10 +50,13 @@ pub fn read_input(b: &Block, args: &[&str]) -> Result<Input, String> {
     let get = |n: &str| given.iter().find(|g| g.0 == n).map(|g| g.1);
     let mut ints = vec![];
     for x in &b.ins {
-        if let Ty::Int(w) = x.ty {
+        if let Some(w) = x.ty.number() {
             let v = get(&x.name).ok_or(format!("give a value for `{}`", x.name))?;
             ints.push((x.name.clone(), number(v, w)?));
         }
+    }
+    if !pointers_fit(b, &regions(b), &ints) {
+        return Err("a `ptr` input is the index of an element of its region, or 0xffffffffffffffff for null".into());
     }
     let mut mem = vec![];
     for r in &regions(b) {
@@ -119,6 +122,10 @@ pub fn confirm(b: &Block, all: &[Block], input: &[&str], a: &Attack, sv: &mut So
             let mut outs = vec![];
             for o in &b.outs {
                 outs.push((o.name.clone(), number(get(&o.name)?, o.reg.1)?));
+            }
+            let all: Vec<_> = i.ints.iter().chain(&outs).cloned().collect();
+            if !pointers_fit(b, &rs, &all) {
+                return Ok(Err("no code can give this result: a `ptr` is the index of an element of its region, or 0xffffffffffffffff for null".into()));
             }
             let mut mem = i.mem.clone();
             for (r, m) in rs.iter().zip(&mut mem).filter(|x| x.0.mutable && !x.1.is_empty()) {

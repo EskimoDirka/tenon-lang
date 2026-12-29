@@ -7,7 +7,7 @@
 //! relies on it.
 use crate::calls::Callees;
 use crate::contract::Region;
-use crate::flow::{target, Kinds, Know};
+use crate::flow::{target, Kinds};
 use crate::model::{Op, ALL_FLAGS, ALL_REGS, RAX, RCX, RDI, RDX, RSI};
 use crate::syntax::*;
 use crate::Diag;
@@ -45,10 +45,7 @@ impl Walk<'_> {
         if let Some(r) = regs.into_iter().flatten().find(|r| t.regs[*r as usize]) {
             self.bad(format!("this address depends on a secret, through {}", reg_name((r, 64))));
         }
-        match k.regs[m.base as usize] {
-            Know::Ptr(p) => Some(p),
-            _ => None,
-        }
+        k.regs[m.base as usize].region()
     }
     fn read(&mut self, k: &Kinds, t: &Taint, o: &Opnd) -> bool {
         match o {
@@ -101,7 +98,7 @@ impl Walk<'_> {
         for x in &c.b.ins {
             let r = x.reg.0 as usize;
             let mut hot = t.regs[r];
-            if let (Ty::Region { mutable, .. }, Know::Ptr(p)) = (&x.ty, k.regs[r]) {
+            if let (Ty::Region { mutable, .. }, Some(p)) = (&x.ty, k.regs[r].region()) {
                 if hot {
                     self.bad(format!("where `{}` of `{name}` points depends on a secret", x.name));
                 }

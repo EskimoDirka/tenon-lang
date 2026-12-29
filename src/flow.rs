@@ -2,8 +2,8 @@
 //!
 //! TRUSTED.
 use crate::calls::{regs_written, Callees};
-use crate::contract::{regions, regs_in, Region};
-use crate::model::{Op, ALL_REGS, RAX, RCX, RDI, RDX, RSI, RSP};
+use crate::contract::{points_into, regions, regs_in, Region};
+use crate::model::{Op, ALL_REGS, RAX, RCX, RDI, RDX, RSI, RSP, ZF};
 use crate::syntax::*;
 use crate::Diag;
 use std::collections::BTreeSet;
@@ -13,6 +13,48 @@ use std::collections::BTreeSet;
 pub enum Know {
     Int(u8),
     Ptr(usize),
+    /// Null, or a pointer into the region. Using it as an address needs a proof that it is not null.
+    Near(usize),
+}
+impl Know {
+    /// The region it points into, if it is a pointer.
+    pub fn region(self) -> Option<usize> {
+        match self {
+            Know::Ptr(p) | Know::Near(p) => Some(p),
+            Know::Int(_) => None,
+        }
+    }
+}
+/// The registers that this line uses as an address, or to work out one, so they may not be null.
+pub fn followed(k: &Kinds, i: &Kind, callees: &Callees) -> Vec<u8> {
+    let mut out = vec![];
+    let mut mem = |o: &Opnd| if let Opnd::Mem(m) = o { out.push(m.base) };
+    match i {
+        Kind::Ins(x) => {
+            mem(&x.dst);
+            mem(&x.src);
+            if let (Op::Add | Op::Sub, Opnd::Reg((d, 64))) = (x.op, x.dst) {
+                out.push(d);
+                if let Opnd::Reg((s, 64)) = x.src {
+                    out.push(s);
+                }
+            }
+        }
+        Kind::Vector(Vector::Load(_, m) | Vector::Store(m, _)) => out.push(m.base),
+        Kind::Rep { copy } => {
+            out.push(RDI);
+            out.extend(copy.then_some(RSI));
+        }
+        Kind::Call(n) => {
+            let regions = callees.get(n).into_iter().flat_map(|c| &c.b.ins).filter(|x| matches!(x.ty, Ty::Region { .. }));
+            out.extend(regions.map(|x| x.reg.0));
+        }
+        _ => {}
+    }
+    out.retain(|r| matches!(k.regs[*r as usize], Know::Near(_)));
+    out.sort();
+    out.dedup();
+    out
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Kinds {
@@ -129,6 +171,11 @@ impl Step<'_> {
     fn int(&mut self, k: &Kinds, r: Reg) {
         match k.regs[r.0 as usize] {
             _ if r.0 == RSP => self.bad("E-PTR", "rsp cannot be used as an operand".into()),
+            Know::Near(p) => {
+                let n = reg_name((r.0, 64));
+                let m = format!("{n} is a pointer into `{}` or null; to find out which, write `test {n}, {n}`", self.rs[p].name);
+                self.bad("E-PTR", m)
+            }
             Know::Ptr(p) => {
                 let m = format!("{} points into `{}`; it cannot be used as a number", reg_name(r), self.rs[p].name);
                 self.bad("E-PTR", m)
@@ -147,10 +194,10 @@ impl Step<'_> {
     fn mem(&mut self, k: &Kinds, m: &Mem, write: bool) {
         match k.regs[m.base as usize] {
             _ if m.base == RSP => self.bad("E-PTR", "rsp does not point into a region".into()),
-            Know::Ptr(p) if write && !self.rs[p].mutable => {
+            Know::Ptr(p) | Know::Near(p) if write && !self.rs[p].mutable => {
                 self.bad("E-WRITE", format!("`{}` is read-only", self.rs[p].name))
             }
-            Know::Ptr(_) => {}
+            Know::Ptr(_) | Know::Near(_) => {}
             Know::Int(0) => self.bad("E-JUNK", format!("{} holds an unknown value here", reg_name((m.base, 64)))),
             Know::Int(_) => self.bad(
                 "E-PTR",
@@ -171,21 +218,35 @@ impl Step<'_> {
     fn ins(&mut self, k: &mut Kinds, i: &Ins) {
         let ptr = |k: &Kinds, o: &Opnd| match o {
             Opnd::Reg((r, 64)) if *r != RSP => match k.regs[*r as usize] {
-                Know::Ptr(p) => Some(p),
-                _ => None,
+                k => k.region(),
             },
             _ => None,
         };
+        // Is it null? Nothing else about the number shows.
+        if let (Op::Test, Opnd::Reg((r, 64)), true) = (i.op, i.dst, i.dst == i.src) {
+            if matches!(k.regs[r as usize], Know::Near(_)) {
+                k.flags = ZF;
+                return;
+            }
+        }
+        // How far one pointer is from another into the same region.
+        if let (Op::Sub, Some(a), Some(b), Opnd::Reg((d, _))) = (i.op, ptr(k, &i.dst), ptr(k, &i.src), i.dst) {
+            if a == b {
+                k.regs[d as usize] = Know::Int(64);
+                k.flags = 0;
+                return;
+            }
+        }
         let zeroing = i.op == Op::Xor && i.dst == i.src && matches!(i.dst, Opnd::Reg((r, _)) if r != RSP);
-        let mut result = None; // region, when the result is a pointer
+        let mut result = None; // what the result is, when it is a pointer
         if i.op == Op::Mov && matches!(i.dst, Opnd::Reg(_)) && ptr(k, &i.src).is_some() {
-            result = ptr(k, &i.src);
+            result = ptr(k, &i.src).and(if let Opnd::Reg((s, _)) = i.src { Some(k.regs[s as usize]) } else { None });
         } else if matches!(i.op, Op::Add | Op::Sub) && ptr(k, &i.dst).is_some() {
-            result = ptr(k, &i.dst);
+            result = ptr(k, &i.dst).map(Know::Ptr);
             self.read(k, &i.src);
         } else if let (Op::Lea, Opnd::Mem(m)) = (i.op, &i.src) {
             let base = Opnd::Reg((m.base, 64));
-            result = ptr(k, &base);
+            result = ptr(k, &base).map(Know::Ptr);
             if result.is_none() {
                 self.read(k, &base);
             }
@@ -221,7 +282,7 @@ impl Step<'_> {
                 return self.bad("E-PTR", "rsp changes only through push, pop, call and ret".into());
             }
             k.regs[r as usize] = match (result, k.regs[r as usize]) {
-                (Some(p), _) => Know::Ptr(p),
+                (Some(p), _) => p,
                 (_, Know::Int(n)) if w < 32 => Know::Int(n.max(w)),
                 _ if w < 32 => Know::Int(w),
                 _ => Know::Int(64),
@@ -238,24 +299,37 @@ impl Step<'_> {
         let Some(c) = self.callees.get(name) else {
             return self.bad("E-CALL", format!("there is no block `{name}` to call"));
         };
+        // The region of ours that the callee's `ptr` names lead into.
+        let into = |k: &Kinds, x: &Bind| {
+            let Ty::Ptr(to) = &x.ty else { return None };
+            k.regs[c.b.ins.iter().find(|y| y.name == *to)?.reg.0 as usize].region()
+        };
         for x in &c.b.ins {
             let r = reg_name(x.reg);
             match (&x.ty, k.regs[x.reg.0 as usize]) {
                 (Ty::Int(_), _) => self.int(k, x.reg),
-                (Ty::Region { mutable: true, .. }, Know::Ptr(p)) if !self.rs[p].mutable => {
+                (Ty::Ptr(to), at) if at.region().is_some() => {
+                    let home = into(k, x);
+                    if home.is_some() && home != at.region() {
+                        let m = format!("`{name}` takes a pointer into its `{to}` in {r}, but this one leads into another region");
+                        self.bad("E-PTR", m)
+                    }
+                }
+                (Ty::Region { mutable: true, .. }, Know::Ptr(p) | Know::Near(p)) if !self.rs[p].mutable => {
                     let m = format!("`{name}` writes to `{}`, but `{}` in {r} is read-only", x.name, self.rs[p].name);
                     self.bad("E-WRITE", m)
                 }
-                (_, Know::Ptr(_)) => {}
+                (_, Know::Ptr(_) | Know::Near(_)) => {}
                 (_, Know::Int(0)) => self.bad("E-JUNK", format!("{r} holds an unknown value here, but `{name}` takes `{}` in it", x.name)),
                 (_, Know::Int(_)) => self.bad("E-PTR", format!("{r} is a number here, but `{name}` takes the pointer `{}` in it", x.name)),
             }
         }
+        let outs: Vec<Know> = c.b.outs.iter().map(|o| into(k, o).map_or(Know::Int(o.reg.1), Know::Near)).collect();
         for r in &c.b.clobber {
             k.regs[*r as usize] = Know::Int(0);
         }
-        for o in &c.b.outs {
-            k.regs[o.reg.0 as usize] = Know::Int(o.reg.1);
+        for (o, v) in c.b.outs.iter().zip(outs) {
+            k.regs[o.reg.0 as usize] = v;
         }
         k.flags = 0;
     }
@@ -331,6 +405,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
                 nth += 1;
                 Know::Ptr(nth - 1)
             }
+            Ty::Ptr(_) => Know::Near(points_into(&rs, &x.ty).expect("`resolve` finds the region")),
         };
     }
     let n = b.body.len();
@@ -400,8 +475,13 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
                     s.bad("E-STACK", format!("{} pushed registers are still on the stack at this `ret`", k.stack.len()));
                 }
                 for o in &b.outs {
+                    let to = points_into(&rs, &o.ty);
                     match k.regs[o.reg.0 as usize] {
-                        Know::Ptr(_) => s.bad("E-PTR", format!("`{}` would return a pointer", o.name)),
+                        at if to.is_some() && at.region() == to => {}
+                        at if to.is_some() && at.region().is_some() => {
+                            s.bad("E-PTR", format!("`{}` would lead into another region", o.name))
+                        }
+                        Know::Ptr(_) | Know::Near(_) => s.bad("E-PTR", format!("`{}` would return a pointer", o.name)),
                         Know::Int(n) if n < o.reg.1 => {
                             s.bad("E-OUT", format!("{} is not set here, but `{}` returns it", reg_name(o.reg), o.name))
                         }
@@ -440,7 +520,7 @@ fn writes(b: &Block, callees: &Callees, at: &[Kinds], h: usize, end: usize) -> L
     let mut info = LoopInfo { end, regs: BTreeSet::new(), regions: BTreeSet::new(), slots: BTreeSet::new() };
     for i in h..=end {
         let mut through = |r: u8| match at[i].regs[r as usize] {
-            Know::Ptr(p) => {
+            Know::Ptr(p) | Know::Near(p) => {
                 info.regions.insert(p);
             }
             k => unreachable!("store through {k:?}"),
