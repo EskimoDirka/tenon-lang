@@ -42,6 +42,8 @@ pub enum Op {
     Bsf,
     /// The destination is rax; rdx gets the high half.
     Mul,
+    /// rdx must hold 0. rax is divided by the source; rdx gets the remainder.
+    Div,
     Shl,
     Shr,
     Sar,
@@ -116,7 +118,7 @@ impl Op {
             Op::Shl | Op::Shr | Op::Sar => CF | ZF | SF,
             Op::Rol | Op::Ror => CF | before & (ZF | SF),
             Op::Imul | Op::Mul => CF | OF,
-            Op::Bsf => 0,
+            Op::Bsf | Op::Div => 0,
             _ => ALL_FLAGS,
         }
     }
@@ -167,9 +169,16 @@ impl Cond {
 
 pub struct Out {
     pub val: Option<T>,
-    /// The high half of `mul`, for rdx.
+    /// The high half of `mul` or the remainder of `div`, for rdx.
     pub high: Option<T>,
     pub flags: Flags,
+}
+
+/// The carry of r = a + b + 0 or 1, from the top bits: both numbers have theirs set, or one
+/// has and it is gone in r. Solvers handle this better than comparing r with a.
+fn top_carry(a: T, b: T, r: T) -> T {
+    let w = width(a);
+    eq(ext(w - 1, w - 1, or(and(a, b), and(or(a, b), xor(r, bv(w, mask(w)))))), bv(1, 1))
 }
 
 /// `a` is the destination operand's old value, `b` the source, both at operand
@@ -205,7 +214,7 @@ pub fn exec(op: Op, a: Option<T>, b: T, before: &Flags) -> Out {
         Op::Adc => {
             let a = old();
             let r = add(add(a, b), carry_num());
-            out(r, known(disj(ult(r, a), conj(carry(), eq(r, a))), r, of_add(a, r)))
+            out(r, known(top_carry(a, b, r), r, of_add(a, r)))
         }
         Op::Sub | Op::Cmp => {
             let r = sub(old(), b);
@@ -230,6 +239,8 @@ pub fn exec(op: Op, a: Option<T>, b: T, before: &Flags) -> Out {
             let flags = Flags { cf: lost, of: lost, zf: None, sf: None };
             Out { val: Some(mul(old(), b)), high: Some(mul_high(old(), b)), flags }
         }
+        // The caller makes sure that rdx is 0 and the divisor is not.
+        Op::Div => Out { val: Some(udiv(old(), b)), high: Some(urem(old(), b)), flags: Flags::default() },
         Op::Bsf => {
             let first = (0..w).rev().fold(zero, |r, k| ite(bit(k, b), bv(w, k as u64), r));
             out(first, Flags::default())

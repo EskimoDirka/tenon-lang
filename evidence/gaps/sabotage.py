@@ -16,6 +16,9 @@ ENC = ["--test", "encoder"]
 NAMES = ["--test", "changes"]
 PROG = ["--test", "programs", "--", "rejected", "loose"]
 LANG = ["--test", "language", "--", "wipe", "secret"]
+SOME = ["--test", "language", "--", "exists", "both_read", "lines"]
+LONG = ["--test", "language", "--", "wide_products", "both_read"]
+DIV = ["--test", "language", "--", "division", "both_read", "lines"]
 REP = ["--test", "rep"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
@@ -37,7 +40,7 @@ BUGS = [
     ("src/term.rs", "N::Zx(_, x) if lo >= width(x) => bv(hi - lo + 1, 0),", "N::Zx(_, x) if hi >= width(x) => bv(hi - lo + 1, 0),", RULES, "low bits of a widened number are lost"),
     ("src/term.rs", "        (Some(x), _) if x == mask(width(a)) => bool(false),", "        (Some(x), _) if x >= mask(width(a)) - 1 => bool(false),", RULES, "nothing is above the second largest number"),
     ("src/term.rs", "        _ if matches!(node(b), N::Sub(_, q) if q == a) => kids(node(b))[0],", "        _ if matches!(node(b), N::Sub(p, _) if p == a) => kids(node(b))[1],", RULES, "a sum with a difference"),
-    ("src/term.rs", "i.0 == j.0 && i.1 != j.1", "i.0 != j.0 || i.1 != j.1", RULES, "places with other names count as different"),
+    ("src/term.rs", "if a.0 == b.0 {\n        return a.1 != b.1;", "if true {\n        return a.0 != b.0 || a.1 != b.1;", RULES, "places with other names count as different"),
     # The checker changes of D93 to D95.
     ("src/decode.rs", "if !same {", "if false {", ENC, "bytes that say something else are confirmed"),
     ("src/decode.rs", "c == d && label(l) == Some(end + far)", "c == d", ENC, "a jump may lead anywhere"),
@@ -76,6 +79,51 @@ BUGS = [
     ("tools/check-commits.py", '"GIT_GRAFT_FILE": os.devnull + "/none"', '"X": ""', COMMITS, "a graft hides a commit"),
     ("tools/check-trust.py", "if n > old and issuer != issuers[-1]:", "if False:", TRUST, "an old issuer still counts"),
     ("tools/check-trust.py", "if names.setdefault(e[\"key\"], e[\"by\"]) != e[\"by\"]:", "if False:", TRUST, "one key signs under two names in two logs"),
+    ("src/contract.rs", "if *some && !self.bound.is_empty()", "if false", SOME, "exists under forall"),
+    ("src/contract.rs", "let s = self.go(body, !some)?;", "let s = self.go(body, true)?;", SOME, "forall under exists"),
+    ("src/contract.rs", "return if s.none { bool(false) } else { is };", "return if s.none { bool(true) } else { is };", SOME, "a goal with exists is taken as shown"),
+    ("src/contract.rs", "let is = conj(range, m);", "let is = m;", SOME, "exists forgets its range"),
+    ("src/contract.rs", "if (r? != 0) == *some {", "if r? == 0 {", SOME, "the test runner reads exists as forall"),
+    ("src/symex.rs", "let claim = self.claim(&st, &names, &c.e);\n            self.line(&st, false, Diag::new(\"E-GIVE\"", "let claim = crate::contract::Claim { goal: f.clone(), denied: None };\n            self.line(&st, false, Diag::new(\"E-GIVE\"", SOME, "a give with exists names its own element"),
+    ("src/contract.rs", "let two = wide_add(&[mul(*x, *y), mul_high(*x, *y)], &[carry, b64(0)]);", "let two = wide_add(&[mul(*x, *y), b64(0)], &[carry, b64(0)]);", LONG, "a long product without upper halves"),
+    ("src/contract.rs", "let top = or(and(a, b), and(or(a, b), xor(r, b64(u64::MAX))));", "let top = and(a, b);", LONG, "a carry gets lost in a contract"),
+    ("src/contract.rs", "let mut out = vec![0u8; x.len() + y.len()];", "let mut out = vec![0u8; x.len()];", LONG, "a long product is cut off in runs"),
+    ("src/contract.rs", "self.need(s, not(eq(c, b64(0))));", "", DIV, "a contract divides by 0"),
+    ("src/contract.rs", "if *o == BinOp::Div { udiv(a, c) } else { urem(a, c) }", "udiv(a, c)", DIV, "a remainder is a quotient"),
+    ("src/model.rs", "eq(ext(w - 1, w - 1, or(and(a, b), and(or(a, b), xor(r, bv(w, mask(w)))))), bv(1, 1))", "eq(ext(w - 1, w - 1, and(a, b)), bv(1, 1))", ["--test", "hardware"], "adc loses a carry"),
+    ("src/model.rs", "high: Some(urem(old(), b)), flags: Flags::default()", "high: Some(bv(w, 0)), flags: Flags::default()", ["--test", "hardware"], "div leaves no remainder"),
+    ("src/model.rs", "            Op::Bsf | Op::Div => 0,", "            Op::Bsf => 0,", ["--test", "hardware"], "div sets flags"),
+    ("src/encode.rs", "emit(64, &[0xf7], 6, &src", "emit(64, &[0xf7], 7, &src", ["--test", "encoder"], "div is encoded as idiv"),
+    ("src/symex.rs", "(high, eq(self.int(st, high), b64(0)),", "(high, bool(true),", DIV, "div with something in rdx"),
+    ("src/symex.rs", "(r, not(eq(b, b64(0))), format!", "(r, bool(true), format!", DIV, "div by 0"),
+    ("src/flow.rs", "            if i.op == Op::Div {\n                self.int(k, (RDX, 64));\n            }\n", "", DIV, "div reads an unknown rdx"),
+    ("src/calls.rs", "matches!(x.op, crate::model::Op::Mul | crate::model::Op::Div)", "x.op == crate::model::Op::Mul", DIV, "a loop forgets that div writes rdx"),
+    ("src/secret.rs", "if i.op == Op::Div && (out || t.regs[RDX as usize]) {", "if false {", LANG, "div of a secret"),
+    ("src/interp.rs", "if m.num(*r) == 0 || m.num((model::RDX, 64)) != 0 =>", "if false =>", DIV, "a run divides by 0"),
+    ("src/solve.rs", "implies(real, conj(ult(rem, b), ule(quot, a)))", "conj(ult(rem, b), ule(quot, a))", ["--test", "terms"], "a remainder by 0 is said to be small"),
+    ("src/solve.rs", "ule(quot, b64(u64::MAX / c)), ", "", ["--test", "terms"], "a quotient may wrap around"),
+    ("src/solve.rs", "vec![ule(high, most)]", "vec![ult(high, most)]", ["--test", "terms"], "the largest product is left out"),
+    ("src/solve.rs", "let exact = pairs.iter().all(|p| p.0 && as_const(p.2).is_some_and(|c| c > 0));", "let exact = true;", ["--test", "terms"], "free numbers count as counterexamples"),
+    ("src/solve.rs", "                facts.push(Fact::new(g));\n                ok\n", "                facts.push(Fact::new(g));\n                let _ = ok;\n                true\n", ["--test", "terms"], "one element of a long number is enough"),
+    ("src/term.rs", "x.checked_div(y).unwrap_or(mask(w))", "x.checked_div(y).unwrap_or(0)", ["--test", "terms"], "dividing by 0 gives 0"),
+    ("src/term.rs", "(n.min(k), if plus", "(n.max(k), if plus", ["--test", "terms"], "a sum of known and unknown low bits is known"),
+    ("src/term.rs", "if plus { v.wrapping_add(z) } else { v.wrapping_sub(z) }", "v.wrapping_add(z)", ["--test", "terms"], "low bits of a difference"),
+    ("src/term.rs", "both > 0 && (v ^ z) & mask(both) != 0", "(v ^ z) & mask(n.max(k)) != 0", ["--test", "terms"], "unknown low bits differ"),
+    ("src/solve.rs", "Some(ite(eq(back(i, k), back(j, k)), v, look(a, i, bytes, left - 1)?))", "Some(ite(eq(back(i, k), back(j, k)), look(a, i, bytes, left - 1)?, v))", ["--test", "terms"], "a write is read everywhere but where it went"),
+    ("src/solve.rs", "let c = b64(more.wrapping_sub(k));", "let c = b64(more & !k);", ["--test", "terms"], "bytes of an element are looked up apart"),
+    ("src/solve.rs", ".map(|r| low_bits(r.1).0).min()", ".map(|r| low_bits(r.1).0).max()", ["--test", "terms"], "elements of two sizes in one memory"),
+    ("src/solve.rs", "        if out == old {\n            return memo;", "        if true {\n            return memo;", ["--test", "terms"], "a place read from memory is forgotten"),
+    ("src/solve.rs", "(elem(a, back(i, k)), k as u8)", "(elem(a, back(i, k)), 0)", ["--test", "terms"], "each byte of an element is the lowest"),
+    ("src/contract.rs", "(1..self.outer as u64 / self.inner as u64)", "(1..1)", ["--test", "elements"], "promises about bytes reach only the first of an element"),
+    ("src/solve.rs", "a == i && !mentions(k, i) => add(at, k),", "a == i && !mentions(k, i) => sub(at, k),", ["--test", "elements"], "a place moved back is looked for ahead"),
+    ("src/solve.rs", "if v == Verdict::out_of_steps()", "if false && v == Verdict::out_of_steps()", ["--test", "elements"], "no second try with memory as a function"),
+    ("src/interp.rs", "let high = m.num((model::RDX, 64)) != 0;\n", "let high = true;\n", DIV, "a division by 0 gets the wrong reason"),
+    ("src/cabi.rs", "r.mutable && (*j > k || !s.mutable)", "r.mutable && !s.mutable", ["--test", "build", "--", "checked"], "two changed regions may overlap in C"),
+    ("src/cabi.rs", "{off} % {} == 0 && ", "{} > 0 && ", ["--test", "build", "--", "checked"], "a pointer into the middle of an element passes in C"),
+    ("src/cabi.rs", "_ => format!(\"(uint64_t){}\", c_name(n)),\n            },", "_ => c_name(n),\n            },", ["--test", "build", "--", "checked"], "small numbers become int in C"),
+    ("src/cabi.rs", "(true, s) => format!(\"{{ int tenon_met = 0;", "(true, s) => format!(\"{{ int tenon_met = 1;", ["--test", "build", "--", "checked"], "exists always holds in C"),
+    ("src/check.rs", "        interp::allowed(b, rs, &i).map(|_| i)\n", "        Some(i)\n", ["--test", "programs", "tables"], "an input that the solver names is not checked"),
+    ("src/check.rs", "disj(any, not(eq(e.names[n], b64(*v))))", "bool(true)", ["--test", "programs", "tables"], "the solver names one input again and again"),
 ]
 
 

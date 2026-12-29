@@ -125,7 +125,7 @@ Callers guarantee that a region is mapped, does not wrap around the address spac
 
 ## 4. Instructions
 
-These 43 and the six of section 14 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
+These 44 and the six of section 14 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
 
 | Instruction | Forms | Flags afterwards |
 |---|---|---|
@@ -141,6 +141,7 @@ These 43 and the six of section 14 are all there are; anything else is `E-INSTR`
 | `not` | r | unchanged |
 | `imul` | r64,r64 · r64,m64 | cf of; zf sf unknown |
 | `mul` | r64: `mul rdi` puts `rax * rdi` in rdx:rax, high half in rdx | cf of; zf sf unknown |
+| `div` | r64: `div rsi` divides `rax` by `rsi`, unsigned: quotient in rax, remainder in rdx. `rdx` must be 0 before, and the divisor not 0, else `E-DIV` | unknown |
 | `shl` `shr` `sar` | r, constant 1..width-1 | cf zf sf; of unknown |
 | `rol` `ror` | r, constant 1..width-1 | cf; zf sf unchanged; of unknown |
 | `cmove` `cmovne` `cmovb` `cmovae` | r64,r64 | unchanged |
@@ -154,7 +155,8 @@ These 43 and the six of section 14 are all there are; anything else is `E-INSTR`
 - Constants are sign-extended from 32 bits, except `mov r64, i`, which takes any 64-bit value. Write a constant as an unsigned number of the operand's width; in 32- and 64-bit forms, write the last 32768 values as -32768 to -1.
 - Each line encodes to exactly one instruction with one fixed encoding: the shortest form in the encoder table. Jump sizes are chosen shortest-first by a fixed rule and shown in the listing.
 - `rep movsb` copies `rcx` bytes from `[rsi]` to `[rdi]`. `rep stosb` sets `rcx` bytes at `[rdi]` to `al`. Afterwards `rdi`, and for the copy `rsi`, have moved up by that many bytes, and `rcx` is 0; list all three in `clobber`. All the bytes must lie in the regions, and the bytes read may not overlap the bytes written, else `E-BOUNDS`. With `rcx` = 0 nothing is touched. No `inv` is needed: afterwards each byte written is known. They are the fastest way to copy or fill from about 1000 bytes on. They need the direction flag clear, as the C ABI promises, and the report then lists `direction-flag-clear` under `assumed`.
-- There is no `div`, no other string instruction, no float instruction, no macro. Vector instructions, and `bsf`, are in section 14 (`tenon help vectors`).
+- `div` takes 64-bit registers only. Clear `rdx` before each one, as `xor edx, edx`: the remainder of the last is in it. It is slower than all other instructions here, and its time can depend on the numbers, so a secret in it is `E-SECRET`. To divide by a power of 2, use `shr` and `and`.
+- There is no signed division, no other string instruction, no float instruction, no macro. Vector instructions, and `bsf`, are in section 14 (`tenon help vectors`).
 
 ## 5. Control flow
 
@@ -172,23 +174,25 @@ These 43 and the six of section 14 are all there are; anything else is `E-INSTR`
 ## 6. Contract expressions
 
 ```text
-EXPR  = forall x in A..B: EXPR | if OR then EXPR else EXPR | OR [=> EXPR]        forall covers A <= x < B
+EXPR  = forall x in A..B: EXPR | exists x in A..B: OR | if OR then EXPR else EXPR | OR [=> EXPR]        both cover A <= x < B
 OR    = AND {|| AND}      AND = CMP {&& CMP}      CMP = ! CMP | BITS [== != < <= > >= BITS]
 BITS  = SUM {& SUM} | SUM {"|" SUM} | SUM {^ SUM} | SUM {>> SUM}
-SUM   = MUL {+ - MUL}     MUL = ATOM {* ATOM}
+SUM   = MUL {+ - MUL}     MUL = ATOM {* / % ATOM}
 ATOM  = number | MAX | name | register | REGION[BITS] | old REGION[BITS] | REGION[NUM..NUM] | SEQUENCE[BITS] | ( EXPR )
 ```
 
 - All values are unsigned 64-bit. Smaller values are zero-extended. `MAX` is 2^64 - 1.
 - `dst[i]` is element `i` now (at `ret` in a `give`). `old dst[i]` is element `i` on entry. `old` on a read-only region is an error; it cannot change.
-- **Contracts may not overflow.** `+`, `-`, `*` must not wrap, and an index must be in range, for every input. Otherwise `C-UNDEF`. The right side of `=>` and `&&` is judged assuming the left side; the right side of `||` assuming the left is false; a `forall` body assuming its range. So `n > 0 && buf[n - 1] == 0` is fine and `buf[n - 1] == 0` alone is not.
+- **Contracts may not overflow.** `+`, `-`, `*` must not wrap, the right side of `/` and `%` must not be 0, and an index must be in range, for every input. Otherwise `C-UNDEF`. The right side of `=>` and `&&` is judged assuming the left side; the right side of `||` assuming the left is false; a `forall` body assuming its range. So `n > 0 && buf[n - 1] == 0` is fine and `buf[n - 1] == 0` alone is not.
 - Each `need`, `give` and `inv` line may rely on the lines of its kind above it, and `give` on `need`. Put `give r <= n` before `give forall i in 0..r: ...`.
 - `forall` may only start a line, or follow `=>` or another `forall ..:`. It cannot sit under `!`, `&&`, `||`, in an `if` or in a `def`. `forall` and `if` run to the end of the line, so inside another expression they stand in brackets.
+- **Some element.** `exists x in A..B: EXPR` says that at least one element is as EXPR says. It stands where `forall` may, but not under a `forall`, and has no `forall` or `exists` inside. To show it, the solver tries the indices that the code used, so stop at the element that you mean. "The buffers differ" is `r == 0 => exists i in 0..n: a[i] != b[i]`.
+- **Division.** `a / b` is rounded down and `a % b` is the remainder.
 - `old` is allowed only in `give`, `inv` and `dec`.
 - Register names are allowed only in `inv` and `dec`, and only when the register holds a known integer.
 - **Bits.** `&`, `|`, `^` bind weaker than `+` and stronger than `==`. Two different ones, or one and `>>`, need brackets. `a >> b` needs `b < 64`. There is no `<<` and no `~`: write `x * 8` and `x ^ MAX`.
 - **Choice.** `if C then A else B`: both are numbers, or both true or false. Each side is judged assuming that it is chosen.
-- **Wide numbers.** `a[0..4]` is elements 0 to 3 of a `u64` region as one 256-bit number, element 0 lowest. The bounds are written out, 2 to 32 elements. Wide numbers take `+`, `-`, comparisons, `if` and `def`, also together with ordinary ones. `+` never overflows here, since the result is as long as it needs to be; `-` must not go below zero.
+- **Wide numbers.** `a[0..4]` is elements 0 to 3 of a `u64` region as one 256-bit number, element 0 lowest. The bounds are written out, 2 to 32 elements. Wide numbers take `+`, `-`, `*`, comparisons, `if` and `def`, also together with ordinary ones. `+` and `*` never overflow here, since the result is as long as it needs to be; `-` must not go below zero.
 - **Sequences** say what a loop computes. `seq crc[0] = 0xffffffff, crc[k + 1] = STEP, k < 8 * n` defines `crc[0]` to `crc[8 * n]`; any other index is `C-UNDEF`. FIRST and END use entry values, `def`s and earlier sequences. STEP may also use `k` and the element before, `crc[k]`, but no other element of its own. Memory in them means memory on entry. STEP must be defined for every `k < END` **whatever number `crc[k]` is**, so bound a sum in the step itself: `(s[k] & 0xffffffff) + d[k]`. Use a sequence in `give`, `inv` and `dec`: `inv rax == crc[8 * rcx]`. The solver looks at an element and up to 8 steps before it, so one pass of a loop may take 8 steps. It does no induction: what holds for all elements must be stated and proved in an `inv`.
 
 ## 7. What gets checked
@@ -199,7 +203,7 @@ Every block gets a level. A level is granted only when every obligation below it
 |---|---|
 | none (`null`) | Something in L0 failed. The block cannot be built or run. |
 | L0 safe | Types, bounds, permissions, clobbers, flags, stack and callee requirements all check. |
-| L1 tested | L0, and every `give` held on small and generated inputs, including the numbers written in the header and their neighbours, run on the instruction model. The report gives the seed and the count, which must be at least 10 unless the block has no inputs. A run that does not end within the step limit is `unfinished` and also prevents L1. |
+| L1 tested | L0, and every `give` held on small and generated inputs, including the numbers written in the header and their neighbours, run on the instruction model. The report gives the seed and the count, which must be at least 10 unless the block has no inputs. If fewer come up, as with a table whose contents a `need` line gives, the solver names more. A run that does not end within the step limit is `unfinished` and also prevents L1. |
 | L2 proven | L0, and every `inv`, `dec`, `give` and callee `need` is proved by the solver, the contract passes checks 1 to 3 below, and its header is approved and not under challenge. |
 | L3 | Reserved. L2 plus the encoded bytes checked against the instruction model. |
 
@@ -287,6 +291,8 @@ A `ptr` is a C pointer, `NULL` for null. A result has no `const`, as with `strch
 
 C can call a block whose inputs are in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, in this order and without gaps, with at most one `out`, in `rax`, and without `rbx`, `rbp` or `r12` to `r15` in `clobber`. The names `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp` and `strlen` are not exported, because C compilers call them on their own. Any other name replaces a function of the same name in a C library, as in C itself. `exports` lists every block with its declaration in `c`, or `null` and the reason in `why`. The other blocks are still there for blocks that call them.
 
+C code is not checked. But with `#define TENON_CHECK` before the header, each call from C first checks what C can see: that regions are not `NULL`, have a possible length and do not overlap a `&mut` one, that a `ptr` argument leads to an element, and every `need` line without numbers of more than 64 bits; those stand there as `Not checked`. If one does not hold, the program prints block and line and ends, or does what you define as `TENON_FAIL(block, line)`. Whether memory is mapped, as long as promised and alive stays up to the caller, as do calls through a pointer to the block. The checks read all that a `forall` names, so use them for tests.
+
 ## 9. Editing
 
 - A block's name is its stable ID. Renaming is its own operation.
@@ -342,6 +348,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-PARSE` | not valid | rewrite the line it names |
 | `E-CANON` | valid, but not the canonical spelling | run `tenon fmt FILE` |
 | `E-INSTR` | instruction or form not in section 4 | rewrite with listed ones |
+| `E-DIV` | a `div` with `rdx` not 0, or by a number that can be 0 | `xor edx, edx` before it; compare the divisor with 0 or `need` it |
 | `E-JUNK` `E-FLAG` | reads an unknown register or flag, or `bsf` of a number that can be 0 | set it first, or save it before the `call` |
 | `E-PTR` | pointer used in a way section 3 or 15 forbids | keep pointers in registers |
 | `E-BOUNDS` | access may leave its region | fix the compare, or add an `inv` |
@@ -529,7 +536,7 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
+Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
 
 ## 14. Vectors
 

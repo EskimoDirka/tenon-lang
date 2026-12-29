@@ -87,7 +87,7 @@ pub fn flow_of(b: &Block, all: &[Block]) -> Result<Flow, Vec<Diag>> {
 /// Every register that this line may change.
 pub fn regs_written(k: &Kind, callees: &Callees) -> Vec<u8> {
     match k {
-        Kind::Ins(x) if x.op == crate::model::Op::Mul => vec![crate::model::RAX, crate::model::RDX],
+        Kind::Ins(x) if matches!(x.op, crate::model::Op::Mul | crate::model::Op::Div) => vec![crate::model::RAX, crate::model::RDX],
         Kind::Ins(Ins { op, dst: Opnd::Reg((r, _)), .. }) if op.writes_dst() => vec![*r],
         Kind::Vector(v) => match *v {
             Vector::Store(..) => vec![],

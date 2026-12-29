@@ -21,6 +21,9 @@ pub enum N {
     And(T, T),
     Or(T, T),
     Xor(T, T),
+    /// Quotient and remainder, unsigned. By 0 they are all ones and the first number, as in SMT.
+    Udiv(T, T),
+    Urem(T, T),
     /// High 64 bits of the unsigned 128-bit product.
     MulHigh(T, T),
     /// True when the unsigned product does not overflow.
@@ -36,6 +39,9 @@ pub enum N {
     Lshr(T, T),
     /// Element of a contract's sequence: its number in the table of definitions, and the index.
     Seq(u32, T),
+    /// The element of an array of bytes that starts at this offset, as a number of 64 bits.
+    /// Only for questions that read nothing else of that array: see `words` in `solve.rs`.
+    Elem(T, T),
     /// Bits hi..=lo.
     Ext(u8, u8, T),
     /// First operand is the high part.
@@ -173,9 +179,9 @@ pub fn as_bool(t: T) -> Option<bool> {
 pub fn width(t: T) -> u8 {
     match node(t) {
         N::Bv(w, _) | N::Var(w, _) | N::Zx(w, _) | N::Sx(w, _) => w,
-        N::Add(a, _) | N::Sub(a, _) | N::Mul(a, _) | N::MulHigh(a, _) => width(a),
+        N::Add(a, _) | N::Sub(a, _) | N::Mul(a, _) | N::MulHigh(a, _) | N::Udiv(a, _) | N::Urem(a, _) => width(a),
         N::And(a, _) | N::Or(a, _) | N::Xor(a, _) | N::Lshr(a, _) | N::Ite(_, a, _) => width(a),
-        N::Seq(..) => 64,
+        N::Seq(..) | N::Elem(..) => 64,
         N::Ext(h, l, _) => h - l + 1,
         N::Cat(a, b) => width(a) + width(b),
         N::Sel(..) => 8,
@@ -220,6 +226,23 @@ pub fn mul(a: T, b: T) -> T {
         (Some(x), Some(y)) => bv(w, x.wrapping_mul(y)),
         _ => mk(N::Mul(a, b)),
     }
+}
+pub fn udiv(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x.checked_div(y).unwrap_or(mask(w))),
+        _ => mk(N::Udiv(a, b)),
+    }
+}
+pub fn urem(a: T, b: T) -> T {
+    let w = same(a, b);
+    match (as_const(a), as_const(b)) {
+        (Some(x), Some(y)) => bv(w, x.checked_rem(y).unwrap_or(x)),
+        _ => mk(N::Urem(a, b)),
+    }
+}
+pub fn elem(a: T, i: T) -> T {
+    mk(N::Elem(a, i))
 }
 pub fn mul_ok(a: T, b: T) -> T {
     assert_eq!(same(a, b), 64);
@@ -431,10 +454,33 @@ pub fn base_plus(t: T) -> (Option<T>, u64) {
     let (base, more) = base_plus(a);
     (base, more.wrapping_add(k) & mask(width(t)))
 }
-/// The same term plus two different constants, so never equal.
+/// How many of the lowest bits are known, and what they are. The byte offset of an element of
+/// 8 bytes, plus a constant, has three.
+pub fn low_bits(t: T) -> (u8, u64) {
+    let (n, v) = match node(t) {
+        N::Bv(w, v) => (w, v),
+        N::Cat(high, low) => match (low_bits(high), low_bits(low)) {
+            ((n, v), (k, z)) if k == width(low) => (k + n, v << k | z),
+            (_, low) => low,
+        },
+        N::Add(a, b) | N::Sub(a, b) => {
+            let ((n, v), (k, z)) = (low_bits(a), low_bits(b));
+            let plus = matches!(node(t), N::Add(..));
+            (n.min(k), if plus { v.wrapping_add(z) } else { v.wrapping_sub(z) })
+        }
+        _ => (0, 0),
+    };
+    (n, if n == 0 { 0 } else { v & mask(n) })
+}
+/// Never equal: the same term plus two different constants, or known low bits that differ.
 fn apart(i: T, j: T) -> bool {
-    let (i, j) = (base_plus(i), base_plus(j));
-    i.0 == j.0 && i.1 != j.1
+    let (a, b) = (base_plus(i), base_plus(j));
+    if a.0 == b.0 {
+        return a.1 != b.1;
+    }
+    let ((n, v), (k, z)) = (low_bits(i), low_bits(j));
+    let both = n.min(k);
+    both > 0 && (v ^ z) & mask(both) != 0
 }
 /// `old` with the `len` bytes from `lo` taken from `new`.
 pub fn splice(old: T, lo: T, len: T, new: T) -> T {
@@ -471,12 +517,12 @@ pub fn kids(n: N) -> Vec<T> {
         N::Not(a) | N::Ext(_, _, a) | N::Zx(_, a) | N::Sx(_, a) => vec![a],
         N::Store(a, b, c) | N::Ite(a, b, c) => vec![a, b, c],
         N::Splice(a, b, c, d) => vec![a, b, c, d],
-        N::Or(a, b) | N::MulHigh(a, b) | N::SmulOk(a, b) => vec![a, b],
+        N::Or(a, b) | N::MulHigh(a, b) | N::SmulOk(a, b) | N::Udiv(a, b) | N::Urem(a, b) => vec![a, b],
         N::Add(a, b) | N::Sub(a, b) | N::Mul(a, b) | N::And(a, b) | N::Xor(a, b) => vec![a, b],
         N::MulOk(a, b) | N::Eq(a, b) | N::Ult(a, b) | N::Conj(a, b) => vec![a, b],
         N::Disj(a, b) | N::Cat(a, b) | N::Sel(a, b) | N::Lshr(a, b) => vec![a, b],
         N::Moved(a, b) => vec![a, b],
-        N::Seq(_, i) | N::Fill(i) => vec![i],
+        N::Seq(_, i) | N::Fill(i) | N::Elem(_, i) => vec![i],
     }
 }
 
@@ -492,11 +538,14 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
         N::Add(..) => add(k[0], k[1]),
         N::Sub(..) => sub(k[0], k[1]),
         N::Mul(..) => mul(k[0], k[1]),
+        N::Udiv(..) => udiv(k[0], k[1]),
+        N::Urem(..) => urem(k[0], k[1]),
         N::And(..) => and(k[0], k[1]),
         N::Or(..) => or(k[0], k[1]),
         N::Xor(..) => xor(k[0], k[1]),
         N::Lshr(..) => lshr(k[0], k[1]),
         N::Seq(d, _) => mk(N::Seq(d, k[0])),
+        N::Elem(a, _) => elem(a, k[0]),
         N::MulHigh(..) => mul_high(k[0], k[1]),
         N::MulOk(..) => mul_ok(k[0], k[1]),
         N::SmulOk(..) => smul_ok(k[0], k[1]),

@@ -109,6 +109,7 @@ pub fn encode(i: &Ins) -> Vec<u8> {
         (Some((op, digit)), _, dst, Opnd::Imm(k)) => return emit(w, &[narrow(op)], digit, &dst, low8, &[k as u8]),
         (Some((op, digit)), _, dst, _) => return emit(w, &[narrow(op)], digit, &dst, low8, &[]),
         (_, Op::Mul, _, src) => return emit(64, &[0xf7], 4, &src, false, &[]),
+        (_, Op::Div, _, src) => return emit(64, &[0xf7], 6, &src, false, &[]),
         (_, Op::Bsf, Opnd::Reg((d, _)), src) => return emit(w, &[0x0f, 0xbc], d, &src, false, &[]),
         (_, Op::Imul, Opnd::Reg((d, _)), src) => return emit(64, &[0x0f, 0xaf], d, &src, false, &[]),
         (_, Op::Lea, Opnd::Reg((d, _)), src) => return emit(64, &[0x8d], d, &src, false, &[]),

@@ -4,7 +4,7 @@ mod common;
 use common::*;
 use tenon::encode::encode;
 use tenon::interp::{no_vectors, Machine, Rng, V};
-use tenon::model::{Flags, Op, ALL_FLAGS, RSP};
+use tenon::model::{Flags, Op, ALL_FLAGS, RDX, RSP};
 use tenon::native::{call, Map, Regs};
 use tenon::syntax::*;
 use tenon::term;
@@ -101,7 +101,15 @@ fn register_forms() {
     let mut n = 0;
     for (i, at) in forms.iter().zip(&b.at) {
         for _ in 0..24 {
-            let regs = [0; 16].map(|_: u64| value(&mut r));
+            let mut regs = [0; 16].map(|_: u64| value(&mut r));
+            if let (Op::Div, Opnd::Reg((s, _))) = (i.op, i.src) {
+                // What the checker asks for before it lets a `div` through.
+                regs[RDX as usize] = 0;
+                if s == RDX {
+                    continue;
+                }
+                regs[s as usize] = regs[s as usize].max(1);
+            }
             compare(i, unsafe { b.map.ptr().add(*at) }, regs, random_flags(&mut r), None, &[]);
             n += 1;
         }

@@ -86,6 +86,8 @@ pub struct Solver {
     pub remembered: usize,
     /// The step budget of the next question.
     steps: u64,
+    /// How many questions ran out of the whole budget.
+    pub dry: usize,
 }
 
 fn find(name: &str, var: &str) -> Result<String, String> {
@@ -128,7 +130,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, dry: 0 })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -159,7 +161,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, dry: 0 }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -172,6 +174,7 @@ impl Solver {
     /// Add what `other` did to the numbers, and with `answers`, what it answered itself.
     pub fn learn(&mut self, other: Solver, answers: bool) {
         self.queries += other.queries;
+        self.dry += other.dry;
         self.time += other.time;
         self.remembered += other.remembered;
         if answers {
@@ -238,7 +241,29 @@ impl Solver {
 
     /// Can `goals` (a conjunction of terms) all be true?
     pub fn sat(&mut self, asserts: &[T], show: &[T]) -> Verdict {
-        let mut memo = words(asserts, show);
+        if let Some(free) = without_products(asserts, show) {
+            if free.exact {
+                return self.sat(&free.asserts, &free.show);
+            }
+            // If no numbers in place of the products fit, the products do not either.
+            if self.sat(&free.asserts, &[]) == Verdict::Proved {
+                return Verdict::Proved;
+            }
+        }
+        // Bytes as an array are mostly the quicker question, but not always: ring buffers need the other one.
+        let mut v = self.sat_with(asserts, show, false);
+        if v == Verdict::out_of_steps() {
+            v = self.sat_with(asserts, show, true);
+        }
+        self.dry += (self.steps == RLIMIT && v == Verdict::out_of_steps()) as usize;
+        v
+    }
+
+    /// `sat`, with memory as an array, or if `bytes`, as a function of the place, also where no whole elements are read.
+    pub fn sat_with(&mut self, asserts: &[T], show: &[T], bytes: bool) -> Verdict {
+        let mut memo = HashMap::new();
+        let [asserts, show] = [asserts, show].map(|v| v.iter().map(|t| without_stores(*t, bytes, &mut memo)).collect::<Vec<T>>());
+        let mut memo = words(&asserts, &show, bytes);
         let [asserts, show] = [asserts, show].map(|v| v.iter().map(|t| subst(*t, &mut memo)).collect::<Vec<T>>());
         if asserts.iter().any(|a| as_bool(*a) == Some(false)) {
             return Verdict::Proved;
@@ -254,7 +279,7 @@ impl Solver {
         }
         match self.before.get(&key) {
             None => {}
-            Some(Verdict::Proved) => return Verdict::Proved,
+            Some(v) if *v == Verdict::Proved || *v == Verdict::out_of_steps() => return v.clone(),
             Some(_) => return Verdict::Unknown("not proved before".into()),
         }
         let t = Instant::now();
@@ -437,6 +462,20 @@ impl Solver {
     /// `prove`, but a goal about numbers alone is first tried without the facts
     /// about memory, which can use up the budget. Fewer facts never prove more.
     pub fn prove_numbers(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        // Element by element, each with what is known about the ones below: long sums and products.
+        let parts = conjuncts(goal.m);
+        if goal.vars.is_empty() && parts.len() > 1 && multiplies(goal.m) {
+            let mut facts = facts.to_vec();
+            let each = parts.iter().all(|p| {
+                let g = Formula { vars: vec![], m: *p, idx: goal.idx.clone() };
+                let ok = self.prove_at(&facts, l0, &g, cands, &[], Use::All) == Verdict::Proved;
+                facts.push(Fact::new(g));
+                ok
+            });
+            if each {
+                return Verdict::Proved;
+            }
+        }
         let apart = !l0 && !reads_memory(goal.m) && facts.iter().any(|f| f.mem);
         if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {
             return Verdict::Proved;
@@ -448,7 +487,7 @@ impl Solver {
     /// `buf[i + 1] == old buf[i]` also used where they speak of the goal's elements.
     pub fn prove_shifted(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> Verdict {
         let v = self.prove(facts, false, goal, cands, &[]);
-        let again = v != Verdict::Proved && facts.iter().any(|f| !shifts(&f.f).is_empty());
+        let again = v != Verdict::Proved && facts.iter().any(|f| !shifts(&f.f, b64(0)).is_empty());
         if again && self.prove_at(facts, false, goal, cands, &[], Use::Shifted) == Verdict::Proved {
             return Verdict::Proved;
         }
@@ -485,9 +524,9 @@ impl Solver {
             let mut met = vec![];
             for f in &facts {
                 let mut here = at.clone();
-                let moved = if pick == Use::Shifted { shifts(&f.f) } else { vec![] };
-                let moved = moved.iter().flat_map(|k| fresh.iter().map(|t| sub(*t, *k)));
-                for t in f.views.iter().flat_map(|v| at.iter().map(|t| v.inward(*t))).chain(moved) {
+                let rest = f.views.iter().flat_map(|v| fresh.iter().chain(&g.idx).flat_map(|t| v.rest(*t)));
+                let moved = fresh.iter().filter(|_| pick == Use::Shifted).flat_map(|t| shifts(&f.f, *t));
+                for t in f.views.iter().flat_map(|v| at.iter().map(|t| v.inward(*t))).chain(moved).chain(rest) {
                     if !here.contains(&t) {
                         here.push(t);
                     }
@@ -641,21 +680,205 @@ fn arrays(t: T) -> HashSet<T> {
     out
 }
 
+/// The parts of `a && b && c`, in this order.
+fn conjuncts(t: T) -> Vec<T> {
+    let (mut todo, mut out) = (vec![t], vec![]);
+    while let Some(t) = todo.pop() {
+        match node(t) {
+            N::Conj(a, b) => todo.extend([b, a]),
+            _ => out.push(t),
+        }
+    }
+    out
+}
+
+/// Is there a product of two unknown numbers in it, or a division?
+fn multiplies(t: T) -> bool {
+    let mut seen = HashSet::new();
+    let mut todo = vec![t];
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            match node(t) {
+                N::Mul(a, b) | N::MulHigh(a, b) if as_const(a).or(as_const(b)).is_none() => return true,
+                N::Udiv(..) | N::Urem(..) => return true,
+                n => todo.extend(kids(n)),
+            }
+        }
+    }
+    false
+}
+
+/// What is true of the upper half of a product, and of its lower half: (2^64 - 1)^2 is
+/// 2^64 - 2 in the upper one and 1 in the lower one, and nothing is larger.
+pub fn of_product(low: Option<T>, high: T) -> Vec<T> {
+    let most = b64(u64::MAX - 1);
+    let mut all = vec![ule(high, most)];
+    all.extend(low.map(|low| implies(eq(high, most), ule(low, b64(1)))));
+    all
+}
+/// What is true of the quotient and the remainder of a by b.
+/// By a constant, nothing else is.
+pub fn of_division(a: T, b: T, quot: T, rem: T) -> Vec<T> {
+    let zero = b64(0);
+    if let Some(c) = as_const(b).filter(|c| *c > 0) {
+        return vec![ule(quot, b64(u64::MAX / c)), ult(rem, b), eq(a, add(mul(quot, b), rem)), ule(mul(quot, b), a)];
+    }
+    let real = not(eq(b, zero));
+    vec![
+        implies(real, conj(ult(rem, b), ule(quot, a))),
+        implies(conj(ult(b64(1), b), not(eq(a, zero))), ult(quot, a)),
+        // A quotient of 0 is one of a smaller number by a larger one.
+        implies(ult(a, b), conj(eq(quot, zero), eq(rem, a))),
+        implies(conj(real, eq(quot, zero)), ult(a, b)),
+    ]
+}
+
+/// A question without products. If it is `exact`, its answer is that of the first one.
+struct Free {
+    asserts: Vec<T>,
+    show: Vec<T>,
+    exact: bool,
+}
+/// The question with a free number for each product of two unknown numbers, for its upper
+/// half, and for quotients and remainders. Of these it only knows what the two functions above
+/// say. Multiplying is what solvers are worst at, and to compare two sums of the same products
+/// nobody has to.
+fn without_products(asserts: &[T], show: &[T]) -> Option<Free> {
+    type Pair = (bool, T, T, [Option<T>; 2]);
+    fn go(t: T, memo: &mut HashMap<T, T>, pairs: &mut Vec<Pair>) {
+        if memo.contains_key(&t) {
+            return;
+        }
+        let n = node(t);
+        kids(n).into_iter().for_each(|k| go(k, memo, pairs));
+        let (divides, second, a, b) = match n {
+            N::Mul(a, b) if width(t) == 64 => (false, 0, a, b),
+            N::MulHigh(a, b) => (false, 1, a, b),
+            N::Udiv(a, b) if width(t) == 64 => (true, 0, a, b),
+            N::Urem(a, b) if width(t) == 64 => (true, 1, a, b),
+            _ => {
+                subst(t, memo);
+                return;
+            }
+        };
+        let (a, b) = (subst(a, memo), subst(b, memo));
+        let [x, y] = [a, b].map(|t| as_const(t).is_some());
+        if x && y || !divides && (x || y) {
+            subst(t, memo);
+            return;
+        }
+        let same = |p: &Pair| p.0 == divides && ((p.1, p.2) == (a, b) || !divides && (p.1, p.2) == (b, a));
+        let k = pairs.iter().position(same).unwrap_or_else(|| {
+            pairs.push((divides, a, b, [None, None]));
+            pairs.len() - 1
+        });
+        let v = *pairs[k].3[second].get_or_insert_with(|| var(64));
+        memo.insert(t, v);
+    }
+    if !asserts.iter().any(|t| multiplies(*t)) {
+        return None;
+    }
+    // Two names for one number would make two products of one.
+    let mut memo = words(asserts, show, false);
+    let mut show: Vec<T> = show.iter().map(|t| subst(*t, &mut memo)).collect();
+    let mut asserts: Vec<T> = asserts.iter().flat_map(|t| conjuncts(subst(*t, &mut memo))).collect();
+    for k in 0..asserts.len() {
+        let N::Eq(a, b) = node(asserts[k]) else { continue };
+        let (v, is) = if matches!(node(a), N::Var(..)) { (a, b) } else { (b, a) };
+        if matches!(node(v), N::Var(..)) && !mentions(is, v) {
+            let mut to = HashMap::from([(v, is)]);
+            asserts.iter_mut().chain(&mut show).for_each(|t| *t = subst(*t, &mut to));
+        }
+    }
+    let (mut memo, mut pairs) = (HashMap::new(), vec![]);
+    asserts.iter().chain(&show).for_each(|t| go(*t, &mut memo, &mut pairs));
+    let mut out: Vec<T> = asserts.iter().map(|t| subst(*t, &mut memo)).collect();
+    let mut divided: Vec<[T; 4]> = vec![];
+    for (divides, a, b, [first, second]) in &pairs {
+        if *divides {
+            let [quot, rem] = [first, second].map(|t| t.unwrap_or_else(|| var(64)));
+            out.extend(of_division(*a, *b, quot, rem));
+            // Equal numbers, perhaps written in two ways, have equal results.
+            for [a2, b2, quot2, rem2] in &divided {
+                out.push(implies(conj(eq(*a, *a2), eq(*b, *b2)), conj(eq(quot, *quot2), eq(rem, *rem2))));
+            }
+            divided.push([*a, *b, quot, rem]);
+        } else if let Some(high) = second {
+            out.extend(of_product(*first, *high));
+        }
+    }
+    let exact = pairs.iter().all(|p| p.0 && as_const(p.2).is_some_and(|c| c > 0));
+    let show = show.iter().map(|t| subst(*t, &mut memo)).collect();
+    (!pairs.is_empty()).then_some(Free { asserts: out, show, exact })
+}
+
+/// i - k, in the one form that all bytes of an element share.
+fn back(i: T, k: u64) -> T {
+    let (base, more) = base_plus(i);
+    let c = b64(more.wrapping_sub(k));
+    base.map_or(c, |b| add(b, c))
+}
+
+/// A read of whole elements after writes of whole elements, as choices: the value written last
+/// at this place, or else what was there. Then the array itself is only read, see `words`.
+fn without_stores(t: T, bytes: bool, memo: &mut HashMap<T, T>) -> T {
+    fn look(m: T, i: T, bytes: bool, left: u32) -> Option<T> {
+        match node(m) {
+            N::Store(a, j, v) if left > 0 && (bytes || low_bits(j).0 > 0) => {
+                let k = low_bits(i).0.min(low_bits(j).0).min(3);
+                let k = low_bits(i).1 & mask(k);
+                // `sel` has passed by the writes to other bytes of an element.
+                match sel(m, i) {
+                    x if node(x) != N::Sel(m, i) => match node(x) {
+                        N::Sel(m, i) => look(m, i, bytes, left - 1),
+                        _ => Some(x),
+                    },
+                    _ => Some(ite(eq(back(i, k), back(j, k)), v, look(a, i, bytes, left - 1)?)),
+                }
+            }
+            N::ArrVar(_) => Some(sel(m, i)),
+            _ => None,
+        }
+    }
+    if let Some(r) = memo.get(&t) {
+        return *r;
+    }
+    for k in kids(node(t)) {
+        without_stores(k, bytes, memo);
+    }
+    let r = subst(t, memo);
+    let r = match node(r) {
+        N::Sel(m, i) if (bytes || low_bits(i).0 > 0) && matches!(node(m), N::Store(..)) => look(m, i, bytes, 32).unwrap_or(r),
+        _ => r,
+    };
+    memo.insert(t, r);
+    r
+}
+
 /// Memory that the question reads only at fixed places, such as a region of two words,
 /// is no more than a few free numbers. For each byte read there, the same byte of a
-/// 64-bit variable for its word. Other arrays are left out: their bytes can be one and the same.
-fn words(asserts: &[T], show: &[T]) -> HashMap<T, T> {
+/// 64-bit variable for its word. Where the places are not fixed, but each is a known byte of
+/// some element of 2, 4 or 8 bytes, whole elements are read from an unknown function instead.
+/// Such elements never overlap, so any function will do, and nothing is lost.
+/// The same works byte by byte, with only the lowest byte of each number in use, but only if `bytes`:
+/// it takes most questions longer, and a few much shorter.
+fn words(asserts: &[T], show: &[T], bytes: bool) -> HashMap<T, T> {
     let mut todo: Vec<T> = asserts.iter().chain(show).copied().collect();
     let mut seen = HashSet::new();
-    let mut fixed: Vec<(T, T, u64)> = vec![];
+    // Lists, not maps, so that the same question always gets the same text.
+    let mut read: Vec<(T, Vec<(T, T)>)> = vec![];
     let mut other = HashSet::new();
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {
             continue;
         }
         match node(t) {
-            N::Sel(a, i) if as_const(i).is_some() && matches!(node(a), N::ArrVar(_)) => {
-                fixed.push((t, a, as_const(i).unwrap()));
+            N::Sel(a, i) if matches!(node(a), N::ArrVar(_)) => {
+                match read.iter_mut().find(|r| r.0 == a) {
+                    Some(r) => r.1.push((t, i)),
+                    None => read.push((a, vec![(t, i)])),
+                }
+                todo.push(i);
             }
             // Reached on its own, so by some other use than the one above.
             N::ArrVar(_) => {
@@ -664,14 +887,32 @@ fn words(asserts: &[T], show: &[T]) -> HashMap<T, T> {
             n => todo.extend(kids(n)),
         }
     }
-    let mut word = HashMap::new();
-    let mut out = HashMap::new();
-    for (t, a, i) in fixed.into_iter().filter(|f| !other.contains(&f.1)) {
-        let w = *word.entry((a, i / 8)).or_insert_with(|| var(64));
-        let k = 8 * (i % 8) as u8;
-        out.insert(t, ext(k + 7, k, w));
+    let mut out: Vec<(T, T)> = vec![];
+    for (a, all) in read.into_iter().filter(|r| !other.contains(&r.0)) {
+        let mut word = HashMap::new();
+        let fixed = all.iter().all(|r| as_const(r.1).is_some());
+        let known = all.iter().map(|r| low_bits(r.1).0).min().unwrap().min(3);
+        for (t, i) in all {
+            let (w, k) = match as_const(i) {
+                Some(i) if fixed => (*word.entry(i / 8).or_insert_with(|| var(64)), (i % 8) as u8),
+                _ if bytes || known > 0 => {
+                    let k = low_bits(i).1 & mask(known);
+                    (elem(a, back(i, k)), k as u8)
+                }
+                _ => continue,
+            };
+            out.push((t, ext(8 * k + 7, 8 * k, w)));
+        }
     }
-    out
+    // A place can itself be read from memory, as in `link[head[0]]`.
+    loop {
+        let mut memo: HashMap<T, T> = out.iter().copied().collect();
+        let old = out.clone();
+        out.iter_mut().for_each(|(_, r)| *r = subst(*r, &mut memo));
+        if out == old {
+            return memo;
+        }
+    }
 }
 
 /// The whole answer of Bitwuzla to the question that Z3 got, or what went wrong.
@@ -727,14 +968,28 @@ fn elements(terms: &[T], seen: &mut HashSet<T>) -> Vec<T> {
     out
 }
 
-/// For a formula with one variable `i`: the `k` of each element index `i + k`, except 0.
-fn shifts(f: &Formula) -> Vec<T> {
+/// For a formula with one variable `i`: which `i` makes each element index `i + k`, `i - k`, or a choice of such, be `at`.
+fn shifts(f: &Formula, at: T) -> Vec<T> {
     let [i] = f.vars[..] else { return vec![] };
-    let mut out = vec![];
-    for ix in &f.idx {
-        let k = subst(*ix, &mut HashMap::from([(i, b64(0))]));
-        if as_const(k) != Some(0) && add(i, k) == *ix && !out.contains(&k) {
-            out.push(k);
+    let (mut todo, mut out) = (f.idx.clone(), vec![]);
+    while let Some(ix) = todo.pop() {
+        let back = match node(ix) {
+            N::Ite(_, a, b) => {
+                todo.extend([b, a]);
+                continue;
+            }
+            N::Sub(a, k) if a == i && !mentions(k, i) => add(at, k),
+            N::Add(k, a) if a == i && !mentions(k, i) => sub(at, k),
+            _ => {
+                let k = subst(ix, &mut HashMap::from([(i, b64(0))]));
+                if as_const(k) == Some(0) || add(i, k) != ix {
+                    continue;
+                }
+                sub(at, k)
+            }
+        };
+        if !out.contains(&back) {
+            out.push(back);
         }
     }
     out
@@ -775,6 +1030,8 @@ struct Printer {
     text: String,
     arrays: bool,
     seqs: Vec<u32>,
+    /// The arrays whose elements are functions here.
+    elems: Vec<T>,
 }
 impl Printer {
     /// A sequence is a function that nothing is known about, apart from what `unfold` says.
@@ -783,6 +1040,13 @@ impl Printer {
             self.text += &format!("(declare-fun s{} ((_ BitVec 64)) (_ BitVec 64))\n", self.seqs.len());
             self.seqs.push(d);
             self.seqs.len() - 1
+        })
+    }
+    fn elements(&mut self, a: T) -> usize {
+        self.elems.iter().position(|x| *x == a).unwrap_or_else(|| {
+            self.text += &format!("(declare-fun e{} ((_ BitVec 64)) (_ BitVec 64))\n", self.elems.len());
+            self.elems.push(a);
+            self.elems.len() - 1
         })
     }
     fn put(&mut self, t: T) -> String {
@@ -806,6 +1070,8 @@ impl Printer {
                     N::Add(..) => "bvadd".into(),
                     N::Sub(..) => "bvsub".into(),
                     N::Mul(..) => "bvmul".into(),
+                    N::Udiv(..) => "bvudiv".into(),
+                    N::Urem(..) => "bvurem".into(),
                     N::And(..) => "bvand".into(),
                     N::Or(..) => "bvor".into(),
                     N::Xor(..) => "bvxor".into(),
@@ -825,6 +1091,7 @@ impl Printer {
                     N::Sel(..) => "select".into(),
                     N::Lshr(..) => "bvlshr".into(),
                     N::Seq(d, _) => format!("s{}", self.sequence(d)),
+                    N::Elem(a, _) => format!("e{}", self.elements(a)),
                     N::MulHigh(..) => String::new(),
                     _ => unreachable!(),
                 };
@@ -855,10 +1122,10 @@ impl Printer {
 const ARR: &str = "(Array (_ BitVec 64) (_ BitVec 8))";
 
 pub fn smt(asserts: &[T], show: &[T], steps: u64) -> (String, Vec<String>) {
-    let mut p = Printer { ids: HashMap::new(), text: String::new(), arrays: false, seqs: vec![] };
+    let mut p = Printer { ids: HashMap::new(), text: String::new(), arrays: false, seqs: vec![], elems: vec![] };
     let names: Vec<String> = asserts.iter().map(|a| p.put(*a)).collect();
     let shown = show.iter().map(|a| p.put(*a)).collect();
-    let logic = match (p.arrays, p.seqs.is_empty()) {
+    let logic = match (p.arrays, p.seqs.is_empty() && p.elems.is_empty()) {
         (true, true) => "QF_ABV",
         (false, true) => "QF_BV",
         (true, false) => "QF_AUFBV",

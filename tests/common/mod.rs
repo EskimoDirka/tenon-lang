@@ -42,7 +42,7 @@ pub fn reg_forms() -> Vec<Ins> {
             }
         }
         v.extend([32, 64].map(|w| ins(Op::Bswap, Opnd::Reg((d, w)), Opnd::Reg((d, w)))));
-        v.push(ins(Op::Mul, Opnd::Reg((RAX, 64)), Opnd::Reg((d, 64))));
+        v.extend([Op::Mul, Op::Div].map(|op| ins(op, Opnd::Reg((RAX, 64)), Opnd::Reg((d, 64)))));
         for s in regs() {
             let (d, s) = (Opnd::Reg((d, 64)), Opnd::Reg((s, 64)));
             v.push(ins(Op::Imul, d, s));

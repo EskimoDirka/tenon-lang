@@ -196,9 +196,12 @@ impl Rs<'_> {
                 }
                 Bool
             }
-            Expr::Forall { var, lo, hi, body } => {
+            Expr::Forall { some, var, lo, hi, body } => {
                 if !top {
-                    return self.bad("`forall` may only start a line, or follow `=>` or another `forall ..:`");
+                    return self.bad("`forall` and `exists` may only start a line, or follow `=>` or `forall ..:`");
+                }
+                if *some && !self.bound.is_empty() {
+                    return self.bad("`exists` cannot follow `forall`; nor can anything but plain terms follow `exists ..:`");
                 }
                 self.want(lo, Int)?;
                 self.want(hi, Int)?;
@@ -206,17 +209,17 @@ impl Rs<'_> {
                     return self.bad(format!("`{var}` is already a name"));
                 }
                 self.bound.push(var.clone());
-                let s = self.go(body, true)?;
+                let s = self.go(body, !some)?;
                 self.bound.pop();
                 if s != Bool {
-                    return self.bad("the body of `forall` must be true or false");
+                    return self.bad("the body of `forall` or `exists` must be true or false");
                 }
                 Bool
             }
             Expr::Bin(o, a, c) => {
                 let (arg, res) = match o {
                     BinOp::Or | BinOp::And => (Bool, Bool),
-                    BinOp::Mul | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shr => (Int, Int),
+                    BinOp::Div | BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shr => (Int, Int),
                     _ => {
                         let mut wide = false;
                         for x in [a, c] {
@@ -227,8 +230,8 @@ impl Rs<'_> {
                             }
                         }
                         return Ok(match o {
-                            BinOp::Add | BinOp::Sub if wide => Wide,
-                            BinOp::Add | BinOp::Sub => Int,
+                            BinOp::Add | BinOp::Sub | BinOp::Mul if wide => Wide,
+                            BinOp::Add | BinOp::Sub | BinOp::Mul => Int,
                             _ => Bool,
                         });
                     }
@@ -506,6 +509,10 @@ impl View {
         }
         shr(sub(elem_off(i, self.outer), self.off), self.inner.trailing_zeros() as u8)
     }
+    /// The callee's other elements inside the caller's element `i`, when the callee's are smaller.
+    pub fn rest(&self, i: T) -> Vec<T> {
+        (1..self.outer as u64 / self.inner as u64).map(|k| add(self.inward(i), b64(k))).collect()
+    }
 }
 #[derive(Default)]
 struct St {
@@ -517,6 +524,16 @@ struct St {
     in_def: bool,
     /// Inside the step of a sequence: its name, and what stands for the element before.
     own: Option<(String, T)>,
+    /// What `exists` says, and what stands for the element that it speaks of.
+    some: Option<(T, T)>,
+    /// Read `exists ..` as false.
+    none: bool,
+}
+/// A contract line that has to be shown.
+pub struct Claim {
+    pub goal: Formula,
+    /// For a line with `exists`: no element is as it says. The goal then is the line without this way out.
+    pub denied: Option<Formula>,
 }
 /// A value in a contract line: truth or a 64-bit number, or a longer number, lowest element first.
 enum Value {
@@ -551,13 +568,37 @@ impl Value {
 fn below(a: &[T], b: &[T]) -> T {
     a.iter().zip(b).fold(bool(false), |low, (x, y)| disj(ult(*x, *y), conj(low, eq(*x, *y))))
 }
+/// a * b, as long as both together, so nothing is lost. One row for each element of b, as on paper.
+fn wide_mul(a: &[T], b: &[T]) -> Vec<T> {
+    let mut sum = vec![b64(0); a.len() + b.len()];
+    for (k, y) in b.iter().enumerate() {
+        let mut row = vec![];
+        let mut carry = b64(0);
+        for x in a {
+            let two = wide_add(&[mul(*x, *y), mul_high(*x, *y)], &[carry, b64(0)]);
+            row.push(two[0]);
+            carry = two[1];
+        }
+        row.push(carry);
+        // The rows so far stay below what this one can add to.
+        let part = wide_add(&sum[k..k + row.len()], &row);
+        sum[k..k + row.len()].copy_from_slice(&part[..row.len()]);
+    }
+    sum
+}
+/// Did the sum r of a, b and perhaps 1 pass 2^64? Its top bit tells: both numbers have theirs
+/// set, or one has and it is gone in r. Solvers handle this better than comparisons.
+fn carry_out(a: T, b: T, r: T) -> T {
+    let top = or(and(a, b), and(or(a, b), xor(r, b64(u64::MAX))));
+    eq(ext(63, 63, top), bv(1, 1))
+}
 /// a + b, one element longer than both, so nothing is lost.
 fn wide_add(a: &[T], b: &[T]) -> Vec<T> {
     let mut carry = bool(false);
     let mut out = vec![];
     for (x, y) in a.iter().zip(b) {
         let r = add(add(*x, *y), ite(carry, b64(1), b64(0)));
-        carry = disj(ult(r, *x), conj(carry, eq(r, *x)));
+        carry = if as_bool(carry) == Some(false) { ult(r, *x) } else { carry_out(*x, *y, r) };
         out.push(r);
     }
     out.push(ite(carry, b64(1), b64(0)));
@@ -591,11 +632,25 @@ pub fn pointer_fits(p: T, len: T) -> T {
 }
 
 impl Cx<'_> {
-    /// The formula, and the conditions under which it is defined.
+    /// The formula to rely on, and the conditions under which it is defined. The element of
+    /// an `exists` is a new number that nothing else is known about.
     pub fn formula(&self, e: &Expr) -> (Formula, Vec<Formula>) {
         let mut s = St::default();
         let m = self.top(e, &mut s);
         (Formula { vars: s.vars, m, idx: s.idx }, s.defined)
+    }
+    /// The same line as something to prove.
+    pub fn claim(&self, e: &Expr) -> Claim {
+        let mut s = St::default();
+        let m = self.top(e, &mut s);
+        match s.some {
+            None => Claim { goal: Formula { vars: s.vars, m, idx: s.idx }, denied: None },
+            Some((x, is)) => {
+                let mut without = St { none: true, ..St::default() };
+                let goal = Formula::plain(self.top(e, &mut without));
+                Claim { goal, denied: Some(Formula { vars: vec![x], m: not(is), idx: s.idx }) }
+            }
+        }
     }
     /// May element `i` be touched, by this `live` line? And when the line makes sense.
     pub fn live(&self, l: &Live, i: T) -> (Formula, Vec<Formula>) {
@@ -630,7 +685,7 @@ impl Cx<'_> {
     }
     fn top(&self, e: &Expr, s: &mut St) -> T {
         match e {
-            Expr::Forall { var: name, lo, hi, body } => {
+            Expr::Forall { some, var: name, lo, hi, body } => {
                 let (lo, hi) = (self.val(lo, s), self.val(hi, s));
                 let x = var(64);
                 s.vars.push(x);
@@ -640,6 +695,13 @@ impl Cx<'_> {
                 let m = self.top(body, s);
                 s.guard.pop();
                 s.bound.pop();
+                if *some {
+                    // Whether the line is defined was asked for every element.
+                    s.vars.pop();
+                    let is = conj(range, m);
+                    s.some = Some((x, is));
+                    return if s.none { bool(false) } else { is };
+                }
                 implies(range, m)
             }
             Expr::Implies(a, c) => {
@@ -763,6 +825,10 @@ impl Cx<'_> {
                         self.need(s, mul_ok(a, c));
                         mul(a, c)
                     }
+                    BinOp::Div | BinOp::Rem => {
+                        self.need(s, not(eq(c, b64(0))));
+                        if *o == BinOp::Div { udiv(a, c) } else { urem(a, c) }
+                    }
                     BinOp::BitAnd => and(a, c),
                     BinOp::BitOr => or(a, c),
                     BinOp::BitXor => xor(a, c),
@@ -774,8 +840,11 @@ impl Cx<'_> {
             }
         })
     }
-    /// Sums, differences and comparisons with a wide number on at least one side.
+    /// Sums, differences, products and comparisons with a wide number on at least one side.
     fn wide(&self, o: BinOp, a: Value, c: Value, s: &mut St) -> Value {
+        if o == BinOp::Mul {
+            return Wide(wide_mul(&a.limbs(1), &c.limbs(1)));
+        }
         let n = a.len().max(c.len());
         let (a, c) = (a.limbs(n), c.limbs(n));
         One(match o {
@@ -799,7 +868,7 @@ fn is_wide(b: &Block, e: &Expr) -> bool {
     match e {
         Expr::Wide { .. } => true,
         Expr::Name(n) => b.defs.iter().any(|d| d.0 == *n && is_wide(b, &d.1.e)),
-        Expr::Bin(BinOp::Add | BinOp::Sub, x, y) | Expr::If(_, x, y) => is_wide(b, x) || is_wide(b, y),
+        Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, x, y) | Expr::If(_, x, y) => is_wide(b, x) || is_wide(b, y),
         _ => false,
     }
 }
@@ -894,6 +963,19 @@ impl World<'_> {
                 self.big(&d.1.e, env, true)
             }
             Expr::If(c, x, y) => self.big(if self.ev(c, env, in_def)? != 0 { x } else { y }, env, in_def),
+            Expr::Bin(BinOp::Mul, x, y) => {
+                let (x, y) = (self.big(x, env, in_def)?, self.big(y, env, in_def)?);
+                let mut out = vec![0u8; x.len() + y.len()];
+                for (i, a) in x.iter().enumerate() {
+                    let mut rest = 0u32;
+                    for (k, o) in out[i..].iter_mut().enumerate() {
+                        rest += *o as u32 + *a as u32 * y.get(k).copied().unwrap_or(0) as u32;
+                        *o = rest as u8;
+                        rest >>= 8;
+                    }
+                }
+                Ok(out)
+            }
             Expr::Bin(o, x, y) => {
                 let (x, y) = (self.big(x, env, in_def)?, self.big(y, env, in_def)?);
                 let sign = if *o == BinOp::Sub { -1 } else { 1 };
@@ -943,21 +1025,22 @@ impl World<'_> {
                     self.ev(c, env, in_def)?
                 }
             }
-            Expr::Forall { var, lo, hi, body } => {
+            Expr::Forall { some, var, lo, hi, body } => {
                 let (lo, hi) = (self.ev(lo, env, in_def)?, self.ev(hi, env, in_def)?);
                 let long = hi.saturating_sub(lo) > LONGEST;
                 for i in lo..if long { lo + FIRST } else { hi } {
                     env.push((var.clone(), i));
                     let r = self.ev(body, env, in_def);
                     env.pop();
-                    if r? == 0 {
-                        return Ok(0);
+                    // One element settles it: a false one for `forall`, a true one for `exists`.
+                    if (r? != 0) == *some {
+                        return Ok(*some as u64);
                     }
                 }
                 if long {
                     return Err(TooLong);
                 }
-                1
+                !*some as u64
             }
             Expr::If(c, x, y) => self.ev(if self.ev(c, env, in_def)? != 0 { x } else { y }, env, in_def)?,
             Expr::Wide { .. } => unreachable!("`resolve` lets no wide number get here"),
@@ -998,6 +1081,8 @@ impl World<'_> {
                     BinOp::Add => a.checked_add(c).ok_or(Undefined)?,
                     BinOp::Sub => a.checked_sub(c).ok_or(Undefined)?,
                     BinOp::Mul => a.checked_mul(c).ok_or(Undefined)?,
+                    BinOp::Div => a.checked_div(c).ok_or(Undefined)?,
+                    BinOp::Rem => a.checked_rem(c).ok_or(Undefined)?,
                     BinOp::BitAnd => a & c,
                     BinOp::BitOr => a | c,
                     BinOp::BitXor => a ^ c,

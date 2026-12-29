@@ -3,12 +3,12 @@
 x86-64 assembly with contracts. The tool checks every instruction and adds none. SPEC.md has every rule: `tenon help 7` prints its section 7, `tenon help E-INV` explains a code.
 
 ```text
-tenon fmt FILE                          fix the spelling; run it before check
+tenon fmt FILE                          fix the spelling, before check
 tenon check FILE                        done when it prints "ok":true, with every block at L2
 tenon serve                             run it once: proofs are remembered, so checks after an edit are faster
 tenon build FILE OUT                    once it is ok: prove it with two solvers, write OUT.s and OUT.h for C
-tenon run FILE BLOCK --trace n=2 buf=0x0102   step through a block, also one that fails
-tenon known FILE LINE                   what is known just before a line
+tenon run FILE BLOCK --trace n=2 buf=0x0102   step through a block
+tenon known FILE LINE                   what is known before a line
 ```
 
 ```tenon
@@ -58,11 +58,11 @@ loop @next
 
 ## Expressions
 
-- `forall x in A..B: EXPR` covers `A <= x < B`. It starts a line or follows `=>` or another `forall ..:`, never `&&`, `||` or `!`.
-- Operators `=> || && ! == != < <= > >= & | ^ >> + - *` (brackets between different bit operators) and `(if C then A else B)`, constant `MAX` = 2^64 - 1, element `d[i]` now, `old d[i]` on entry. `old` works only on `&mut` regions.
+- `forall x in A..B: EXPR` covers `A <= x < B`. It starts a line or follows `=>` or a `forall ..:`, never `&&`, `||` or `!`. `exists x in A..B: EXPR`, for some element, may not follow `forall`.
+- Operators `=> || && ! == != < <= > >= & | ^ >> + - * / %` (brackets between different bit operators) and `(if C then A else B)`, constant `MAX` = 2^64 - 1, element `d[i]` now, `old d[i]` on entry. `old` works only on `&mut` regions.
 - All values are unsigned 64-bit. **Nothing may wrap or index outside a region, for any input,** else `C-UNDEF`. The left side of `=>` and `&&` protects the right side, and each line may rely on those above it. So write `n > 0 && d[n - 1] == 0`, and `give r <= n` before `forall i in 0..r: ...`.
 - A region is at most 2^56 bytes, so its length plus 1 never wraps and an index is never `MAX`.
-- `a[0..4]` on `u64` elements is one 256-bit number, element 0 lowest. It takes `+`, `-`, comparisons and `if`.
+- `a[0..4]` on `u64` elements is one 256-bit number, element 0 lowest. It takes `+`, `-`, `*`, comparisons and `if`.
 - Example: `seq x[0] = 0, x[k + 1] = x[k] ^ d[k], k < n`, then `inv rax == x[rcx]` and `give r == x[n]`.
 - Register names are allowed only in `inv` and `dec`, for registers that hold a number.
 
@@ -78,7 +78,7 @@ loop @next
 - Registers not listed in `in`, the upper part of a narrow `in`, and the flags on entry, at a loop head and after a `call` are junk. Reading junk is an error. A 32-bit write zeroes the upper half; an 8- or 16-bit write keeps the rest.
 - `rsp` cannot be named. `push` and `pop` pair up on every path.
 
-## The 43 everyday instructions
+## The 44 everyday instructions
 
 | | Forms (r register, m memory, i constant) | Flags afterwards |
 |---|---|---|
@@ -91,20 +91,21 @@ loop @next
 | `neg` `not` | r | `neg` sets all, `not` keeps |
 | `imul` | r64,r64 r64,m64 | cf of |
 | `mul` | r64: rdx:rax = rax * r | cf of |
+| `div` | r64: rax / r in rax, rest in rdx; first `xor edx, edx` | junk |
 | `shl` `shr` `sar` | r, constant 1..width-1 | cf zf sf |
 | `rol` `ror` | r, constant 1..width-1 | cf set, zf sf kept |
 | `bswap` | r32 r64 | kept |
 | `push` `pop` | r64 | kept |
 | `cmove` `cmovne` `cmovb` `cmovae` | r64,r64 | kept |
-| `rep movsb` `rep stosb` | copy `rcx` bytes from `[rsi]` to `[rdi]`; fill them with `al`. No loop needed. Pointers end behind the bytes, `rcx` = 0 | kept |
+| `rep movsb` `rep stosb` | copy `rcx` bytes from `[rsi]` to `[rdi]`; fill them with `al`. Pointers end behind the bytes, `rcx` = 0 | kept |
 | `jmp` `je` `jne` `jb` `jae` `jbe` `ja` `jl` `jge` `jle` `jg` | label | kept |
 | `call` `ret` | block name; none | junk after `call` |
 
-`jb jae jbe ja` are unsigned. Constants are sign-extended from 32 bits, except in `mov r64, i`; write -1 for all ones. Numbers from 65536 on are hex: `0x10000`. No `div` or float instructions. Vectors: `tenon help vectors`. To return a pointer, as an allocator does, or call a block with a `live` line: `tenon help pointers`.
+`jb jae jbe ja` are unsigned. Constants are sign-extended from 32 bits, except in `mov r64, i`; write -1 for all ones. Numbers from 65536 on are hex: `0x10000`. No floats. Vectors: `tenon help vectors`. Returned pointers, `live` lines: `tenon help pointers`.
 
 ## Calls
 
-`call name` runs a block of the same file. Its `in` registers must hold what they ask for, its `need` lines must hold, and a region passed must fit inside yours; a `&mut` one shares no byte with the others. Afterwards you know its `out` registers and `give` lines. Its `clobber` registers and the flags are junk, and they belong in your `clobber` unless you save them with `push` and `pop`. No recursion.
+`call name` runs a block of the same file. Its `in` registers must hold what they ask for, its `need` lines must hold, and a region passed must fit inside yours; a `&mut` one overlaps no other. Afterwards you know its `out` registers and `give` lines. Its `clobber` registers and the flags are junk, and they belong in your `clobber` unless you save them with `push` and `pop`. No recursion.
 
 ## When check says no
 

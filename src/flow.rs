@@ -255,6 +255,9 @@ impl Step<'_> {
             }
         } else if !zeroing {
             self.read(k, &i.src);
+            if i.op == Op::Div {
+                self.int(k, (RDX, 64));
+            }
             if i.op.reads_dst() {
                 self.read(k, &i.dst);
             }
@@ -273,7 +276,7 @@ impl Step<'_> {
             Some(_) if i.op.sets_flags() => 0, // they depend on the address
             _ => i.op.flags_after(k.flags),
         };
-        if i.op == Op::Mul {
+        if matches!(i.op, Op::Mul | Op::Div) {
             (k.regs[RAX as usize], k.regs[RDX as usize]) = (Know::Int(64), Know::Int(64));
             return;
         }
