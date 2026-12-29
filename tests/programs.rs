@@ -218,6 +218,28 @@ fn writing_a_ring_buffer_is_proven() {
     assert!(!c.ok && c.reports[0].tests.as_ref().unwrap().failed.is_some(), "{}", c.json);
 }
 
+/// Two kinds of contract that ran out of budget in the benchmark (D45): a move within one
+/// buffer, and a position returned through memory beside a changed buffer.
+#[test]
+fn moves_and_results_in_memory_are_proven() {
+    let program = |n: &str| std::fs::read_to_string(format!("{}/tests/programs/{n}.tn", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let (moved, filled) = (program("move_down"), program("fill_at"));
+    for good in [&moved, &filled] {
+        let c = check(good);
+        assert!(c.ok, "{}", c.json);
+    }
+    for (src, a, b) in [
+        // Every pass also clears the first byte.
+        (&moved, "  add rcx, 1\n  add rdx, 1\n", "  mov byte [rdi], 0\n  add rcx, 1\n  add rdx, 1\n"),
+        // The place is one too far.
+        (&filled, "  mov byte [rdi + rax], cl\n", "  mov byte [rdi + rax], cl\n  add rax, 1\n"),
+    ] {
+        assert!(src.contains(a));
+        let c = check(&src.replacen(a, b, 1));
+        assert!(!c.ok && c.reports[0].level < Level::Proven, "{}", c.json);
+    }
+}
+
 /// No region is longer than 2^56 bytes, so an end index is never `MAX`. A length in the
 /// caller's hands is still not trusted: a block cannot claim a region longer than that.
 #[test]

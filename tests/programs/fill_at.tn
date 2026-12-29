@@ -1,0 +1,31 @@
+block fill_at
+  in rdi = b: &mut [u8; n]
+  in rsi = n: u64
+  in rdx = at: &mut [u64; 1]
+  in cl = v: u8
+  clobber rax, flags
+  stack 0
+  give at[0] <= n
+  give at[0] < n => old b[at[0]] == 0 && b[at[0]] == v
+  give forall i in 0..at[0]: old b[i] != 0 && b[i] == old b[i]
+  give forall i in at[0] + 1..n: b[i] == old b[i]
+{
+  xor eax, eax
+  test rsi, rsi
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: old b[i] != 0
+  dec n - rax
+  cmp byte [rdi + rax], 0
+  je @hit
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+  jmp @done
+@hit:
+  mov byte [rdi + rax], cl
+@done:
+  mov qword [rdx], rax
+  ret
+}
