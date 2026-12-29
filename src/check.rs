@@ -6,7 +6,7 @@ use crate::interp::{self, Fail, Input, V};
 use crate::json::{obj, s, J};
 use crate::log::State;
 use crate::mutate::{self, Score};
-use crate::solve::{Question, Solver, Verdict, RLIMIT};
+use crate::solve::{Question, Solver, Verdict};
 use crate::symex::{self, Entry, Fact, Ob};
 use crate::syntax::*;
 use crate::term::*;
@@ -709,15 +709,14 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
 
 /// Is every claim about this body proved, or with `only`, every claim that `only` had failed
 /// before? For a block whose contract is fine and whose runs went well. The first claim that
-/// fails ends the work, and a question gets a small budget: most wrong repairs would
-/// otherwise take longer than the check itself.
+/// fails ends the work.
 fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver, refuted: &Arc<HashSet<Question>>) -> bool {
     let Ok(flow) = flow_of(b, all) else { return false };
     let failed = AtomicBool::new(false);
     let solvers: Vec<Mutex<Solver>> = (0..PARTS).map(|_| Mutex::new(sv.fresh())).collect();
     let done = in_parallel(if only.is_some() { 1 } else { PARTS }, |k| {
         let mut sv = solvers[k].lock().unwrap();
-        (sv.budget, sv.refuted) = (RLIMIT / 20, refuted.clone());
+        sv.refuted = refuted.clone();
         let e = symex::entry(b);
         let obs = symex::run(b, &flow, &e).ok()?;
         let was = |o: &&Ob| only.is_none_or(|r| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));

@@ -54,8 +54,6 @@ pub struct Solver {
     pub time: Duration,
     /// Changes the solver's choices, not what counts as a proof. For tests of how steady proofs are.
     pub seed: Option<u32>,
-    /// Steps per question, at most `RLIMIT`.
-    pub budget: u64,
 }
 
 fn find(name: &str, var: &str) -> String {
@@ -83,7 +81,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3");
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, budget: RLIMIT })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed: None })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -97,8 +95,8 @@ impl Solver {
     }
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
-        let (seed, second, budget) = (self.seed, self.second.clone(), self.budget);
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed, budget }
+        let (seed, second) = (self.seed, self.second.clone());
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed }
     }
 
     /// The questions so far that had a counterexample.
@@ -177,8 +175,7 @@ impl Solver {
         }
         let t = Instant::now();
         self.queries += 1;
-        let limit = format!(":rlimit {})", self.budget);
-        let mut v = self.ask(&key.0.replacen(&format!(":rlimit {RLIMIT})"), &limit, 1), &key.1);
+        let mut v = self.ask(&key.0, &key.1);
         if let (Some(b), false) = (&self.second, matches!(v, Verdict::Unknown(_))) {
             let want = if v == Verdict::Proved { "unsat" } else { "sat" };
             let got = ask_second(b, &key.0);
