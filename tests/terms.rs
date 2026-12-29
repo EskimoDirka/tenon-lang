@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use tenon::contract::Formula;
 use tenon::interp::Rng;
 use tenon::solve::{of_division, of_product, Solver, Verdict};
+use tenon::symex::Fact;
 use tenon::term::*;
 
 /// Build a random 64-bit term over the leaves; `raw` says how to combine.
@@ -370,6 +371,27 @@ fn claims_about_two_written_runs() {
             assert_ne!(ask(m, true, n1, n2), Verdict::Proved, "{why}");
         }
     }
+}
+
+/// The end of an insertion: eight bytes from `p` and the eight before `q` move one place up,
+/// and then the new byte goes to `p`. It lies beside the older of the two runs, which must
+/// still be asked about last, without the writes of the other. Otherwise questions run out of steps.
+#[test]
+fn a_late_byte_does_not_make_its_run_the_newer_one() {
+    let (t, p, q, d, v) = (var(64), var(64), var(64), arr_var(), var(8));
+    let at = |base: T, k: u64| add(base, b64(k));
+    let last = sub(q, b64(8));
+    let word = |from: T| (0..8).rev().map(|k| sel(d, at(from, k))).reduce(cat).unwrap();
+    let up = |m: T, to: T, w: T| (0..8).fold(m, |m, k| store(m, at(to, k + 1), ext(8 * k as u8 + 7, 8 * k as u8, w)));
+    let (one, two) = (var(64), var(64));
+    let facts = [ult(q, b64(1 << 56)), not(ult(q, p)), ult(sub(q, p), b64(16)), not(ult(sub(q, p), b64(8))), eq(one, word(p)), eq(two, word(last))];
+    let facts: Vec<Fact> = facts.map(|f| Fact::new(Formula::plain(f))).into();
+    let m = store(up(up(d, p, one), last, two), p, v);
+    let moved = implies(conj(ult(p, t), not(ult(q, t))), eq(sel(m, t), sel(d, sub(t, b64(1)))));
+    let mut sv = Solver::new().unwrap();
+    assert_eq!(sv.prove(&facts, false, &Formula { vars: vec![t], m: moved, idx: vec![t] }, &[], &[]), Verdict::Proved);
+    // All other places, and each byte once. The other order needs 23 questions and 20 times as long.
+    assert_eq!(sv.queries, 17);
 }
 
 /// A solver that is told what another one answered does not ask again, takes nothing but a

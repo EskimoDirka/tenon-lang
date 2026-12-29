@@ -402,7 +402,8 @@ impl Solver {
             // What was read there says nothing about other places. Fewer facts never prove more.
             let few: Vec<Fact> = facts.iter().filter(|f| !f.vector).cloned().collect();
             let mut ask = |facts: &[Fact], g: &Formula| self.prove_at(facts, l0, g, cands, &[], Use::All) == Verdict::Proved;
-            return runs.concat().iter().all(|j| ask(facts, &goal.at(&[*j]))) && (ask(&few, &rest) || ask(facts, &rest));
+            // Most claims that fail do so here, and this is one question instead of one for each byte.
+            return (ask(&few, &rest) || ask(facts, &rest)) && runs.concat().iter().all(|j| ask(facts, &goal.at(&[*j])));
         }
         // Each value of a number that `bsf` found. The fact says that it is below `n`.
         let Some((r, n)) = small else { return false };
@@ -447,16 +448,18 @@ impl Solver {
         // `inside` is false, `t` is in none of the runs before, and no read sees their writes.
         let mut inside = bool(false);
         let mut past: Vec<T> = vec![];
+        let mut left = vec![];
         for run in &runs {
-            let left = Formula { vars: vec![t], m: disj(inside, without(g.m, t, &read, &past)), idx: g.idx.clone() };
-            if !run.iter().all(|j| ask(&left.at(&[*j]))) {
-                return Some(false);
-            }
+            left.push(Formula { vars: vec![t], m: disj(inside, without(g.m, t, &read, &past)), idx: g.idx.clone() });
             inside = disj(inside, ult(sub(t, run[0]), b64(run.len() as u64)));
             past.extend(run);
         }
+        // All other places first: one question, and most claims that fail do so here.
         let rest = Formula { vars: vec![t], m: disj(inside, without(g.m, t, &read, &past)), idx: g.idx };
-        ask(&rest).then_some(true)
+        if !ask(&rest) {
+            return None;
+        }
+        Some(runs.iter().zip(&left).all(|(run, now)| run.iter().all(|j| ask(&now.at(&[*j])))))
     }
 
     /// `prove`, but a goal about numbers alone is first tried without the facts
@@ -503,10 +506,22 @@ impl Solver {
         // After `rep movsb`, byte `i` is what byte `i + k` was, so facts are needed there too.
         let from = reads(g.m).into_iter().filter(|r| fresh.iter().any(|i| counts_from(*r, *i))).take(MOVES);
         let from: Vec<T> = from.collect();
+        // Of the bytes that were loaded, a claim needs only those that it speaks of, and what is known where they were.
+        let loaded = |f: &Fact| match node(f.f.m) {
+            N::Eq(a, b) if f.mem && f.f.vars.is_empty() => [a, b].into_iter().find(|v| matches!(node(*v), N::Var(..))),
+            _ => None,
+        };
         let facts: Vec<&Fact> = facts.iter().filter(|f| !(l0 && f.mem)).collect();
+        let (facts, about): (Vec<&Fact>, Vec<T>) = if pick == Use::Own {
+            let kept: Vec<&Fact> = facts.into_iter().filter(|f| loaded(f).is_none_or(|v| mentions(g.m, v))).collect();
+            let about = kept.iter().filter(|f| loaded(f).is_some()).map(|f| f.f.m).chain([g.m]).collect();
+            (kept, about)
+        } else {
+            (facts, vec![g.m])
+        };
         let mut at: Vec<T> = vec![];
         let ground = facts.iter().filter(|f| f.f.vars.is_empty()).flat_map(|f| &f.f.idx);
-        let own: Vec<T> = if pick == Use::Own { reads(g.m).into_iter().take(MOVES).collect() } else { vec![] };
+        let own: Vec<T> = if pick == Use::Own { about.iter().flat_map(|t| reads(*t)).take(MOVES).collect() } else { vec![] };
         let cands = if pick == Use::Own { &own } else { cands };
         for t in fresh.iter().chain(&g.idx).chain(&from).chain(cands).chain(ground) {
             if !at.contains(t) {
@@ -519,7 +534,7 @@ impl Solver {
         let mut asserts = vec![];
         // Those that speak of the goal's memory, or come from facts without `forall`.
         let mut near = vec![];
-        let ours = arrays(g.m);
+        let ours: HashSet<T> = about.iter().flat_map(|t| arrays(*t)).collect();
         for _ in 0..rounds {
             let mut met = vec![];
             for f in &facts {
@@ -586,7 +601,8 @@ enum Use {
     Own,
 }
 
-/// The places in runs in which each is one more than the place before. The run with the newest write comes first.
+/// The places in runs in which each is one more than the place before. `at` starts with the newest write.
+/// Runs come by their oldest write, the newest first: one late write can lie beside a run that is older than the other.
 fn side_by_side(at: &[T]) -> Vec<Vec<T>> {
     let mut all: Vec<(usize, i64, T)> = vec![];
     for j in at {
@@ -601,7 +617,7 @@ fn side_by_side(at: &[T]) -> Vec<Vec<T>> {
             _ => runs.push(vec![x.2]),
         }
     }
-    runs.sort_by_key(|r| at.iter().position(|j| r.contains(j)));
+    runs.sort_by_key(|r| at.iter().rposition(|j| r.contains(j)));
     runs
 }
 

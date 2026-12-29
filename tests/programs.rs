@@ -120,6 +120,21 @@ fn one_byte_too_far_is_rejected_and_really_crashes() {
     assert_eq!(codes(&c), [("E-INV", 13)]);
 }
 
+/// Two edits mend the claims that failed, and all test runs pass, but then another claim
+/// fails. Such a pair is not a repair.
+#[test]
+fn a_pair_that_only_mends_what_failed_is_no_repair() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/solutions/tenon/copy_line.tn");
+    let mut src = std::fs::read_to_string(file).unwrap();
+    for (from, to) in [("  inv rax <= n\n", "  inv rax < n\n"), ("  je @zeros\n", "  jae @zeros\n")] {
+        assert_eq!(src.matches(from).count(), 1);
+        src = src.replace(from, to);
+    }
+    let c = check(&src);
+    assert!(!c.ok);
+    assert!(c.reports[0].problems.iter().all(|p| p.repairs.is_empty()), "{}", c.json);
+}
+
 /// 32 bytes written on each pass. The solver alone runs out of its budget here.
 #[test]
 fn wide_writes_are_proven() {

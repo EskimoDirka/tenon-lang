@@ -445,12 +445,13 @@ fn long_copies() {
 fn a_wrong_byte_is_enough() {
     let (p, t, d, src, r) = (var(64), var(64), arr_var(), arr_var(), var(32));
     let at = |k: u64| add(p, b64(k));
-    let questions = |wrong: Option<u64>, small: bool| {
+    let ask = |wrong: Option<u64>, small: bool, inside: bool| {
         let mut sv = Solver::new().unwrap();
         let from = |k: u64| at(if Some(k) == wrong { k + 1 } else { k });
         let m = (0..32).fold(d, |m, k| store(m, at(k), sel(src, from(k))));
         // The bytes from `p` to `p + 32` come from `src`. Those read lie elsewhere.
-        let mut now = implies(ult(sub(t, p), b64(32)), eq(sel(m, t), sel(src, t)));
+        let same = eq(sel(m, t), sel(src, t));
+        let mut now = if inside { implies(ult(sub(t, p), b64(32)), same) } else { same };
         let mut facts = vec![Fact { vector: true, ..Fact::new(Formula::plain(ult(p, b64(1000)))) }];
         if small {
             now = conj(now, ult(r, bv(32, 32)));
@@ -460,9 +461,12 @@ fn a_wrong_byte_is_enough() {
         let v = sv.prove(&facts, false, &Formula { vars: vec![t], m: now, idx: vec![t] }, &read, &[]);
         (v == Verdict::Proved, sv.queries)
     };
+    let questions = |wrong, small| ask(wrong, small, true);
     assert!(questions(None, false).0 && questions(None, true).0);
-    // The wrong byte, and then the whole claim, for an example. The byte is asked about with few facts first.
-    assert_eq!(questions(Some(3), false), (false, 3));
+    // All other places, the wrong byte with few facts and with all, and then the whole claim, for an example.
+    assert_eq!(questions(Some(3), false), (false, 4));
+    // A claim about more than was written fails before the 32 bytes are asked about.
+    assert_eq!(ask(None, false, false), (false, 5));
     // Four bytes, the whole claim, and more.
     let (proved, asked) = questions(Some(3), true);
     assert!(!proved && asked > 6, "{asked}");
