@@ -215,3 +215,33 @@ fn claims_about_written_runs() {
         }
     }
 }
+
+/// A solver that is told what another one answered does not ask again, takes nothing but a
+/// proof for a proof, and asks whatever is new.
+#[test]
+fn answers_are_passed_on() {
+    let mut sv = Solver::new().unwrap();
+    let x = var(64);
+    let below = |n: u64| ult(x, b64(n));
+    // Proved, refuted, and new.
+    let (yes, no, new) = ([below(5), not(below(9))], [below(5), not(below(3))], [below(6), not(below(9))]);
+    assert_eq!(sv.sat(&yes, &[]), Verdict::Proved);
+    assert!(matches!(sv.sat(&no, &[x]), Verdict::Refuted(_)));
+    let mut other = sv.informed();
+    assert_eq!(other.sat(&yes, &[]), Verdict::Proved);
+    assert!(matches!(other.sat(&no, &[x]), Verdict::Unknown(_)));
+    assert_eq!(other.queries, 0);
+    assert_eq!(other.sat(&new, &[]), Verdict::Proved);
+    assert!(matches!(other.sat(&no, &[]), Verdict::Refuted(_)), "asked without values before");
+    assert_eq!(other.queries, 2);
+    // What it answered itself goes back, unless it was stopped halfway.
+    for keep in [false, true] {
+        let mut third = sv.informed();
+        assert_eq!(third.sat(&[below(7), not(below(8))], &[]), Verdict::Proved);
+        sv.learn(third, keep);
+        let mut last = sv.informed();
+        assert_eq!(last.sat(&[below(7), not(below(8))], &[]), Verdict::Proved);
+        assert_eq!(last.queries, if keep { 0 } else { 1 });
+    }
+    assert_eq!(sv.queries, 4);
+}

@@ -43,15 +43,17 @@ impl Drop for Proc {
     }
 }
 pub type Question = (String, Vec<String>);
+pub type Answers = HashMap<Question, Verdict>;
 pub struct Solver {
     path: String,
     /// Bitwuzla, if every answer needs its agreement.
     second: Option<String>,
     proc: Option<Proc>,
     /// By question and by the values asked for, which an answer carries.
-    seen: HashMap<Question, Verdict>,
-    /// Questions of other solvers that had a counterexample. Not asked again: there is no proof.
-    pub refuted: Arc<HashSet<Question>>,
+    seen: Answers,
+    /// What other solvers answered in the same check. Not asked again: a question is the whole
+    /// text that the solver reads, so the same question has the same answer.
+    pub before: Arc<Answers>,
     pub queries: usize,
     pub time: Duration,
     /// Changes the solver's choices, not what counts as a proof. For tests of how steady proofs are.
@@ -83,7 +85,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3");
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed: None })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -98,12 +100,23 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed }
     }
 
-    /// The questions so far that had a counterexample.
-    pub fn refutations(&self) -> Vec<Question> {
-        self.seen.iter().filter(|x| matches!(x.1, Verdict::Refuted(_))).map(|x| x.0.clone()).collect()
+    /// A `fresh` solver that also knows every answer so far.
+    pub fn informed(&mut self) -> Solver {
+        if !self.seen.is_empty() {
+            Arc::make_mut(&mut self.before).extend(std::mem::take(&mut self.seen));
+        }
+        Solver { before: self.before.clone(), ..self.fresh() }
+    }
+    /// Add what `other` did to the numbers, and with `answers`, what it answered itself.
+    pub fn learn(&mut self, other: Solver, answers: bool) {
+        self.queries += other.queries;
+        self.time += other.time;
+        if answers {
+            self.seen.extend(other.seen);
+        }
     }
 
     /// End the solver process. The next question starts another.
@@ -172,8 +185,10 @@ impl Solver {
         if let Some(v) = self.seen.get(&key) {
             return v.clone();
         }
-        if self.refuted.contains(&key) {
-            return Verdict::Unknown("refuted before".into());
+        match self.before.get(&key) {
+            None => {}
+            Some(Verdict::Proved) => return Verdict::Proved,
+            Some(_) => return Verdict::Unknown("not proved before".into()),
         }
         let t = Instant::now();
         self.queries += 1;

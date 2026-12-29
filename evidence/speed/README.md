@@ -126,6 +126,16 @@ Most of those questions do not change in an edit (`reuse.py`):
 
 Two checks ran at a time, so single times are a little high.
 
+## Wrong programs, before and after D79
+
+One check on four cores. "Same report" leaves out the numbers of `--stats`.
+
+| Programs | Before | After | Same report |
+|---|---|---|---|
+| 16-byte comparison, a `cmp` moved behind its jump (D77) | 36.4 s, 1340 questions | 12.7 s, 547 questions | yes |
+| 12 vector programs, 3 of them right, together | 106 s | 80 s | 12 of 12 |
+| 39 programs from `bench/solutions/tenon` and `programs`, one jump or `inv` changed at random, together | 141 s | 131 s | 39 of 39 |
+
 ## Not measured
 
 - Blood's own speed. Its claims in D61 are **sourced**. We read its source, but its compiler was not run: the session's safety check blocked that.
