@@ -10,6 +10,7 @@ Tenon is assembly for x86-64 with contracts. You write real instructions. The to
 tenon help [SECTION|vectors|CODE]       the short reference (REFERENCE.md), a section of this file, or an error code, as plain text
 tenon fmt FILE                          give the file its canonical spelling (section 9)
 tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
+tenon serve [--stop]                    remember solver answers in the background, or stop doing so
 tenon build FILE OUT                    prove every block with two solvers, then write OUT.s and OUT.h for C (section 8)
 tenon run FILE BLOCK NAME=VALUE...      run a checked block on this CPU: n=5 src=text:hello or src=0x68656c6c6f
 tenon run FILE BLOCK --trace NAME=VALUE...   step through any block on the model, accepted or not
@@ -32,6 +33,8 @@ tenon trusted LOG [propose|approve PRINT --id KEYFILE --why TEXT]   reviews of T
 `WHO` is `--id KEYFILE`, or `--as NAME` where there is no `tenon.trust` file (section 9). Section 9 covers `read` to `dismiss`, `key` and `trusted`, section 7 covers `challenge`. In `NAME=VALUE`, `NAME` is one of the block's own names. A region is given whole, lowest address first; `0x` is an empty one.
 
 Exit status: 0 accepted, 1 rejected or failed, 2 bad usage. In `run`, a `&mut` region you do not give starts as zeros; `model_agrees` compares the CPU with Tenon's own model and is `null` when the regions total over 2048 bytes.
+
+**Fast checks after an edit:** `tenon serve` starts a server in the background and returns. It prints `"started":false` if one was running. It keeps the answers of the solver in memory, and `check`, `edit`, `repair` and `approve` ask it by themselves. A question is remembered by its whole text, so a report is the same with and without a server, except that `assumed` then lists `tenon-serve`. The answer of `edit`, `repair` and `approve` has an `assumed` for it too. `--stats` shows how many answers were `remembered`. `build`, `run` and `challenge` never ask it. Each build of Tenon, each Z3 file and each user has a server of its own, in `/tmp/tenon-UID` or in the directory that `TENON_RUN` names, which must be closed to all others. It ends with `tenon serve --stop`, or after 4 hours without a question.
 
 **To find out why a block fails:** `run --trace` lists what each step changed (the first and last 60 steps) and stops at the first broken rule. `known` lists, for each way to reach the line, what registers and memory hold and which facts are proved or assumed there. There `load0` is the first value read from memory, `rcx@next` is `rcx` at the head of `loop @next`, `&src + 1` is a pointer, and `copy.dst@25` is what the call on line 25 left in `copy`'s `dst`.
 

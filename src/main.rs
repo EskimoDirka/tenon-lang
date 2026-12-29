@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::exit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tenon::challenge::{read_input, Attack};
 use tenon::calls::{called, callers, flow_of};
 use tenon::check::{check_part, in_parallel, Checked, Level, Logged, Opts, Scope};
@@ -19,6 +20,7 @@ use tenon::{cabi, encode, help, known};
 const USAGE: &str = "usage:
   tenon help [SECTION|vectors|CODE]          the short reference, a section of SPEC.md, or an error code
   tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
+  tenon serve [--stop]                       remember proofs in the background; later checks are faster
   tenon build FILE OUT                       prove every block with two solvers, then write OUT.s and OUT.h for C
   tenon fmt FILE                             give the file its canonical spelling
   tenon run FILE BLOCK [NAME=VALUE...]       run a checked block on this CPU
@@ -52,6 +54,8 @@ fn main() {
     let a: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
     match a[..] {
         ["check", file, ..] => check(file, &a[2..]),
+        ["serve"] => serve(""),
+        ["serve", how @ ("--stop" | "--stay")] => serve(how),
         ["build", file, out] => build(file, out),
         ["run", file, block, ..] if a[3..].contains(&"--trace") => {
             let values: Vec<&str> = a[3..].iter().copied().filter(|x| *x != "--trace").collect();
@@ -241,10 +245,13 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
         // A caller was checked against the old header.
         texts.extend(callers(&id, &d.all).into_iter().map(print_block));
     }
+    let served = AtomicBool::new(false);
     let done = in_parallel(texts.len(), |i| {
         let scope = Scope { only: None, rest: &d.all };
         let logged = Logged { log: &d.log, whole: false };
-        let c = check_part(&texts[i], &scope, Some(&logged), &Opts::default(), &mut solver());
+        let mut sv = solver();
+        let c = check_part(&texts[i], &scope, Some(&logged), &Opts::default(), &mut sv);
+        served.fetch_or(sv.is_served(), Ordering::Relaxed);
         (c.ok, c.json.get("blocks").and_then(|b| b.first()).cloned().unwrap_or(J::Null))
     });
     let ok = done.iter().all(|x| x.0);
@@ -252,6 +259,9 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
     kv.push(("block", reports.next().unwrap()));
     if texts.len() > 1 {
         kv.push(("callers", J::Arr(reports.collect())));
+    }
+    if served.into_inner() {
+        kv.push(("assumed", J::Arr(vec![s("tenon-serve")])));
     }
     answer(applied && ok, kv)
 }
@@ -336,7 +346,8 @@ fn challenge(file: &str, block: &str, args: &[&str]) {
     };
     let blocks = parsed(&load(file).0);
     let b = pick(&blocks, block);
-    match tenon::challenge::confirm(b, &blocks, &o.rest, &attack, &mut solver()) {
+    // The claim goes into the log, so it must not rest on what a server remembers.
+    match tenon::challenge::confirm(b, &blocks, &o.rest, &attack, &mut own_solver()) {
         Err(m) => die(&m),
         Ok(Err(m)) => answer(false, vec![("stands", J::Bool(false)), ("message", s(m))]),
         Ok(Ok(claim)) => match edit::challenge(Path::new(file), b, claim.clone(), by, why) {
@@ -349,13 +360,30 @@ fn challenge(file: &str, block: &str, args: &[&str]) {
 fn read(file: &str) -> String {
     std::fs::read_to_string(file).unwrap_or_else(|e| die(&format!("cannot read `{file}`: {e}")))
 }
-fn solver() -> Solver {
+fn own_solver() -> Solver {
     Solver::new().unwrap_or_else(|e| die(&e))
+}
+/// One that asks `tenon serve` first. Only for commands that say so in what they print.
+fn solver() -> Solver {
+    own_solver().served()
 }
 
 fn check_file(src: &str, log: &Option<State>, only: Option<&[&str]>, opts: &Opts, sv: &mut Solver) -> Checked {
     let logged = log.as_ref().map(|log| Logged { log, whole: true });
     check_part(src, &Scope { only, rest: &[] }, logged.as_ref(), opts, sv)
+}
+
+fn serve(how: &str) -> ! {
+    let own = own_solver();
+    let done = match how {
+        "" => tenon::serve::start(own.path()).map(|new| ("started", new)),
+        "--stop" => tenon::serve::stop(own.path()).map(|was| ("stopped", was)),
+        _ => tenon::serve::serve(own).map(|_| ("stopped", true)),
+    };
+    match done {
+        Ok((what, b)) => answer(true, vec![(what, J::Bool(b))]),
+        Err(e) => die(&format!("cannot serve: {e}")),
+    }
 }
 
 fn check(file: &str, args: &[&str]) {
@@ -387,6 +415,7 @@ fn check(file: &str, args: &[&str]) {
     if let (true, J::Obj(kv)) = (stats, &mut j) {
         let st = vec![
             ("queries", J::Num(sv.queries as u64)),
+            ("remembered", J::Num(sv.remembered as u64)),
             ("solver_ms", J::Num(sv.time.as_millis() as u64)),
             ("total_ms", J::Num(t.elapsed().as_millis() as u64)),
         ];
@@ -443,7 +472,7 @@ fn accepted(file: &str, block: &str) -> (Block, Flow) {
         }
     }
     let names: Vec<&str> = only.iter().map(|n| n.as_str()).collect();
-    let c = check_file(&src, &log, Some(&names), &Opts::default(), &mut solver());
+    let c = check_file(&src, &log, Some(&names), &Opts::default(), &mut own_solver());
     let level = c.reports.iter().find(|r| r.id == block).map_or(Level::None, |r| r.level);
     if level == Level::None || print(&c.blocks) != src {
         println!("{}", c.json);

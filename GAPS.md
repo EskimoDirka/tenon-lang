@@ -46,7 +46,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Comparing 16 or more bytes on each pass with 8-byte loads runs out of budget (D69). With vector loads 32 are proven, and the library uses them (D78) | No plan: use vector loads |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
-| Checking a hard block still takes 4 to 7 s after an edit (D64) | After the library of fast routines: remember answers in a running checker |
+| After `tenon serve` has seen a block, 5 of 19 edits of ordinary hard blocks still took 1.1 to 5.1 s, and edits of vector code up to 13 s, because an edit near the start changes most questions. The first check of a block is not faster (D81) | Faster questions: later, when a real routine needs it |
+| If Z3 is given as a bare name or found through `PATH`, `tenon serve` does not start, or its place is tied to a file `z3` in the current directory. Found by the reviewer of D81 | With the next change of `src/solve.rs`: use the full path |
 | `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions, which now include `rep movsb` and `rep stosb`, with Intel's list (D54, D71) | 6: compare with the list, which we could not open so far. The rest is accepted, and in every report that relies on it |
 | A block with `secret` may leave secret values in its `clobber` registers and in its old stack space. An attacking agent found this in `mod_add256` (D54) | Accepted, as in C. A line that asks for wiping, when a routine needs it |
 | `secret` cannot make anything public again, so a routine that may reveal a result by a jump is refused (D54) | When a routine needs it |

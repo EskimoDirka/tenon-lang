@@ -5,7 +5,9 @@ use crate::contract::Formula;
 use crate::symex::Fact;
 use crate::term::*;
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +21,8 @@ const MOVES: usize = 32;
 pub const RLIMIT: u64 = 20_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
 const HANG: Duration = Duration::from_secs(60);
+/// How long the server may take for an easy question, and to send or take what is ready.
+const PROMPT: Duration = Duration::from_secs(2);
 /// How often a waiting solver looks whether its answer is still needed.
 const LOOK: Duration = Duration::from_millis(20);
 pub const BITWUZLA_VERSION: &str = "0.11.1";
@@ -32,6 +36,13 @@ pub enum Verdict {
     /// Not provable as asked, with values for the requested terms.
     Refuted(Vec<u64>),
     Unknown(String),
+}
+
+impl Verdict {
+    /// The solver used up its steps. It would do so again.
+    pub fn out_of_steps() -> Verdict {
+        Verdict::Unknown("the step budget ran out".into())
+    }
 }
 
 struct Proc {
@@ -64,6 +75,11 @@ pub struct Solver {
     /// Once this is true, there are no more answers. Like a time limit, it can only turn an
     /// answer into "unknown".
     pub halt: Option<Arc<AtomicBool>>,
+    /// Where `tenon serve` listens, if it is asked before a solver of our own.
+    server: Option<PathBuf>,
+    line: Option<UnixStream>,
+    /// How many answers the server had already.
+    pub remembered: usize,
 }
 
 fn find(name: &str, var: &str) -> String {
@@ -91,13 +107,29 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3");
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0 })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
         let path = find("bitwuzla", "TENON_BITWUZLA");
         pinned("Bitwuzla", &path, 0, BITWUZLA_VERSION)?;
         Ok(Solver { second: Some(path), ..Solver::new()? })
+    }
+    /// Ask the server of this user first, if one is running. Never for `build`.
+    pub fn served(self) -> Solver {
+        let server = crate::serve::place(self.path()).ok().filter(|_| self.second.is_none());
+        let mut sv = Solver { server, ..self };
+        // An easy question first. A server that is busy or stopped would only hold us up.
+        let easy = (crate::serve::EASY.into(), vec![]);
+        let fit = sv.ask_server(&easy, PROMPT) == Some(Verdict::Proved);
+        (sv.remembered, sv.server) = (0, sv.server.filter(|_| fit));
+        sv
+    }
+    pub fn path(&self) -> &Path {
+        Path::new(&self.path)
+    }
+    pub fn is_served(&self) -> bool {
+        self.server.is_some()
     }
     pub fn names(&self) -> Vec<String> {
         let second = self.second.iter().map(|_| format!("bitwuzla {BITWUZLA_VERSION}"));
@@ -106,7 +138,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0 }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -120,6 +152,7 @@ impl Solver {
     pub fn learn(&mut self, other: Solver, answers: bool) {
         self.queries += other.queries;
         self.time += other.time;
+        self.remembered += other.remembered;
         if answers {
             self.seen.extend(other.seen);
         }
@@ -205,7 +238,7 @@ impl Solver {
         }
         let t = Instant::now();
         self.queries += 1;
-        let mut v = self.ask(&key.0, &key.1);
+        let mut v = self.ask_server(&key, HANG).unwrap_or_else(|| self.ask(&key.0, &key.1));
         if let (Some(b), false) = (&self.second, matches!(v, Verdict::Unknown(_))) {
             let want = if v == Verdict::Proved { "unsat" } else { "sat" };
             let got = ask_second(b, &key.0);
@@ -217,7 +250,31 @@ impl Solver {
         self.seen.insert(key, v.clone());
         v
     }
-    fn ask(&mut self, text: &str, names: &[String]) -> Verdict {
+    /// Nothing if there is no server or it fails. Then a solver of our own answers, also from now on.
+    fn ask_server(&mut self, q: &Question, wait: Duration) -> Option<Verdict> {
+        let server = self.server.take()?;
+        let mut line = self.line.take().or_else(|| UnixStream::connect(&server).ok())?;
+        line.set_write_timeout(Some(PROMPT)).ok()?;
+        line.write_all(&crate::serve::question(&q.0, &q.1)).ok()?;
+        let end = Instant::now() + wait;
+        line.set_read_timeout(Some(LOOK)).ok()?;
+        let mut first = [0];
+        while let Err(e) = line.read_exact(&mut first) {
+            if self.halt.as_ref().is_some_and(|h| h.load(Ordering::Relaxed)) {
+                return Some(Verdict::Unknown("no longer needed".into()));
+            }
+            if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) || Instant::now() > end {
+                return None;
+            }
+        }
+        line.set_read_timeout(Some(PROMPT)).ok()?;
+        let (v, known) = crate::serve::answered(&mut first.chain(&mut line), q.1.len()).ok()?;
+        self.remembered += known as usize;
+        (self.server, self.line) = (Some(server), Some(line));
+        Some(v)
+    }
+    /// Ask a solver of our own.
+    pub fn ask(&mut self, text: &str, names: &[String]) -> Verdict {
         let lines = match self.talk(text) {
             Ok(l) => l,
             Err(e) => return Verdict::Unknown(e),
@@ -225,7 +282,7 @@ impl Solver {
         match lines.iter().map(|s| s.as_str()).collect::<Vec<_>>()[..] {
             ["unsat"] => return Verdict::Proved,
             ["sat"] => {}
-            ["unknown"] => return Verdict::Unknown("the step budget ran out".into()),
+            ["unknown"] => return Verdict::out_of_steps(),
             _ => return Verdict::Unknown(format!("unexpected solver output: {}", lines.join(" "))),
         }
         let mut vals = vec![];

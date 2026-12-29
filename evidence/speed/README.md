@@ -144,6 +144,23 @@ With D80, which stops at unsafe code (four cores, one run each):
 | the same mistake in another version of the comparison | 37.3 s | 0.28 s |
 | 78 programs, right and wrong | | same report |
 
+## Edits with `tenon serve` (D81)
+
+The block is checked once with a new server, then with one line changed at random (a jump or an `inv`), then unchanged again. Four cores, one run each. "Without" is the same check without a server. Measured before each question got a solver process of its own. After that, 13 of these edits were measured again, with times 1.3 s lower to 0.08 s higher, and first checks with a server took up to 1.9 s longer than without.
+
+| Block | Edits: without, with | Unchanged: without, with |
+|---|---|---|
+| `delete_range` | 12.2, 5.1 s; 10.1, 0.5 s | 6.4, 0.12 s |
+| `hex_decode` | 4.4, 3.5 s; 5.8, 1.1 s | 4.4, 0.21 s |
+| `reverse` | 2.0, 2.0 s; 3.8, 1.9 s | 2.4, 0.09 s |
+| `insert_sorted` | 2.0, 0.1 s; 1.6, 0.5 s | 1.1, 0.08 s |
+| `copy_line` | 1.3, 0.2 s; 1.3, 0.4 s | 0.9, 0.13 s |
+| `insert_byte` | 0.9, 0.2 s; 0.9, 0.06 s | 0.7, 0.05 s |
+| `parse_u64` | 1.4, 1.0 s; 0.9, 0.6 s; 1.2, 0.3 s | 0.7, 0.07 s |
+| `queue_push` | 1.9, 1.0 s; 2.2, 0.08 s | 1.0, 0.11 s |
+| `three_fields` | 4.7, 0.5 s; 5.3, 0.7 s | 4.7, 0.44 s |
+| three vector blocks | 9 edits, 0.1 to 14.8 s; 0.01 to 13.2 s | 7.6 to 9.1, 0.1 to 0.5 s |
+
 ## Not measured
 
 - Blood's own speed. Its claims in D61 are **sourced**. We read its source, but its compiler was not run: the session's safety check blocked that.
