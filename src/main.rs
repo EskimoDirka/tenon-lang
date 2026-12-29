@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::exit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tenon::challenge::{read_input, Attack};
 use tenon::calls::{called, callers, flow_of};
 use tenon::check::{check_part, in_parallel, Checked, Level, Logged, Opts, Scope};
@@ -244,10 +245,13 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
         // A caller was checked against the old header.
         texts.extend(callers(&id, &d.all).into_iter().map(print_block));
     }
+    let served = AtomicBool::new(false);
     let done = in_parallel(texts.len(), |i| {
         let scope = Scope { only: None, rest: &d.all };
         let logged = Logged { log: &d.log, whole: false };
-        let c = check_part(&texts[i], &scope, Some(&logged), &Opts::default(), &mut solver());
+        let mut sv = solver();
+        let c = check_part(&texts[i], &scope, Some(&logged), &Opts::default(), &mut sv);
+        served.fetch_or(sv.is_served(), Ordering::Relaxed);
         (c.ok, c.json.get("blocks").and_then(|b| b.first()).cloned().unwrap_or(J::Null))
     });
     let ok = done.iter().all(|x| x.0);
@@ -255,6 +259,9 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
     kv.push(("block", reports.next().unwrap()));
     if texts.len() > 1 {
         kv.push(("callers", J::Arr(reports.collect())));
+    }
+    if served.into_inner() {
+        kv.push(("assumed", J::Arr(vec![s("tenon-serve")])));
     }
     answer(applied && ok, kv)
 }
@@ -339,7 +346,8 @@ fn challenge(file: &str, block: &str, args: &[&str]) {
     };
     let blocks = parsed(&load(file).0);
     let b = pick(&blocks, block);
-    match tenon::challenge::confirm(b, &blocks, &o.rest, &attack, &mut solver()) {
+    // The claim goes into the log, so it must not rest on what a server remembers.
+    match tenon::challenge::confirm(b, &blocks, &o.rest, &attack, &mut own_solver()) {
         Err(m) => die(&m),
         Ok(Err(m)) => answer(false, vec![("stands", J::Bool(false)), ("message", s(m))]),
         Ok(Ok(claim)) => match edit::challenge(Path::new(file), b, claim.clone(), by, why) {
@@ -352,8 +360,12 @@ fn challenge(file: &str, block: &str, args: &[&str]) {
 fn read(file: &str) -> String {
     std::fs::read_to_string(file).unwrap_or_else(|e| die(&format!("cannot read `{file}`: {e}")))
 }
+fn own_solver() -> Solver {
+    Solver::new().unwrap_or_else(|e| die(&e))
+}
+/// One that asks `tenon serve` first. Only for commands that say so in what they print.
 fn solver() -> Solver {
-    Solver::new().unwrap_or_else(|e| die(&e)).served()
+    own_solver().served()
 }
 
 fn check_file(src: &str, log: &Option<State>, only: Option<&[&str]>, opts: &Opts, sv: &mut Solver) -> Checked {
@@ -362,10 +374,10 @@ fn check_file(src: &str, log: &Option<State>, only: Option<&[&str]>, opts: &Opts
 }
 
 fn serve(how: &str) -> ! {
-    let own = solver();
+    let own = own_solver();
     let done = match how {
-        "" => tenon::serve::start().map(|new| ("started", new)),
-        "--stop" => tenon::serve::stop().map(|was| ("stopped", was)),
+        "" => tenon::serve::start(own.path()).map(|new| ("started", new)),
+        "--stop" => tenon::serve::stop(own.path()).map(|was| ("stopped", was)),
         _ => tenon::serve::serve(own).map(|_| ("stopped", true)),
     };
     match done {
@@ -460,7 +472,7 @@ fn accepted(file: &str, block: &str) -> (Block, Flow) {
         }
     }
     let names: Vec<&str> = only.iter().map(|n| n.as_str()).collect();
-    let c = check_file(&src, &log, Some(&names), &Opts::default(), &mut solver());
+    let c = check_file(&src, &log, Some(&names), &Opts::default(), &mut own_solver());
     let level = c.reports.iter().find(|r| r.id == block).map_or(Level::None, |r| r.level);
     if level == Level::None || print(&c.blocks) != src {
         println!("{}", c.json);

@@ -146,7 +146,7 @@ With D80, which stops at unsafe code (four cores, one run each):
 
 ## Edits with `tenon serve` (D81)
 
-The block is checked once with a new server, then with one line changed at random (a jump or an `inv`), then unchanged again. Four cores, one run each. "Without" is the same check without a server.
+The block is checked once with a new server, then with one line changed at random (a jump or an `inv`), then unchanged again. Four cores, one run each. "Without" is the same check without a server. Measured before each question got a solver process of its own. After that, 13 of these edits were measured again, with times 1.3 s lower to 0.08 s higher, and first checks with a server took up to 1.9 s longer than without.
 
 | Block | Edits: without, with | Unchanged: without, with |
 |---|---|---|

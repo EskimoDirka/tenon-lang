@@ -258,16 +258,17 @@ fn a_halted_solver_proves_nothing() {
     assert_eq!(ask(5), Verdict::Proved);
     halt.store(true, Ordering::Relaxed);
     assert!(matches!(ask(6), Verdict::Unknown(_)));
-    // Hard enough to be under way when the word comes: no two numbers have this product.
+    // Finding the factors takes over 5 s, so it is under way when the word comes.
     halt.store(false, Ordering::Relaxed);
     let (y, z) = (var(64), var(64));
-    let hard = [eq(mul(y, z), b64(0xffff_ffff_ffff_ffc5)), ult(y, b64(1 << 32)), ult(z, b64(1 << 32)), ult(b64(1), y), ult(b64(1), z)];
+    let hard = [eq(mul(y, z), b64(4_093_082_899 * 3_367_900_313)), ult(y, b64(1 << 32)), ult(z, b64(1 << 32)), ult(b64(1), y), ult(b64(1), z)];
     let start = std::time::Instant::now();
     let told = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(100));
         halt.store(true, Ordering::Relaxed);
     });
-    assert!(matches!(sv.sat(&hard, &[]), Verdict::Unknown(_)));
+    let got = sv.sat(&hard, &[]);
+    assert!(matches!(got, Verdict::Unknown(_)), "{got:?} after {:?}", start.elapsed());
     told.join().unwrap();
     assert!(start.elapsed().as_millis() < 1000, "{:?}", start.elapsed());
 }

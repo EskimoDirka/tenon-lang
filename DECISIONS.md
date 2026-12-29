@@ -757,7 +757,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 | Interpreter and input generator, for L1 | `src/interp.rs` |
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
 | Encoder, and the C convention in what `build` writes | `src/encode.rs`, `src/cabi.rs` |
-| Remembered answers, for all commands but `build` | `src/serve.rs` |
+| Remembered answers, for `check`, `edit`, `repair` and `approve` | `src/serve.rs` |
 | Solver link, Z3 5.5.0, and for `build` Bitwuzla 0.11.1, which must agree | `src/solve.rs`, `tools/get-z3.sh`, `tools/get-bitwuzla.sh` |
 | What CI enforces | `tools/check-commits.py`, `tools/check-trust.py`, `.github/workflows/` |
 | Native runner, when its results are used as evidence | `src/native.rs` |
@@ -794,10 +794,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **It is started by hand,** once. A `check` that leaves a process behind without a word would be hidden machinery.
 - **What may be wrong with it, and what stops that:**
   - A client cannot store an answer. The server asks its own solver, and sends back what that said.
+  - Each question that is not remembered gets a solver process of its own. The reviewer broke the first version here: commands inside one question left an `unsat` behind for the next one, and a wrong `parse_u64` passed. This costs time in the first check of a block, 0.1 to 0.4 s for most and 1.9 s for `three_fields`, which asks 264 questions. Letting plain questions share a process would need a trusted check of their text, so not now.
   - The key is the whole text of the question and the values asked for, never a hash.
-  - The place where it listens is named after the hash of the program itself, so a new build of Tenon starts with nothing. The pinned Z3 is checked at each start.
-  - The directory must belong to the user and be closed to all others. A program of the same user can still pretend to be the server, as it can also replace `tenon`. That is why the report names `tenon-serve` under `assumed`, and why `build` never asks it.
-  - An answer that is unclear, cut off or late makes the check ask a solver of its own. "Unknown" is remembered only if the steps ran out, which would happen again.
+  - The place where it listens is named after the hash of the running program, and after the path, size and times of the Z3 file, so a new build of Tenon or another Z3 starts with nothing. If the Z3 file changes, the server ends before it gives another new answer.
+  - The directory must belong to the user and be closed to all others. A program of the same user can still pretend to be the server, as it can also replace `tenon`. That is why the report names `tenon-serve` under `assumed`, as the answer of `edit`, `repair` and `approve` does, and why `build` never asks it. Neither do `run`, which executes the code here, and `challenge`, whose claim goes into the log.
+  - Each command first asks an easy question and leaves the server alone if there is no answer in 2 s. Later, an answer that is unclear, cut off or late makes that part of the check go on with a solver of its own.
+  - Only the holder of a lock file is the server, so two that start at once do not both run (found by the automatic review).
+  - "Unknown" is remembered only if the steps ran out, which would happen again.
 - **Result** (tested, four cores): the same block again, 0.05 to 0.5 s instead of 0.6 to 9 s. 19 edits, each changing one line of an ordinary block that the server had seen: 14 answered in under 1 s, without a server 3. `delete_range` with a wrong bound took 0.5 s instead of 10 s. The slowest edit still took 5.1 s. Edits of vector code gain little.
-- **Same reports** (tested): 55 checks with and without a server.
+- **Same reports** (tested): 55 checks with and without a server, and 79 more by the reviewer.
 - **Cost:** when safety fails, a question that is under way in the server runs to its end, a few seconds at most, although nobody waits for it. Its answer is remembered. The memory is emptied at 1 GB.
