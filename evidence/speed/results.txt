@@ -321,3 +321,130 @@ insert_byte	16384	tenon	5484.50	48.84
 add192	24	rust	2.95	1.00
 add192	24	tenon	3.00	1.02
 
+# find_crlf of the library (D82), a later run on the same kind of CPU. SKEW 0, 1 and 16, one after the other.
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+find_crlf	8	rust	4.52	1.00
+find_crlf	8	rust memmem	6.16	1.36
+find_crlf	8	tenon	7.44	1.64
+find_crlf	8	tenon library	4.52	1.00
+find_crlf	32	rust	11.19	1.00
+find_crlf	32	rust memmem	21.18	1.89
+find_crlf	32	tenon	20.13	1.80
+find_crlf	32	tenon library	2.66	0.24
+find_crlf	100	rust	36.76	1.00
+find_crlf	100	rust memmem	25.36	0.69
+find_crlf	100	tenon	87.33	2.38
+find_crlf	100	tenon library	5.91	0.16
+find_crlf	1000	rust	311.46	1.00
+find_crlf	1000	rust memmem	35.18	0.11
+find_crlf	1000	tenon	597.83	1.92
+find_crlf	1000	tenon library	39.64	0.13
+find_crlf	16384	rust	5307.80	1.00
+find_crlf	16384	rust memmem	360.90	0.07
+find_crlf	16384	tenon	10563.35	1.99
+find_crlf	16384	tenon library	675.95	0.13
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+find_crlf	8	rust	4.30	1.00
+find_crlf	8	rust memmem	5.04	1.17
+find_crlf	8	tenon	6.79	1.58
+find_crlf	8	tenon library	4.14	0.96
+find_crlf	32	rust	12.87	1.00
+find_crlf	32	rust memmem	23.28	1.81
+find_crlf	32	tenon	23.32	1.81
+find_crlf	32	tenon library	2.79	0.22
+find_crlf	100	rust	35.37	1.00
+find_crlf	100	rust memmem	12.57	0.36
+find_crlf	100	tenon	77.68	2.20
+find_crlf	100	tenon library	5.70	0.16
+find_crlf	1000	rust	340.58	1.00
+find_crlf	1000	rust memmem	30.52	0.09
+find_crlf	1000	tenon	653.80	1.92
+find_crlf	1000	tenon library	43.17	0.13
+find_crlf	16384	rust	5307.15	1.00
+find_crlf	16384	rust memmem	356.60	0.07
+find_crlf	16384	tenon	10598.10	2.00
+find_crlf	16384	tenon library	672.65	0.13
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+find_crlf	8	rust	4.52	1.00
+find_crlf	8	rust memmem	6.14	1.36
+find_crlf	8	tenon	7.42	1.64
+find_crlf	8	tenon library	4.52	1.00
+find_crlf	32	rust	12.70	1.00
+find_crlf	32	rust memmem	23.99	1.89
+find_crlf	32	tenon	22.83	1.80
+find_crlf	32	tenon library	3.01	0.24
+find_crlf	100	rust	31.37	1.00
+find_crlf	100	rust memmem	21.52	0.69
+find_crlf	100	tenon	70.66	2.25
+find_crlf	100	tenon library	5.32	0.17
+find_crlf	1000	rust	341.21	1.00
+find_crlf	1000	rust memmem	42.64	0.12
+find_crlf	1000	tenon	654.78	1.92
+find_crlf	1000	tenon library	41.91	0.12
+find_crlf	16384	rust	4880.00	1.00
+find_crlf	16384	rust memmem	377.80	0.08
+find_crlf	16384	tenon	9702.40	1.99
+find_crlf	16384	tenon library	616.75	0.13
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+find_crlf	8	rust	4.53	1.00
+find_crlf	8	rust memmem	5.51	1.22
+find_crlf	8	tenon	7.10	1.57
+find_crlf	8	tenon library	4.53	1.00
+find_crlf	32	rust	10.98	1.00
+find_crlf	32	rust memmem	19.80	1.80
+find_crlf	32	tenon	19.85	1.81
+find_crlf	32	tenon library	2.38	0.22
+find_crlf	100	rust	34.15	1.00
+find_crlf	100	rust memmem	11.98	0.35
+find_crlf	100	tenon	74.93	2.19
+find_crlf	100	tenon library	5.53	0.16
+find_crlf	1000	rust	340.50	1.00
+find_crlf	1000	rust memmem	33.42	0.10
+find_crlf	1000	tenon	656.94	1.93
+find_crlf	1000	tenon library	42.75	0.13
+find_crlf	16384	rust	5306.60	1.00
+find_crlf	16384	rust memmem	400.45	0.08
+find_crlf	16384	tenon	10366.70	1.95
+find_crlf	16384	tenon library	674.50	0.13
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+find_crlf	8	rust	4.52	1.00
+find_crlf	8	rust memmem	6.14	1.36
+find_crlf	8	tenon	7.42	1.64
+find_crlf	8	tenon library	4.52	1.00
+find_crlf	32	rust	12.64	1.00
+find_crlf	32	rust memmem	23.28	1.84
+find_crlf	32	tenon	22.84	1.81
+find_crlf	32	tenon library	2.99	0.24
+find_crlf	100	rust	34.22	1.00
+find_crlf	100	rust memmem	23.73	0.69
+find_crlf	100	tenon	81.65	2.39
+find_crlf	100	tenon library	5.57	0.16
+find_crlf	1000	rust	341.40	1.00
+find_crlf	1000	rust memmem	42.20	0.12
+find_crlf	1000	tenon	654.85	1.92
+find_crlf	1000	tenon library	43.47	0.13
+find_crlf	16384	rust	5572.80	1.00
+find_crlf	16384	rust memmem	418.15	0.08
+find_crlf	16384	tenon	10909.00	1.96
+find_crlf	16384	tenon library	699.60	0.13
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+find_crlf	8	rust	4.69	1.00
+find_crlf	8	rust memmem	9.18	1.96
+find_crlf	8	tenon	7.43	1.58
+find_crlf	8	tenon library	4.71	1.00
+find_crlf	32	rust	12.35	1.00
+find_crlf	32	rust memmem	23.72	1.92
+find_crlf	32	tenon	22.54	1.82
+find_crlf	32	tenon library	2.87	0.23
+find_crlf	100	rust	34.24	1.00
+find_crlf	100	rust memmem	12.09	0.35
+find_crlf	100	tenon	74.96	2.19
+find_crlf	100	tenon library	5.52	0.16
+find_crlf	1000	rust	354.21	1.00
+find_crlf	1000	rust memmem	34.31	0.10
+find_crlf	1000	tenon	679.50	1.92
+find_crlf	1000	tenon library	44.61	0.13
+find_crlf	16384	rust	5380.75	1.00
+find_crlf	16384	rust memmem	397.55	0.07
+find_crlf	16384	tenon	10849.10	2.02
+find_crlf	16384	tenon library	678.40	0.13

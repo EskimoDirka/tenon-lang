@@ -45,6 +45,18 @@ int main(void) {
         if (i + 3 < n) d[i + 3] = s[i + 3];
       }
 
+      /* A line end at each place, a second one later, and halves of one before it.
+         A half also stands right after the end, where it must not be seen. */
+      CHECK(find_crlf(d, n) == SIZE_MAX);
+      for (size_t i = 0; i + 1 < n; i += 1 + i / 40) {
+        memcpy(d, s, n);
+        if (i > 2) d[i - 3] = 13, d[i - 2] = 11, d[i - 1] = 10;
+        d[i] = 13, d[i + 1] = 10;
+        if (i + 4 < n) d[i + 3] = 13, d[i + 4] = 10;
+        CHECK(find_crlf(d, n) == i);
+        CHECK(find_crlf(d, i + 1) == SIZE_MAX);
+      }
+
       memset(a, 0xee, size);
       fill_bytes(d, n, (uint8_t)(n + k));
       for (size_t i = 0; i < size; i++) CHECK(a[i] == (i >= at && i < at + n ? (uint8_t)(n + k) : 0xee));

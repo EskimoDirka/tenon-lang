@@ -804,3 +804,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested, four cores): the same block again, 0.05 to 0.5 s instead of 0.6 to 9 s. 19 edits, each changing one line of an ordinary block that the server had seen: 14 answered in under 1 s, without a server 3. `delete_range` with a wrong bound took 0.5 s instead of 10 s. The slowest edit still took 5.1 s. Edits of vector code gain little.
 - **Same reports** (tested): 55 checks with and without a server, and 79 more by the reviewer.
 - **Cost:** when safety fails, a question that is under way in the server runs to its end, a few seconds at most, although nobody waits for it. Its answer is remembered. The memory is emptied at 1 GB.
+
+## D82. The library finds line ends
+
+- **What:** `find_crlf` in `programs/bytes.tn` finds the first CR LF with 16 bytes per pass, from 17 bytes on. Shorter inputs take a loop over single bytes. It needs no change in the language or the checker.
+- **How:** it compares 16 bytes with CR and the 16 bytes one place further with LF, and joins the two masks with `and`.
+- **"Not found" is `MAX`,** as in the task of milestone 4, although `find_byte` gives `n`. With `n` the proof ran out of solver steps in four wordings of the contract, and with `MAX` both solvers prove it.
+- **Options for the short loop:** (a) as in milestone 4; (b) with the rare case, a CR, moved out of the loop. (b): 5.0 ns instead of 7.0 ns at 8 bytes, which is Rust's time.
+- **Result** (tested, one Intel CPU, three alignments, two Rust builds), time divided by that of a plain Rust loop: about 1 at 8 bytes, 0.22 to 0.24 at 32, 0.13 at 16 KB. Against `memmem`, the best common Rust library: 0.12 to 0.82 up to 100 bytes, 0.98 to 1.4 at 1000 bytes, 1.6 to 1.9 at 16 KB.
+- **Goal of D60 for this routine:** reached up to 100 bytes and nearly at 1000.
+- **Cost:** a first check takes about 15 s.
