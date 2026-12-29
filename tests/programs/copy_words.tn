@@ -1,0 +1,31 @@
+block copy64
+  in rdi = d: &mut [u64; n]
+  in rsi = s: &[u64; n]
+  in rdx = n: u64
+  clobber rcx, r8, r9, r10, r11, flags
+  stack 0
+  need n % 4 == 0
+  give forall i in 0..n: d[i] == s[i]
+{
+  xor ecx, ecx
+  test rdx, rdx
+  je @done
+loop @next
+  inv rcx < n
+  inv rcx % 4 == 0
+  inv forall i in 0..rcx: d[i] == s[i]
+  dec n - rcx
+  mov r8, qword [rsi + rcx*8]
+  mov r9, qword [rsi + rcx*8 + 8]
+  mov r10, qword [rsi + rcx*8 + 16]
+  mov r11, qword [rsi + rcx*8 + 24]
+  mov qword [rdi + rcx*8], r8
+  mov qword [rdi + rcx*8 + 8], r9
+  mov qword [rdi + rcx*8 + 16], r10
+  mov qword [rdi + rcx*8 + 24], r11
+  add rcx, 4
+  cmp rcx, rdx
+  jb @next
+@done:
+  ret
+}

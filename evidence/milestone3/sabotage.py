@@ -16,7 +16,7 @@ TERMS = ["--test", "terms"]
 BUGS = [
     ("src/symex.rs", "self.ob(st, true, bad(m), Formula::plain(goal), &show);", "", CALLS, "a passed region may leave ours"),
     ("src/symex.rs", "can overlap\", rs[j].name, rs[i].name);\n                self.ob(st, true, bad(m), goal.clone(), &show);", "can overlap\", rs[j].name, rs[i].name);\n                let _ = m;", CALLS, "passed regions may overlap"),
-    ("src/symex.rs", "self.ob(st, !reads_memory(f.m), bad(m), f.clone(), &show);", "", CALLS, "a callee's need is not checked"),
+    ("src/symex.rs", "self.line(st, !reads_memory(f.m), bad(m), cx.claim(&l.e), &show);", "", CALLS, "a callee's need is not checked"),
     ("src/symex.rs", "st.mem[p] = splice(st.mem[p], parts[k].0, parts[k].1, now[k]);", "let _ = p;", CALLS, "memory written by a callee is remembered"),
     ("src/symex.rs", "now: &now, entry: &before, view: &views", "now: &now, entry: &now, view: &views", CALLS, "old in a callee's give means after the call"),
     ("src/symex.rs", "for s in info.slots.iter().filter(|s| **s < depth) {", "for s in info.slots.iter().filter(|_| false) {", CALLS, "a loop remembers a stack slot it replaced"),
@@ -32,7 +32,7 @@ BUGS = [
     ("src/check.rs", "let most = if relies && !h { Level::None } else { l };", "let most = l;", CALLS, "safety rests on an unproven promise"),
     ("src/check.rs", "level = level.min(most);", "let _ = most;", CALLS, "a caller keeps its level whatever it calls"),
     ("src/model.rs", "Op::Imul | Op::Mul => CF | OF,", "Op::Imul | Op::Mul => ALL_FLAGS,", CPU, "zf is called known after imul"),
-    ("src/model.rs", "known(disj(ult(r, a), conj(carry(), eq(r, a))), r, of_add(a, r))", "known(ult(r, a), r, of_add(a, r))", CPU, "adc loses a carry"),
+    ("src/model.rs", "known(top_carry(a, b, r), r, of_add(a, r))", "known(ult(r, a), r, of_add(a, r))", CPU, "adc loses a carry"),
     ("src/model.rs", "disj(get(f.zf), differ(get(f.sf), get(f.of)))", "differ(get(f.sf), get(f.of))", CPU, "jle is jl"),
     ("src/model.rs", "Op::Sar => (sx(w, ext(w - 1, k, a)), bit(k - 1, a)),", "Op::Sar => (zx(w, ext(w - 1, k, a)), bit(k - 1, a)),", CPU, "sar shifts in zeros"),
     ("src/encode.rs", "i32::try_from(start(c) as i64 - end as i64).unwrap()", "i32::try_from(start(c) as i64 - end as i64 + 1).unwrap()", CPU, "call lands one byte late"),

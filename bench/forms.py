@@ -7,7 +7,7 @@ graph: operations on a stored program, one JSON object per line. Nodes are named
 import json
 import re
 
-HEAD = ("in", "out", "clobber", "stack", "def", "need", "give", "loose")
+HEAD = ("in", "out", "clobber", "stack", "def", "live", "need", "seq", "give", "loose", "secret", "reveal", "wipe")
 JUMPS = ("je", "jne", "jb", "jae", "jbe", "ja", "jl", "jge", "jle", "jg")
 
 

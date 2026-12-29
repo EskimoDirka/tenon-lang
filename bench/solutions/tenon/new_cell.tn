@@ -1,0 +1,22 @@
+block new_cell
+  in rdi = used: &mut [u64; 1]
+  in rsi = heap: &[u64; cells]
+  in rdx = cells: u64
+  out rax = p: ptr heap
+  clobber rcx, flags
+  stack 0
+  def u = used[0]
+  give u < cells => p == u && used[0] == u + 1
+  give u >= cells => p == MAX && used[0] == u
+{
+  mov rcx, qword [rdi]
+  cmp rcx, rdx
+  jae @full
+  lea rax, [rsi + rcx*8]
+  add rcx, 1
+  mov qword [rdi], rcx
+  ret
+@full:
+  xor eax, eax
+  ret
+}

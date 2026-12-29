@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use tenon::contract::Formula;
 use tenon::interp::Rng;
-use tenon::solve::{Solver, Verdict};
+use tenon::solve::{of_division, of_product, Solver, Verdict};
 use tenon::symex::Fact;
 use tenon::term::*;
 
@@ -20,7 +20,7 @@ fn build(r: &mut Rng, leaves: &[T], depth: u32) -> T {
     let hi = (r.next() % 64) as u8;
     let lo = (r.next() % (hi as u64 + 1)) as u8;
     let one = |t: T| zx(64, cat(bv(7, 0), ext(0, 0, t)));
-    match r.next() % 17 {
+    match r.next() % 19 {
         0 => add(a, b),
         1 => sub(a, b),
         2 => mul(a, b),
@@ -33,6 +33,8 @@ fn build(r: &mut Rng, leaves: &[T], depth: u32) -> T {
         9 => or(a, b),
         10 => sub(b, a),
         11 => sx(64, ext(hi, lo, a)),
+        17 => udiv(a, b64(1 + r.next() % 12)),
+        18 => urem(a, b64(1 + r.next() % 12)),
         12 => ite(ult(a, b), a, ite(smul_ok(a, b), b, b64(1))),
         13 => {
             // Part of one array laid over another.
@@ -115,6 +117,107 @@ fn only_unsat_is_a_proof() {
     assert!(matches!(sv.sat(&hard, &[]), Verdict::Unknown(_) | Verdict::Refuted(_)));
 }
 
+/// Memory of whole elements becomes a function of the place, and writes become choices.
+/// The answers stay the same as with memory as an array, which is what `ask` gets.
+#[test]
+fn elements_are_read_as_their_bytes() {
+    let mut sv = Solver::new().unwrap();
+    let mut r = Rng(24);
+    let mut met = [0; 2];
+    for round in 0..240 {
+        let size = [2u8, 4, 8][round % 3];
+        let m = arr_var();
+        let idx: Vec<T> = (0..3).map(|_| var(64)).collect();
+        let at = |r: &mut Rng, m: T| {
+            let k = match r.next() % 6 {
+                0 => b64(r.next() % 3),
+                1 => add(idx[0], b64(1)),
+                // A place that is itself read from memory.
+                2 => zx(64, load(m, shl(b64(1), size.trailing_zeros() as u8), size)),
+                k => idx[k as usize % 3],
+            };
+            let k = add(k, b64(r.next() % 2));
+            shl(k, size.trailing_zeros() as u8)
+        };
+        let mut now = m;
+        for _ in 0..r.next() % 4 {
+            let (to, from) = (at(&mut r, now), at(&mut r, now));
+            let v = if r.next() % 2 == 0 { load(now, from, size) } else { bv(8 * size, r.next() % 3) };
+            now = store_n(now, to, v);
+        }
+        let (i, j) = (at(&mut r, m), at(&mut r, m));
+        let part = r.next() % size as u64;
+        let claim = match r.next() % 4 {
+            0 => eq(load(now, i, size), load(m, i, size)),
+            1 => not(eq(load(now, i, size), load(now, j, size))),
+            2 => eq(sel(now, add(i, b64(part))), sel(m, add(j, b64(part)))),
+            _ => implies(eq(i, j), eq(load(now, i, size), load(now, j, size))),
+        };
+        for goal in [claim, not(claim)] {
+            let [quick, bytes] = [false, true].map(|b| sv.sat_with(&[goal], &[], b) == Verdict::Proved);
+            assert_eq!(quick, bytes, "round {round}: {:?}", node(goal));
+            let (text, names) = tenon::solve::smt(&[goal], &[], 20_000_000);
+            let plain = sv.ask(&text, &names) == Verdict::Proved;
+            assert_eq!(quick, plain, "round {round}: {:?}", node(goal));
+            met[quick as usize] += 1;
+        }
+    }
+    // Two places are apart only by bits that are known of both.
+    let (m, i, j) = (arr_var(), shl(var(64), 1), add(shl(var(64), 3), b64(4)));
+    assert_eq!(sv.sat(&[eq(i, j), not(eq(sel(store(m, i, bv(8, 1)), j), bv(8, 1)))], &[]), Verdict::Proved);
+    println!("can be true, cannot: {met:?}");
+    assert!(met.iter().all(|n| *n > 25), "{met:?}");
+}
+
+/// The solver is first asked with free numbers for products and quotients. What it is told about
+/// them holds for the real ones, on edge values and random ones, and is not true of everything.
+#[test]
+fn facts_about_products_and_quotients_are_true() {
+    let mut r = Rng(23);
+    let mut few = move || match r.next() % 4 {
+        0 => r.next(),
+        1 => r.next() >> (r.next() % 64),
+        2 => u64::MAX - r.next() % 4,
+        _ => r.next() % 4,
+    };
+    let holds = |all: Vec<T>| all.into_iter().all(|t| as_bool(t).expect("constant"));
+    let mut refused = [0; 2];
+    for _ in 0..20_000 {
+        let (a, b) = (few(), few());
+        let two = a as u128 * b as u128;
+        assert!(holds(of_product(Some(b64(two as u64)), b64((two >> 64) as u64))), "{a} * {b}");
+        assert!(holds(of_product(None, b64((two >> 64) as u64))), "{a} * {b}");
+        // SMT's results for a division by 0.
+        let (quot, rem) = (a.checked_div(b).unwrap_or(u64::MAX), a.checked_rem(b).unwrap_or(a));
+        assert!(holds(of_division(b64(a), b64(b), b64(quot), b64(rem))), "{a} / {b}");
+        refused[0] += !holds(of_product(Some(b64(a)), b64(b))) as u32;
+        refused[1] += !holds(of_division(b64(a), b64(b), b64(few()), b64(few()))) as u32;
+    }
+    assert!(refused.iter().all(|n| *n > 1000), "{refused:?}");
+    // And the solver agrees where the numbers are unknown, except for the free ones.
+    let mut sv = Solver::new().unwrap();
+    let x = var(64);
+    for d in [1, 3, 10, 1 << 20] {
+        let d = b64(d);
+        for wrong in [not(ult(urem(x, d), d)), ult(x, udiv(x, d))] {
+            assert_eq!(sv.sat(&[wrong], &[]), Verdict::Proved);
+        }
+        assert!(!matches!(sv.sat(&[eq(udiv(x, d), b64(0)), eq(urem(x, d), b64(0))], &[]), Verdict::Proved));
+    }
+    // A long number is shown element by element, and each of them counts.
+    let y = var(64);
+    let (right, wrong) = (eq(mul(x, y), mul(y, x)), eq(mul(x, y), x));
+    for (claim, holds) in [(conj(right, right), true), (conj(right, wrong), false), (conj(wrong, right), false)] {
+        let v = sv.prove_numbers(&[], false, &Formula::plain(claim), &[], &[]);
+        assert_eq!(v == Verdict::Proved, holds);
+    }
+    // Equal numbers written in two ways have equal quotients; others may not.
+    let (y, z) = (var(64), var(64));
+    let two = |a, b| not(eq(udiv(a, z), udiv(b, z)));
+    assert_eq!(sv.sat(&[eq(sub(x, y), b64(0)), two(x, y)], &[]), Verdict::Proved);
+    assert!(matches!(sv.sat(&[eq(sub(x, y), b64(1)), two(x, y)], &[]), Verdict::Refuted(_)));
+}
+
 /// The term, taken apart by `base_plus` and put together again.
 fn flat(t: T, _: T) -> T {
     let (base, k) = base_plus(t);
@@ -126,8 +229,10 @@ fn flat(t: T, _: T) -> T {
 fn shortcuts_match_plain_arithmetic() {
     type Case = (&'static str, fn(T, T) -> T, fn(u64, u64) -> u64);
     let flag = |t: T| as_bool(t).map(|b| b as u64).or(as_const(t)).expect("constant");
-    let cases: [Case; 18] = [
+    let cases: [Case; 20] = [
         ("or", or, |a, b| a | b),
+        ("udiv", udiv, |a, b| if b == 0 { u64::MAX } else { a / b }),
+        ("urem", urem, |a, b| if b == 0 { a } else { a % b }),
         ("mul_high", mul_high, |a, b| (a as u128 * b as u128 >> 64) as u64),
         ("there and back", |a, b| add(sub(a, b), b), |a, _| a),
         ("back and there", |a, b| add(b, sub(a, b)), |a, _| a),

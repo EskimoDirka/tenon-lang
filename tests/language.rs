@@ -5,6 +5,7 @@ use tenon::check::{check_source, Checked, Level};
 use tenon::contract::{regions, resolve, Cx, Formula, NoValue, Seqs, World};
 use tenon::interp::Rng;
 use tenon::solve::{Solver, Verdict};
+use tenon::symex::Fact;
 use tenon::syntax::*;
 use tenon::term::*;
 
@@ -19,7 +20,8 @@ fn codes(c: &Checked) -> Vec<(&'static str, usize)> {
 }
 fn block(head: &str, body: &str) -> String {
     let ind = |t: &str| t.split(" / ").map(|l| if l.starts_with("loop") || l.starts_with('@') { format!("{l}\n") } else { format!("  {l}\n") }).collect::<String>();
-    format!("block t\n{}{{\n{}}}\n", ind(head), ind(body))
+    // ` / ` ends a line here, so a division is written as `÷`.
+    format!("block t\n{}{{\n{}}}\n", ind(head), ind(body)).replace('÷', "/")
 }
 
 // ---- the solver's reading and the test runner's reading of a line agree ----
@@ -45,14 +47,17 @@ fn number(r: &mut Rng, wide: bool, depth: u32) -> String {
     if wide {
         let (x, y) = (r.next() % 3 > 0, r.next() % 3 > 0);
         let (a, b) = (number(r, x || !y, d), number(r, y, d));
-        return match r.next() % 3 {
+        return match r.next() % 4 {
             0 => format!("({a} + {b})"),
             1 => format!("({a} - {b})"),
+            2 => format!("({a} * {b})"),
             _ => format!("(if {} then {a} else {b})", truth(r, d)),
         };
     }
     let (a, b) = (one(r), one(r));
-    match r.next() % 9 {
+    match r.next() % 11 {
+        9 => format!("({a} ÷ {b})"),
+        10 => format!("({a} % {b})"),
         0 => format!("({a} + {b})"),
         1 => format!("({a} - {b})"),
         2 => format!("({a} * {b})"),
@@ -91,8 +96,14 @@ fn both_readings_agree() {
     let mut sv = Solver::new().unwrap();
     let mut r = Rng(11);
     let mut met = [0; 3];
-    for _ in 0..600 {
-        let line = truth(&mut r, 3);
+    let mut some = [0; 3];
+    for k in 0..900 {
+        // Every third line speaks of several elements.
+        let word = ["", "forall", "exists"][if k % 3 > 0 { 0 } else { 1 + k / 3 % 2 }];
+        let line = match word {
+            "" => truth(&mut r, 3),
+            _ => format!("{}{word} i in {}..{}: {}", ["", "m > 9 => "][k % 2], k % 2, ["n", "3", "n - 1"][k % 5 % 3], truth(&mut r, 1 + k as u32 % 2).replace('m', "i")),
+        };
         let src = block(&format!("{head} / give {line}"), "ret");
         let b = &parse(&src).unwrap_or_else(|d| panic!("{line}: {}", d.msg))[0];
         resolve(b).unwrap_or_else(|d| panic!("{line}: {}", d.msg));
@@ -119,6 +130,25 @@ fn both_readings_agree() {
         let arrs: Vec<T> = mem.iter().map(full).collect();
         let cx = Cx { b, regions: &rs, names: &names, reg: &|_| unreachable!(), now: &arrs, entry: &arrs, view: &[] };
         let (f, def) = cx.formula(&b.give[0].e);
+        if !word.is_empty() {
+            // The body need not make sense past the element that settles it, but only a line that
+            // makes sense everywhere is ever used.
+            let at: Vec<T> = (0..5).map(b64).collect();
+            let mut shows = |facts: &[Fact], g: &Formula| sv.prove(facts, false, g, &at, &[]) == Verdict::Proved;
+            let bad = shows(&def.iter().cloned().map(Fact::new).collect::<Vec<_>>(), &Formula::plain(bool(false)));
+            let good = def.iter().all(|g| shows(&[], g));
+            assert!(good != bad, "{line} for {ints:?} {mem:?}");
+            if good {
+                let claim = cx.claim(&b.give[0].e);
+                let denied: Vec<Fact> = claim.denied.into_iter().map(Fact::new).collect();
+                // As a goal, and as a fact that is false.
+                let (yes, no) = (shows(&denied, &claim.goal), shows(&[Fact::new(f)], &Formula::plain(bool(false))));
+                let says = says.unwrap_or_else(|_| panic!("{line} for {ints:?} {mem:?}"));
+                assert_eq!((yes, no), (says, !says), "{line} for {ints:?} {mem:?}");
+            }
+            some[if bad { 2 } else { says.unwrap() as usize }] += 1;
+            continue;
+        }
         let mut is = |t: T| sv.prove(&[], false, &Formula::plain(t), &[], &[]) == Verdict::Proved;
         let defined = all(&def.iter().map(|g| g.m).collect::<Vec<T>>());
         match says {
@@ -129,7 +159,8 @@ fn both_readings_agree() {
         met[says.map_or(2, |v| v as usize)] += 1;
     }
     println!("false, true, undefined: {met:?}");
-    assert!(met.iter().all(|n| *n > 60), "{met:?}");
+    println!("the same with forall and exists: {some:?}");
+    assert!(met.iter().all(|n| *n > 60) && some.iter().all(|n| *n > 30), "{met:?} {some:?}");
 }
 
 // ---- small programs ----
@@ -144,6 +175,8 @@ fn accepted_lines() {
         ("a shift by a checked amount", "in rdi = x: u64 / in rsi = k: u64 / clobber none / stack 0 / need k < 64 / give x >> k <= x".into(), "ret"),
         ("a choice", format!("{X} / clobber rdi, flags / stack 0 / give r == (if x < 9 then x else 9)"), "mov rax, rdi / mov edi, 9 / cmp rax, rdi / cmovae rax, rdi / ret"),
         ("a choice between claims", format!("{X} / clobber none / stack 0 / give if x == 0 then r == 0 else r == x"), "mov rax, rdi / ret"),
+        ("quotient and remainder", "in rdi = a: u64 / in rsi = b: u64 / out rax = q: u64 / out rdx = m: u64 / clobber flags / stack 0 / need b > 0 / give q == a ÷ b / give m == a % b".into(), "mov rax, rdi / xor edx, edx / div rsi / ret"),
+        ("a digit", format!("{X} / clobber rdx, rdi, flags / stack 0 / give r == 48 + x ÷ 10 % 10"), "mov rax, rdi / xor edx, edx / mov edi, 10 / div rdi / xor edx, edx / div rdi / mov rax, rdx / add rax, 48 / ret"),
         ("a wide copy", format!("{W} / clobber rax / stack 0 / give d[0..2] == a[0..2]"), "mov rax, qword [rsi] / mov qword [rdi], rax / mov rax, qword [rsi + 8] / mov qword [rdi + 8], rax / ret"),
     ] {
         let src = print_block(&parse(&block(&head, body)).unwrap()[0]);
@@ -161,6 +194,10 @@ fn rejected_lines() {
     for (why, head, code) in [
         ("shift by 64", x("give r == x >> 64"), "C-UNDEF"),
         ("shift by any number", x("give r == 1 >> x"), "C-UNDEF"),
+        ("division by any number", x("give r == 5 ÷ x"), "C-UNDEF"),
+        ("remainder by any number", x("give r == 5 % x"), "C-UNDEF"),
+        ("a wide quotient", w("give d[0] == a[0..2] ÷ 2"), "E-PARSE"),
+        ("a comment", x("give r == x ÷÷ the same"), "E-PARSE"),
         ("two kinds of bit operation", x("give r == x & 1 | 2"), "E-PARSE"),
         ("bit operation on truth", x("give r == (x == 1) & 1"), "E-PARSE"),
         ("if without brackets", x("give r == if x == 0 then 1 else x"), "E-PARSE"),
@@ -177,7 +214,18 @@ fn rejected_lines() {
         ("wide of two at the top", w("give d[0xfffffffffffffffd..0xffffffffffffffff] == 0"), "C-UNDEF"),
         ("wide of bytes", s("give s[0..4] == 0"), "E-PARSE"),
         ("wide up to a name", s("give s[0..n] == 0"), "E-PARSE"),
-        ("wide product", w("give d[0..2] == a[0..2] * 2"), "E-PARSE"),
+        ("wide product past the end", w("give d[0..2] == a[0..3] * 2"), "C-UNDEF"),
+        ("wide product of truth", w("give d[0..2] == a[0..2] * (a[0] == 1)"), "E-PARSE"),
+        ("wide product as a number", w("give d[0] == a[0..2] * 2 & 1"), "E-PARSE"),
+        ("exists beside something", s("give n == 0 || exists i in 0..n: s[i] == 0"), "E-PARSE"),
+        ("exists before =>", s("give (exists i in 0..n: s[i] == 0) => n > 0"), "E-PARSE"),
+        ("not exists", s("give !(exists i in 0..n: s[i] == 0)"), "E-PARSE"),
+        ("exists for each", s("give forall k in 0..n: exists i in 0..n: s[i] == s[k]"), "E-PARSE"),
+        ("each of some", s("give exists k in 0..n: forall i in 0..n: s[i] <= s[k]"), "E-PARSE"),
+        ("exists in a sequence", s("seq q[0] = 0, q[k + 1] = (exists i in 0..n: s[i] == 0), k < n"), "E-PARSE"),
+        ("exists of a number", s("give exists i in 0..n: s[i]"), "E-PARSE"),
+        ("exists past the end", s("give exists i in 0..n + 1: s[i] == 0"), "C-UNDEF"),
+        ("exists in nothing", s("need exists i in n..n: s[i] == 0"), "C-VACUOUS"),
         ("wide bits", w("give d[0..2] == a[0..2] & 1"), "E-PARSE"),
         ("wide as an index", w("give d[a[0..2]] == 0"), "E-PARSE"),
         ("wide against truth", w("give a[0..2] == (d[0] == 1)"), "E-PARSE"),
@@ -253,7 +301,256 @@ fn sequences_cross_calls() {
     }
 }
 
+/// `exists` in every place where it may stand, as something to show and as something to rely on.
+#[test]
+fn exists_is_shown_and_used() {
+    let same = "block same_bytes\n  in rdi = a: &[u8; n]\n  in rsi = b: &[u8; n]\n  in rdx = n: u64\n  out rax = r: u64\n  clobber rcx, r8, flags\n  stack 0\n  give r <= 1\n  give r == 1 => forall i in 0..n: a[i] == b[i]\n  give r == 0 => exists i in 0..n: a[i] != b[i]\n{\n  xor ecx, ecx\n  test rdx, rdx\n  je @yes\nloop @next\n  inv rcx < n\n  inv forall i in 0..rcx: a[i] == b[i]\n  dec n - rcx\n  mov r8b, byte [rdi + rcx]\n  cmp r8b, byte [rsi + rcx]\n  jne @no\n  add rcx, 1\n  cmp rcx, rdx\n  jb @next\n@yes:\n  mov eax, 1\n  ret\n@no:\n  mov eax, 0\n  ret\n}\n";
+    let c = check(same);
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+    for (a, b, code) in [
+        ("  je @yes", "  jne @yes", "E-INV"),
+        ("  jb @next\n@yes:\n  mov eax, 1", "  jb @next\n@yes:\n  mov eax, 0", "E-GIVE"),
+        ("  jne @no", "  jb @no", "E-INV"),
+        ("  inv forall i in 0..rcx: a[i] == b[i]\n", "", "E-GIVE"),
+        // Without the way back from 0, both answers fit when the bytes differ.
+        ("  give r == 0 => exists i in 0..n: a[i] != b[i]\n", "", "C-WEAK"),
+        ("exists i in 0..n: a[i] != b[i]", "exists i in 0..n: a[i] <= b[i]", "E-GIVE"),
+        ("exists i in 0..n: a[i] != b[i]", "exists i in 1..n: a[i] != b[i]", "E-GIVE"),
+    ] {
+        let c = check(&same.replacen(a, b, 1));
+        assert!(!c.ok && codes(&c).iter().any(|x| x.0 == code), "{b}: {}", c.json);
+    }
+
+    // A search for a byte that is there: `exists` as a fact, in a `need` and in an `inv`. Its
+    // caller has to show it. Safety still needs the compare with n, since it never rests on
+    // what memory holds.
+    let find = "block find_zero\n  in rdi = s: &[u8; n]\n  in rsi = n: u64\n  out rax = r: u64\n  clobber flags\n  stack 0\n  need n > 0\n  need exists i in 0..n: s[i] == 0\n  give r < n\n  give s[r] == 0\n  give forall i in 0..r: s[i] != 0\n{\n  xor eax, eax\nloop @next\n  inv rax < n\n  inv exists i in rax..n: s[i] == 0\n  inv forall i in 0..rax: s[i] != 0\n  dec n - rax\n  cmp byte [rdi + rax], 0\n  je @done\n  add rax, 1\n  cmp rax, rsi\n  jb @next\n@done:\n  ret\n}\n";
+    let c = check(find);
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+    for (a, b) in [
+        ("  need exists i in 0..n: s[i] == 0\n", "  need n > 1\n"),
+        ("  need exists i in 0..n: s[i] == 0\n", "  need exists i in 0..n: s[i] == 1\n"),
+        ("inv exists i in rax..n: s[i] == 0", "inv exists i in rax..n - 1: s[i] == 0"),
+        ("inv exists i in rax..n: s[i] == 0", "inv exists i in 0..rax: s[i] == 0"),
+        ("  add rax, 1\n", "  add rax, 2\n"),
+        ("  cmp rax, rsi\n  jb @next\n", "  jmp @next\n"),
+    ] {
+        let c = check(&find.replacen(a, b, 1));
+        assert!(!c.ok && codes(&c).iter().any(|x| ["E-INV", "E-GIVE"].contains(&x.0)), "{b}: {}", c.json);
+    }
+    let caller = |zero: &str| format!("block f\n  in rdi = t: &mut [u8; 9]\n  out rax = r: u64\n  clobber rsi, flags\n  stack 8\n  give r < 9\n  give t[r] == 0\n  give forall i in 0..r: t[i] != 0\n  loose t\n  loose r\n{{\n{zero}  mov esi, 9\n  call find_zero\n  ret\n}}\n\n{find}");
+    let ok = |c: &Checked| codes(c).iter().all(|x| x.0 == "E-APPROVAL");
+    let c = check(&caller("  mov byte [rdi + 8], 0\n"));
+    assert!(ok(&c), "{}", c.json);
+    for zero in ["", "  mov byte [rdi + 8], 1\n"] {
+        let c = check(&caller(zero));
+        assert!(codes(&c).iter().any(|x| x.0 == "E-CALL"), "{zero}: {}", c.json);
+    }
+
+    // True, but no line names an element, so the solver has none to show. The message must not call it false.
+    let c = check(&block("in rdi = a: &[u8; n] / in rsi = n: u64 / out rax = r: u64 / clobber none / stack 0 / need n > 0 / give r == n / give exists i in 0..n: a[i] >= 0", "mov rax, rsi / ret"));
+    let p = &c.reports[0].problems[0].d;
+    assert!(p.code == "E-GIVE" && p.msg.contains("were tried for `exists`"), "{}", c.json);
+}
+
+/// Multiplication of numbers of several registers: rows of one element each, then the rows together.
+#[test]
+fn wide_products_are_proven() {
+    let mut row = String::new();
+    let mut calls = String::new();
+    for k in 0..4 {
+        let at = |r: &str| if k == 0 { format!("[{r}]") } else { format!("[{r} + {}]", 8 * k) };
+        row += &format!("  mov rax, qword {}\n  mul rcx\n", at("rsi"));
+        row += if k > 0 { "  add rax, r8\n  adc rdx, 0\n" } else { "" };
+        row += &format!("  add qword {}, rax\n  adc rdx, 0\n  mov r8, rdx\n", at("rdi"));
+        calls += &format!("  mov rcx, qword {}\n  call mul_row\n  add rdi, 8\n", at("r9"));
+    }
+    let good = format!("block mul_256\n  in rdi = d: &mut [u64; 8]\n  in rsi = a: &[u64; 4]\n  in rdx = b: &[u64; 4]\n  clobber rax, rcx, rdx, rdi, r8, r9, flags\n  stack 8\n  give d[0..8] == a[0..4] * b[0..4]\n{{\n  mov r9, rdx\n  mov qword [rdi], 0\n  mov qword [rdi + 8], 0\n  mov qword [rdi + 16], 0\n  mov qword [rdi + 24], 0\n{calls}  ret\n}}\n\nblock mul_row\n  in rdi = d: &mut [u64; 5]\n  in rsi = a: &[u64; 4]\n  in rcx = x: u64\n  clobber rax, rdx, r8, flags\n  stack 0\n  give d[0..5] == old d[0..4] + a[0..4] * x\n{{\n{row}  mov qword [rdi + 32], r8\n  ret\n}}\n");
+    let c = check(&good);
+    assert!(c.ok && c.reports.iter().all(|r| r.level == Level::Proven), "{}", c.json);
+    let last = good.rfind("  adc rdx, 0\n").unwrap();
+    let lost = good[..last].to_string() + &good[last + 13..];
+    for bad in [
+        lost,
+        good.replacen("  adc rdx, 0\n", "", 1),
+        good.replacen("  mov rcx, qword [r9 + 16]\n", "  mov rcx, qword [r9 + 8]\n", 1),
+        good.replacen("  mov qword [rdi + 24], 0\n", "", 1),
+        good.replacen("a[0..4] * x", "a[0..4] * x + 1", 1),
+        good.replacen("a[0..4] * b[0..4]", "a[0..4] * b[0..3]", 1),
+    ] {
+        let c = check(&bad);
+        assert!(!c.ok && codes(&c).iter().any(|x| x.0 == "E-GIVE"), "{bad}: {}", c.json);
+    }
+}
+
+/// Writes a number as decimal digits, the last one at the end of the buffer.
+const WRITE_U64: &str = "\
+block write_u64
+  in rdi = d: &mut [u8; n]
+  in rsi = n: u64
+  in rcx = x: u64
+  out rax = r: u64
+  clobber rcx, rdx, rsi, r8, flags
+  stack 0
+  need n > 0
+  seq q[0] = x, q[k + 1] = q[k] / 10, k < n
+  give r == MAX => forall k in 1..n + 1: q[k] > 0
+  give r == MAX => forall i in 0..n: d[i] == 48 + q[n - 1 - i] % 10
+  give r != MAX => r < n
+  give r != MAX => q[n - r] == 0
+  give r != MAX => forall k in 1..n - r: q[k] > 0
+  give r != MAX => forall i in r..n: d[i] == 48 + q[n - 1 - i] % 10
+  give r != MAX => forall i in 0..r: d[i] == old d[i]
+{
+  mov r8d, 10
+loop @next
+  inv 0 < rsi
+  inv rsi <= n
+  inv r8 == 10
+  inv rcx == q[n - rsi]
+  inv forall k in 1..n - rsi + 1: q[k] > 0
+  inv forall i in rsi..n: d[i] == 48 + q[n - 1 - i] % 10
+  inv forall i in 0..rsi: d[i] == old d[i]
+  dec rsi
+  mov rax, rcx
+  xor edx, edx
+  div r8
+  mov rcx, rax
+  add dl, 48
+  sub rsi, 1
+  mov byte [rdi + rsi], dl
+  test rcx, rcx
+  je @done
+  test rsi, rsi
+  jne @next
+  mov rax, -1
+  ret
+@done:
+  mov rax, rsi
+  ret
+}
+";
+
+/// `div` with everything that can go wrong with it, and a routine that needs it.
+#[test]
+fn division_is_checked() {
+    let safe = |need: &str, body: &str| {
+        let c = check(&block(&format!("in rdi = a: u64 / in rsi = b: u64 / in rcx = p: &[u8; 1] / out rax = q: u64 / clobber rdx, flags / stack 0 / need a <= 99{need} / give q == q / loose q"), body));
+        if let Some(x) = ["E-INSTR", "E-PARSE"].into_iter().find(|x| c.json.to_string().contains(x)) {
+            return vec![x];
+        }
+        codes(&c).iter().filter(|x| !["E-APPROVAL", "C-WEAK"].contains(&x.0)).map(|x| x.0).collect::<Vec<_>>()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(safe(" / need b > 0", "mov rax, rdi / xor edx, edx / div rsi / ret"), none);
+    // An own check will do as well.
+    assert_eq!(safe("", "mov rax, rdi / test rsi, rsi / je @no / xor edx, edx / div rsi / @no: / ret"), none);
+    for (need, body, code) in [
+        ("", "mov rax, rdi / xor edx, edx / div rsi / ret", "E-DIV"),
+        ("", "mov rax, rdi / xor edx, edx / div rdx / ret", "E-DIV"),
+        (" / need b > 0", "mov rax, rdi / mov edx, 1 / div rsi / ret", "E-DIV"),
+        (" / need b > 0", "mov rax, rdi / mov rdx, rdi / div rsi / ret", "E-DIV"),
+        // The remainder of the first is in the way of the second.
+        (" / need b > 1", "mov rax, rdi / xor edx, edx / div rsi / div rsi / ret", "E-DIV"),
+        (" / need b > 0", "mov rax, rdi / div rsi / ret", "E-JUNK"),
+        (" / need b > 0", "xor edx, edx / div rsi / ret", "E-JUNK"),
+        ("", "mov rax, rdi / xor edx, edx / div rcx / ret", "E-PTR"),
+        (" / need b > 0", "mov rax, rdi / xor edx, edx / div rsi / jb @a / @a: / ret", "E-FLAG"),
+        (" / need b > 0", "mov eax, edi / xor edx, edx / div esi / ret", "E-INSTR"),
+        (" / need b > 0", "mov rax, rdi / xor edx, edx / div qword [rcx] / ret", "E-PARSE"),
+        (" / need b > 0", "mov rax, rdi / xor edx, edx / div 10 / ret", "E-PARSE"),
+    ] {
+        let got = safe(need, body);
+        assert!(got.contains(&code), "{body}: {got:?}");
+    }
+
+    // What the walk asks, without the runs, which find most of these first. The solver finds each of them false.
+    let e_div = |src: &str| -> Vec<(String, bool)> {
+        let b = parse(src).unwrap().remove(0);
+        let obs = tenon::symex::run(&b, &tenon::calls::flow_of(&b, &[]).ok().unwrap(), &tenon::symex::entry(&b)).unwrap();
+        let mut sv = Solver::new().unwrap();
+        let of = obs.into_iter().filter(|o| o.d.code == "E-DIV");
+        of.map(|o| (o.d.msg.clone(), sv.prove(&o.facts, true, &o.goal, &o.cands, &[]) == tenon::solve::Verdict::Proved)).collect()
+    };
+    let head = "in rdi = a: u64 / in rsi = b: u64 / in rdx = h: u64 / out rax = q: u64 / clobber rdx, flags / stack 0 / give q == q";
+    let (high, zero) = ("rdx must be 0 at a `div`".to_string(), "rsi can be 0 here, and a `div` by 0 stops the program".to_string());
+    assert_eq!(e_div(&block(head, "mov rax, rdi / div rsi / ret")), [(high.clone(), false), (zero.clone(), false)]);
+    assert_eq!(e_div(&block(head, "mov rax, rdi / xor edx, edx / div rsi / ret")), [(high.clone(), true), (zero.clone(), false)]);
+    // The runs give the same reason.
+    for (set, why) in [("mov edx, 1", &high), ("xor edx, edx", &zero)] {
+        let c = check(&block(head, &format!("mov rax, rdi / {set} / div rsi / ret")));
+        let d = &c.reports[0].problems[0].d;
+        assert_eq!((d.code, &d.msg), ("E-DIV", why), "{}", c.json);
+    }
+
+    // A run says so too.
+    let b = parse(&block("in rdi = a: u64 / in rsi = b: u64 / in rdx = h: u64 / out rax = q: u64 / clobber rdx, flags / stack 0 / give q == q", "mov rax, rdi / div rsi / ret")).unwrap().remove(0);
+    let flow = tenon::calls::flow_of(&b, &[]).ok().unwrap();
+    for (a, d, h, want) in [(7, 2, 0, Ok(3)), (7, 0, 0, Err("E-DIV")), (7, 2, 1, Err("E-DIV")), (u64::MAX, 1, 0, Ok(u64::MAX))] {
+        let ints = vec![("a".to_string(), a), ("b".to_string(), d), ("h".to_string(), h)];
+        let got = tenon::interp::run(&b, &flow, &tenon::interp::Input { ints, mem: vec![] }).unwrap();
+        assert_eq!(got.map(|o| o.outs[0].1).map_err(|f| f.code), want, "{a} / {d}");
+    }
+
+    // Cleared once before the loop is not enough: the remainder comes back.
+    let once = WRITE_U64.replace("  xor edx, edx\n", "").replace("loop @next", "  xor edx, edx\nloop @next");
+    assert_eq!(codes(&check(&once))[0].0, "E-DIV");
+    assert!(e_div(&once).iter().any(|x| !x.1));
+
+    // Here nothing else in the loop writes to rdx.
+    let head = "in rdi = a: u64 / in rsi = n: u64 / out rax = q: u64 / clobber rcx, rdx, r8, flags / stack 0 / need n > 0 / give q == q";
+    let twice = "mov rax, rdi / mov r8d, 10 / xor ecx, ecx / xor edx, edx / loop @next / inv rcx < n / inv r8 == 10 / dec n - rcx / div r8 / add rcx, 1 / cmp rcx, rsi / jb @next / ret";
+    assert!(e_div(&block(head, twice)).iter().any(|x| !x.1));
+    let right = twice.replace("xor edx, edx / loop @next", "loop @next").replace("div r8", "xor edx, edx / div r8");
+    assert!(e_div(&block(head, &right)).iter().all(|x| x.1));
+
+    let c = check(WRITE_U64);
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+    let wrong = [
+        ("  xor edx, edx\n", "", "E-JUNK"),
+        ("  xor edx, edx\n", "  mov edx, 1\n", "E-DIV"),
+        ("  jne @next\n", "  jae @next\n", "E-INV"),
+        ("  mov r8d, 10\n", "  mov r8d, 16\n", "E-INV"),
+        ("  add dl, 48\n", "  add dl, 49\n", "E-INV"),
+        ("  mov rcx, rax\n", "  mov rcx, rdx\n", "E-INV"),
+        ("  mov rax, rsi\n  ret", "  mov rax, rsi\n  sub rax, 1\n  ret", "E-GIVE"),
+        ("  give r != MAX => forall k in 1..n - r: q[k] > 0\n", "", "C-WEAK"),
+    ];
+    // Side by side, since each takes the solver some seconds.
+    std::thread::scope(|s| {
+        for (a, b, code) in wrong {
+            s.spawn(move || {
+                assert_eq!(WRITE_U64.matches(a).count(), 1, "{a}");
+                let c = check(&WRITE_U64.replacen(a, b, 1));
+                assert!(!c.ok && codes(&c).iter().any(|x| x.0 == code), "{b}: {}", c.json);
+            });
+        }
+    });
+}
+
 // ---- secrets ----
+
+/// An `inv` is part of L0, so facts about memory do not help it. The message says so, but only where they would.
+#[test]
+fn refused_lines_say_when_memory_is_the_reason() {
+    let t = |need: &str, more: &str| {
+        let head = format!("in rdi = b: &[u8; 4] / in rsi = n: u64 / out rax = r: u64 / clobber flags / stack 0 / {need}give r == n");
+        let body = format!("xor eax, eax / loop @next / inv rax < n / {more}dec n - rax / add rax, 1 / cmp rax, rsi / jb @next / ret");
+        check(&block(&head, &body)).reports.remove(0)
+    };
+    let hint = |need: &str| {
+        let r = t(need, "");
+        assert_eq!((r.level, r.problems[0].d.code), (Level::None, "E-INV"), "{:?}", r.problems);
+        r.problems[0].d.msg.contains("follows only from a fact about memory contents")
+    };
+    assert!(hint("need b[0] == 0 && n > 0 / "));
+    assert!(!hint("need b[0] == 0 / "));
+    assert!(!hint(""));
+    // False only after a very long run, so the solver finds it, and no fact would help.
+    let r = t("need b[0] == 0 / need n > 0 / ", "inv rax < 0x100000000000 / ");
+    assert!(r.problems[0].d.code == "E-INV" && !r.problems[0].d.msg.contains("follows only"), "{:?}", r.problems);
+    assert_eq!(t("need n > 0 / ", "").level, Level::Proven);
+}
 
 #[test]
 fn secrets_stay_out_of_jumps_and_addresses() {
@@ -292,6 +589,8 @@ fn secrets_stay_out_of_jumps_and_addresses() {
         ("r8, r9, flags", "0", "mov rax, rcx / mov r9d, 5 / cmp rdx, rcx / cmovb r9, rcx / xor r8d, r8d / test r9, r9 / je @a / @a: / ret"),
         ("rdx, flags", "0", "mov rax, rcx / mov dl, 0 / test rdx, rdx / je @a / @a: / ret"),
         ("rdx, flags", "0", "mov rax, rcx / mul rdx / test rdx, rdx / je @a / @a: / ret"),
+        ("rdx, r8, flags", "0", "mov rax, rcx / mov r8, rdx / or r8, 1 / xor edx, edx / div r8 / ret"),
+        ("rdx, r8, flags", "0", "mov rax, rdx / mov r8d, 10 / xor edx, edx / div r8 / ret"),
         // The rotate leaves zf as the compare set it.
         ("r8, flags", "0", "mov rax, rcx / mov r8, rcx / test rdx, rdx / rol r8, 1 / je @a / @a: / ret"),
         // Only one of the ways to the jump brings a secret.

@@ -36,7 +36,7 @@ BUGS = [
     ("src/term.rs", "if matches!(node(b), N::Sub(p, _) if p == a) => kids(node(b))[1]", "if matches!(node(b), N::Sub(..)) => kids(node(b))[1]", TERMS, "a - (b - c) counts as c"),
     ("src/term.rs", "as_const(k).unwrap().wrapping_neg()", "as_const(k).unwrap()", TERMS, "less a constant counts as more"),
     ("src/term.rs", "(base, more.wrapping_add(k) & mask(width(t)))", "(base, k & mask(width(t)))", TERMS, "only the last constant counts"),
-    ("src/term.rs", "i.0 == j.0 && i.1 != j.1", "i.1 != j.1", TERMS, "different terms count as never equal"),
+    ("src/term.rs", "if a.0 == b.0 {\n        return a.1 != b.1;", "if true {\n        return a.1 != b.1;", TERMS, "different terms count as never equal"),
     ("src/edit.rs", "(print_header(&new) == print_header(b)).then_some(text)", "Some(text)", REPAIR, "a repair may change the header"),
     ("src/edit.rs", "if l.trim() != from {", "if false {", REPAIR, "a repair lands on another line"),
     ("src/symex.rs", "x.ob(st, true, Diag::new(\"E-BOUNDS\", line, text), goal.clone(), &[count]);", "let _ = (text, line);", REP, "rep: bounds are not asked about"),

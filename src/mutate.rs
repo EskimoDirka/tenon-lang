@@ -114,7 +114,7 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                         let exists = |d: &&Cond| matches!(d, Cond::E | Cond::Ne | Cond::B | Cond::Ae);
                         c.near().iter().filter(exists).map(|d| Op::Cmov(*d)).collect()
                     }
-                    Op::Movzx | Op::Lea | Op::Bswap | Op::Mul | Op::Bsf => vec![],
+                    Op::Movzx | Op::Lea | Op::Bswap | Op::Mul | Op::Div | Op::Bsf => vec![],
                 };
                 for op in swaps {
                     put(i, vec![Kind::Ins(Ins { op, ..*x })]);

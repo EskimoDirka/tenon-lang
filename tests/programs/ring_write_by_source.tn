@@ -1,0 +1,43 @@
+block ring_write
+  in rdi = buf: &mut [u8; cap]
+  in rsi = cap: u64
+  in rdx = t: u64
+  in rcx = src: &[u8; n]
+  in r8 = n: u64
+  out rax = r: u64
+  clobber r9, r10, flags
+  stack 0
+  need t < cap
+  need n <= cap
+  give n < cap - t => r == t + n
+  give n >= cap - t => r == n - (cap - t)
+  give forall i in 0..n: i < cap - t => buf[t + i] == src[i]
+  give forall i in 0..n: i >= cap - t => buf[i - (cap - t)] == src[i]
+  give forall i in 0..cap: (if i < t then i + (cap - t) else i - t) >= n => buf[i] == old buf[i]
+{
+  mov rax, rdx
+  xor r9d, r9d
+  test r8, r8
+  je @done
+loop @one
+  inv r9 < n
+  inv rax < cap
+  inv r9 < cap - t => rax == t + r9
+  inv r9 >= cap - t => rax == r9 - (cap - t)
+  inv forall i in 0..r9: i < cap - t => buf[t + i] == src[i]
+  inv forall i in 0..r9: i >= cap - t => buf[i - (cap - t)] == src[i]
+  inv forall i in 0..cap: (if i < t then i + (cap - t) else i - t) >= r9 => buf[i] == old buf[i]
+  dec n - r9
+  movzx r10d, byte [rcx + r9]
+  mov byte [rdi + rax], r10b
+  add rax, 1
+  cmp rax, rsi
+  jne @keep
+  xor eax, eax
+@keep:
+  add r9, 1
+  cmp r9, r8
+  jb @one
+@done:
+  ret
+}

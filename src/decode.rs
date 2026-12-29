@@ -210,6 +210,7 @@ fn plain(s: &mut Bytes, half: bool, op: u8) -> Option<Ins> {
                 2 => ins(Op::Not, rm, rm),
                 3 => ins(Op::Neg, rm, rm),
                 4 if w == 64 => ins(Op::Mul, Opnd::Reg((RAX, 64)), rm),
+                6 if w == 64 => ins(Op::Div, Opnd::Reg((RAX, 64)), rm),
                 _ => None,
             }
         }

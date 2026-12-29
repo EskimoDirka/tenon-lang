@@ -1,0 +1,36 @@
+block repair_block
+  in rdi = head: &mut [u64; 1]
+  in rsi = link: &mut [u64; n]
+  in rdx = n: u64
+  in rcx = heap: &mut [u64; cells]
+  in r8 = cells: u64
+  in r9 = v: u64
+  out rax = r: u64
+  clobber r9, r10, r11, flags
+  stack 16
+  def h = head[0]
+  def ok = h < n && link[h] != MAX
+  need n <= cells
+  need 8 * n <= cells
+  give r == (if ok then old heap[8 * h] else MAX)
+  give head[0] == h
+  give forall i in 0..n: link[i] == old link[i]
+  give forall i in 0..cells: heap[i] == (if ok && i == 8 * h then v else old heap[i])
+{
+  push r9
+  call pool_alloc
+  pop r10
+  test rax, rax
+  je @none
+  mov r11, rax
+  mov r9, rax
+  push r10
+  call pool_free
+  pop r10
+  mov rax, qword [r11]
+  mov qword [r11], r10
+  ret
+@none:
+  mov rax, -1
+  ret
+}

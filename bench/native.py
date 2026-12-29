@@ -95,6 +95,10 @@ def child():
                 else:  # junk above a narrow number, as the ABI allows
                     regs[i] = 0x5A5A5A5A5A5A5A5A >> p.bits << p.bits | c[p.name]
             ret = call(regs, entry)
+            if task.points:  # an address as the model has it: an element's index, or MAX for null
+                p = next(p for p in task.params if p.name == task.points)
+                first = arena[p.name][1] + where[p.name]
+                ret = 2**64 - 1 if ret == 0 else (ret - first) // p.elem if (ret - first) % p.elem == 0 else f"address {ret - first} bytes from {p.name}"
             if show:
                 after = {n: ctypes.string_at(arena[n][1] + where[n], len(c[n])) for n in want}
                 out.write(b"\n" + pickle.dumps({"kind": "result", "return": ret if task.ret else None, "after": after}))

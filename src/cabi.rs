@@ -21,6 +21,14 @@ const C_WORDS: [&str; 45] = [
 /// place in the whole C program, under a contract that the compiler does not know.
 const C_CALLS: [&str; 6] = ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"];
 
+/// The name in C. An added `_` keeps it apart from words of C, what the header uses and its own
+/// variables, which start with `tenon_` and do not end in `_`. No two names become the same one.
+fn c_name(n: &str) -> String {
+    let used = ["UINT64_C", "UINT64_MAX", "TENON_FAIL"];
+    let word = n.trim_end_matches('_');
+    if C_WORDS.contains(&word) || used.contains(&word) || word.ends_with("_t") || n.starts_with("tenon_") { format!("{n}_") } else { n.into() }
+}
+
 /// The C declaration of a block, or why C cannot call it.
 pub fn prototype(b: &Block) -> Result<String, String> {
     if C_WORDS.contains(&b.name.as_str()) {
@@ -48,7 +56,7 @@ pub fn prototype(b: &Block) -> Result<String, String> {
     }
     let arg = |r: &u8| {
         let x = b.ins.iter().find(|x| x.reg.0 == *r).unwrap();
-        let name = if C_WORDS.contains(&x.name.as_str()) { format!("{}_", x.name) } else { x.name.clone() };
+        let name = c_name(&x.name);
         match &x.ty {
             Ty::Int(w) => format!("uint{w}_t {name}"),
             Ty::Region { mutable: true, elem, .. } => {
@@ -87,7 +95,12 @@ pub fn header(blocks: &[Block]) -> String {
          that are mapped, as long as the header says, and not changed by anyone else during\n   \
          the call. A `&mut` region overlaps no other region. A `ptr` argument is NULL or leads to\n   \
          the start of an element of its region. An element of a region with a `live` line is\n   \
-         touched only while that line is true. */\n#pragma once\n#include <stdint.h>\n\
+         touched only while that line is true.\n\n   \
+         With `#define TENON_CHECK` before this header, each call from C first checks what C can\n   \
+         see of this, and stops the program with the line that does not hold. */\n\
+         #pragma once\n#include <stdint.h>\n#if defined(TENON_CHECK) && !defined(TENON_FAIL)\n\
+         #include <stdio.h>\n#include <stdlib.h>\n\
+         #define TENON_FAIL(block, line) (fprintf(stderr, \"%s: the caller breaks `%s`\\n\", block, line), abort())\n#endif\n\
          #ifdef __cplusplus\n#define restrict __restrict\nextern \"C\" {\n#endif\n",
     );
     for b in blocks {
@@ -95,5 +108,123 @@ pub fn header(blocks: &[Block]) -> String {
             out += &format!("\n/*\n{}*/\n{p}\n", print_header(b).replace("*/", "* /"));
         }
     }
+    out += "\n#ifdef TENON_CHECK\n";
+    let callable = || blocks.iter().filter(|b| prototype(b).is_ok());
+    callable().for_each(|b| out += &checked(b));
+    // Last, since the functions above call the blocks themselves.
+    callable().for_each(|b| out += &format!("#define {0}(...) tenon_checked_{0}(__VA_ARGS__)\n", b.name));
+    out += "#endif\n";
     out + "\n#ifdef __cplusplus\n}\n#undef restrict\n#endif\n"
+}
+
+/// Contract expressions as C. All numbers are `uint64_t`, and `&&`, `||` and `?:` skip in C what Tenon skips.
+struct Values<'a> {
+    b: &'a Block,
+    /// Variables of `forall` around the expression.
+    vars: Vec<String>,
+}
+impl Values<'_> {
+    /// `None` for numbers of more than 64 bits, which C has no plain words for.
+    fn expr(&self, e: &Expr) -> Option<String> {
+        let x = |e: &Expr| self.expr(e);
+        Some(match e {
+            Expr::Num(n) => format!("UINT64_C({n})"),
+            Expr::Max => "UINT64_MAX".into(),
+            Expr::Name(n) if self.vars.contains(n) => c_name(n),
+            Expr::Name(n) => match (self.b.defs.iter().find(|d| d.0 == *n), self.b.ins.iter().find(|i| i.name == *n).map(|i| &i.ty)) {
+                (Some(d), _) => format!("({})", x(&d.1.e)?),
+                (_, Some(Ty::Ptr(r))) => format!("({0} ? (uint64_t)({0} - {1}) : UINT64_MAX)", c_name(n), c_name(r)),
+                _ => format!("(uint64_t){}", c_name(n)),
+            },
+            // On entry, `old` is now.
+            Expr::Elem { region, ix, .. } => format!("(uint64_t){}[{}]", c_name(region), x(ix)?),
+            Expr::Bin(op, a, b) => {
+                let (a, b) = (x(a)?, x(b)?);
+                let op = match op {
+                    BinOp::Or => "||",
+                    BinOp::And => "&&",
+                    BinOp::Eq => "==",
+                    BinOp::Ne => "!=",
+                    BinOp::Lt => "<",
+                    BinOp::Le => "<=",
+                    BinOp::Gt => ">",
+                    BinOp::Ge => ">=",
+                    BinOp::Add => "+",
+                    BinOp::Sub => "-",
+                    BinOp::Mul => "*",
+                    BinOp::Div => "/",
+                    BinOp::Rem => "%",
+                    BinOp::BitAnd => "&",
+                    BinOp::BitOr => "|",
+                    BinOp::BitXor => "^",
+                    BinOp::Shr => return Some(format!("({b} > 63 ? 0 : {a} >> {b})")),
+                };
+                format!("({a} {op} {b})")
+            }
+            Expr::If(c, a, b) => format!("({} ? {} : {})", x(c)?, x(a)?, x(b)?),
+            Expr::Not(a) => format!("!({})", x(a)?),
+            Expr::Implies(a, b) => format!("(!({}) || {})", x(a)?, x(b)?),
+            Expr::Reg(_) | Expr::Wide { .. } | Expr::Forall { .. } => return None,
+        })
+    }
+    /// Statements that run `bad` if the line does not hold.
+    fn line(&mut self, e: &Expr, bad: &str) -> Option<String> {
+        Some(match e {
+            Expr::Implies(a, b) => format!("if ({}) {{ {} }}", self.expr(a)?, self.line(b, bad)?),
+            Expr::Forall { some, var, lo, hi, body } => {
+                let (lo, hi, v) = (self.expr(lo)?, self.expr(hi)?, c_name(var));
+                let end = format!("tenon_end_{}", self.vars.len());
+                self.vars.push(var.clone());
+                let inner = if *some { self.expr(body) } else { self.line(body, bad) };
+                self.vars.pop();
+                let each = format!("for (uint64_t {v} = {lo}, {end} = {hi}; {v} < {end}; {v}++)");
+                match (some, inner?) {
+                    (false, s) => format!("{each} {{ {s} }}"),
+                    (true, s) => format!("{{ int tenon_met = 0; {each} if ({s}) {{ tenon_met = 1; break; }} if (!tenon_met) {bad}; }}"),
+                }
+            }
+            e => format!("if (!({})) {bad};", self.expr(e)?),
+        })
+    }
+}
+
+/// A function that checks what it can and then calls the block.
+fn checked(b: &Block) -> String {
+    let p = prototype(b).unwrap();
+    // Without `restrict`, or the compiler could take it for certain that nothing overlaps.
+    let p = p.trim_end_matches(';').replace("restrict ", "");
+    let mut out = format!("static inline {}\n{{\n", p.replacen(&format!("{}(", b.name), &format!("tenon_checked_{}(", b.name), 1));
+    let fail = |what: &str| format!("TENON_FAIL(\"{}\", \"{what}\")", b.name);
+    let mut need = |test: String, what: &str| out += &format!("    if (!({test})) {};\n", fail(what));
+    let rs = regions(b);
+    let len = |l: &Len| match l {
+        Len::Num(n) => format!("UINT64_C({n})"),
+        Len::Name(n) => format!("(uint64_t){}", c_name(n)),
+    };
+    // First and last byte, as numbers: C may not compare pointers into different objects.
+    let start = |k: usize| format!("(uint64_t)(uintptr_t){}", c_name(&rs[k].name));
+    let bytes = |k: usize| format!("{} * {}", len(&rs[k].len), rs[k].elem);
+    for (k, r) in rs.iter().enumerate() {
+        let (n, most) = (len(&r.len), (1u64 << 56) / r.elem as u64);
+        need(format!("{n} == 0 || ({0} && {n} <= UINT64_C({most}) && {1} <= UINT64_MAX - {2})", c_name(&r.name), start(k), bytes(k)), &format!("{} is a region of this length", r.name));
+        for (j, s) in rs.iter().enumerate().filter(|(j, s)| r.mutable && (*j > k || !s.mutable)) {
+            let apart = |a: usize, b: usize| format!("{} + {} <= {}", start(a), bytes(a), start(b));
+            need(format!("{n} == 0 || {} == 0 || {} || {}", len(&s.len), apart(k, j), apart(j, k)), &format!("{} and {} do not overlap", r.name, s.name));
+        }
+    }
+    for x in &b.ins {
+        let Some(k) = points_into(&rs, &x.ty) else { continue };
+        let off = format!("((uint64_t)(uintptr_t){} - {})", c_name(&x.name), start(k));
+        need(format!("!{} || ({off} % {} == 0 && {off} < {})", c_name(&x.name), rs[k].elem, bytes(k)), &format!("{} is NULL or leads to an element of {}", x.name, rs[k].name));
+    }
+    for l in &b.need {
+        let text = print_expr(&l.e);
+        out += &match (Values { b, vars: vec![] }).line(&l.e, &fail(&text)) {
+            Some(s) => format!("    {s}\n"),
+            None => format!("    /* Not checked: {text} */\n"),
+        };
+    }
+    let names: Vec<String> = ARGS[..b.ins.len()].iter().map(|r| c_name(&b.ins.iter().find(|x| x.reg.0 == *r).unwrap().name)).collect();
+    let back = if b.outs.is_empty() { "" } else { "return " };
+    out + &format!("    {back}{}({});\n}}\n", b.name, names.join(", "))
 }

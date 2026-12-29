@@ -20,6 +20,9 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    /// Rounded down.
+    Div,
+    Rem,
     BitAnd,
     BitOr,
     BitXor,
@@ -43,7 +46,8 @@ pub enum Expr {
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
     Implies(Box<Expr>, Box<Expr>),
-    Forall { var: String, lo: Box<Expr>, hi: Box<Expr>, body: Box<Expr> },
+    /// `forall`, or `exists` where `some` is set.
+    Forall { some: bool, var: String, lo: Box<Expr>, hi: Box<Expr>, body: Box<Expr> },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -207,8 +211,8 @@ pub struct Block {
     pub body: Vec<Item>,
 }
 
-const KEYWORDS: [&str; 25] = [
-    "MAX", "block", "byte", "clobber", "dec", "def", "dword", "else", "flags", "forall", "give", "if", "in", "inv", "loop",
+const KEYWORDS: [&str; 26] = [
+    "MAX", "block", "byte", "clobber", "dec", "def", "dword", "else", "exists", "flags", "forall", "give", "if", "in", "inv", "loop",
     "loose", "old", "qword", "reveal", "secret", "seq", "then", "wipe", "word", "xmmword",
 ];
 const CONDS: [(&str, Cond); 10] = [
@@ -223,7 +227,7 @@ const CONDS: [(&str, Cond); 10] = [
     ("le", Cond::Le),
     ("g", Cond::G),
 ];
-const OPS: [(&str, Op); 27] = [
+const OPS: [(&str, Op); 28] = [
     ("mov", Op::Mov),
     ("movzx", Op::Movzx),
     ("lea", Op::Lea),
@@ -242,6 +246,7 @@ const OPS: [(&str, Op); 27] = [
     ("imul", Op::Imul),
     ("bsf", Op::Bsf),
     ("mul", Op::Mul),
+    ("div", Op::Div),
     ("shl", Op::Shl),
     ("shr", Op::Shr),
     ("sar", Op::Sar),
@@ -303,9 +308,9 @@ enum Tok {
     Num(u64),
     Sym(&'static str),
 }
-const SYMS: [&str; 29] = [
+const SYMS: [&str; 31] = [
     ">>", "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "=", "<", ">", "+", "-", "*", "!", "(", ")", "[", "]", "{", "}",
-    ":", ";", ",", "@", "&", "|", "^",
+    ":", ";", ",", "@", "&", "|", "^", "/", "%",
 ];
 
 struct Line {
@@ -428,14 +433,15 @@ impl Line {
         if self.toks.len() > 400 {
             return err(self.no, "line too long");
         }
-        if self.eat("forall") {
+        let some = self.eat("exists");
+        if some || self.eat("forall") {
             let var = self.name()?;
             self.want("in")?;
             let lo = Box::new(self.bits()?);
             self.want("..")?;
             let hi = Box::new(self.bits()?);
             self.want(":")?;
-            return Ok(Expr::Forall { var, lo, hi, body: Box::new(self.expr()?) });
+            return Ok(Expr::Forall { some, var, lo, hi, body: Box::new(self.expr()?) });
         }
         if self.eat("if") {
             let c = Box::new(self.or()?);
@@ -504,10 +510,18 @@ impl Line {
     }
     fn mul(&mut self) -> R<Expr> {
         let mut a = self.atom()?;
-        while self.eat("*") {
-            a = Expr::Bin(BinOp::Mul, Box::new(a), Box::new(self.atom()?));
+        loop {
+            let o = if self.eat("*") {
+                BinOp::Mul
+            } else if self.eat("/") {
+                BinOp::Div
+            } else if self.eat("%") {
+                BinOp::Rem
+            } else {
+                return Ok(a);
+            };
+            a = Expr::Bin(o, Box::new(a), Box::new(self.atom()?));
         }
-        Ok(a)
     }
     fn atom(&mut self) -> R<Expr> {
         if self.eat("(") {
@@ -776,13 +790,13 @@ impl Line {
                 return bad("ah, bh, ch and dh do not exist in Tenon".into());
             }
         }
-        if op.unary() || op == Op::Mul {
+        if op.unary() || matches!(op, Op::Mul | Op::Div) {
             let r = self.reg()?;
             let wide = r.1 == 64 || (op == Op::Bswap && r.1 == 32) || matches!(op, Op::Neg | Op::Not);
             if !wide {
                 return bad(format!("`{m}` takes a {}64-bit register", if op == Op::Bswap { "32- or " } else { "" }));
             }
-            let dst = if op == Op::Mul { (crate::model::RAX, 64) } else { r };
+            let dst = if matches!(op, Op::Mul | Op::Div) { (crate::model::RAX, 64) } else { r };
             return Ok(Kind::Ins(Ins { op, dst: Opnd::Reg(dst), src: Opnd::Reg(r) }));
         }
         if op == Op::Lea {
@@ -1058,7 +1072,7 @@ fn level(e: &Expr) -> u8 {
             BinOp::And => 2,
             BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shr => 4,
             BinOp::Add | BinOp::Sub => 5,
-            BinOp::Mul => 6,
+            BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
             _ => 3,
         },
         _ => 7,
@@ -1084,8 +1098,9 @@ pub fn print_expr(e: &Expr) -> String {
         Expr::If(c, a, b) => format!("if {} then {} else {}", at_level(c, 1), at_level(a, 1), print_expr(b)),
         Expr::Not(a) => format!("!{}", at_level(a, 3)),
         Expr::Implies(a, b) => format!("{} => {}", at_level(a, 1), print_expr(b)),
-        Expr::Forall { var, lo, hi, body } => {
-            format!("forall {var} in {}..{}: {}", at_level(lo, 4), at_level(hi, 4), print_expr(body))
+        Expr::Forall { some, var, lo, hi, body } => {
+            let word = if *some { "exists" } else { "forall" };
+            format!("{word} {var} in {}..{}: {}", at_level(lo, 4), at_level(hi, 4), print_expr(body))
         }
         Expr::Bin(o, a, b) => {
             let (s, l, r) = match o {
@@ -1094,6 +1109,8 @@ pub fn print_expr(e: &Expr) -> String {
                 BinOp::Add => ("+", 5, 6),
                 BinOp::Sub => ("-", 5, 6),
                 BinOp::Mul => ("*", 6, 7),
+                BinOp::Div => ("/", 6, 7),
+                BinOp::Rem => ("%", 6, 7),
                 BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shr => {
                     let chain = matches!(&**a, Expr::Bin(p, ..) if p == o);
                     (BITS.iter().find(|r| r.0 == *o).unwrap().1, if chain { 4 } else { 5 }, 5)
@@ -1139,7 +1156,7 @@ pub fn print_ins(i: &Ins) -> String {
     let w = i.width();
     match (i.op, &i.src) {
         (Op::Lea, Opnd::Mem(a)) => format!("{m} {}, {}", print_opnd(&i.dst, w), print_address(a)),
-        (op, src) if op.unary() || op == Op::Mul => format!("{m} {}", print_opnd(src, w)),
+        (op, src) if op.unary() || matches!(op, Op::Mul | Op::Div) => format!("{m} {}", print_opnd(src, w)),
         (_, src) => format!("{m} {}, {}", print_opnd(&i.dst, w), print_opnd(src, w)),
     }
 }

@@ -1,0 +1,60 @@
+block join
+  in rdi = dst: &mut [u8; cap]
+  in rsi = cap: u64
+  in rdx = a: &[u8; n]
+  in rcx = n: u64
+  in r8 = b: &[u8; m]
+  in r9 = m: u64
+  out rax = r: u64
+  clobber rcx, rdx, r10, r11, flags
+  stack 8
+  def ok = n <= cap && m <= cap - n
+  give r == (if ok then n + m else MAX)
+  give forall i in 0..cap: dst[i] == (if ok && i < n then a[i] else if ok && i < n + m then b[i - n] else old dst[i])
+{
+  mov rax, rsi
+  sub rax, rcx
+  jb @no
+  cmp r9, rax
+  ja @no
+  xor eax, eax
+  call put
+  mov rdx, r8
+  mov rcx, r9
+  call put
+  ret
+@no:
+  mov rax, -1
+  ret
+}
+
+block put
+  in rdi = dst: &mut [u8; cap]
+  in rsi = cap: u64
+  in rax = at: u64
+  in rdx = src: &[u8; n]
+  in rcx = n: u64
+  out rax = end: u64
+  clobber r10, r11, flags
+  stack 0
+  need at <= cap && n <= cap - at
+  give end == at + n
+  give forall i in 0..cap: dst[i] == (if i >= at && i < at + n then src[i - at] else old dst[i])
+{
+  xor r10d, r10d
+  test rcx, rcx
+  je @done
+loop @next
+  inv r10 < n
+  inv rax == at + r10
+  inv forall i in 0..cap: dst[i] == (if i >= at && i < at + r10 then src[i - at] else old dst[i])
+  dec n - r10
+  movzx r11d, byte [rdx + r10]
+  mov byte [rdi + rax], r11b
+  add rax, 1
+  add r10, 1
+  cmp r10, rcx
+  jb @next
+@done:
+  ret
+}

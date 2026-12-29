@@ -57,7 +57,7 @@ fn iff(a: T, b: T) -> T {
 fn every_rewrite_of_numbers_is_proven() {
     type Two = (&'static str, fn(T, T) -> T);
     let twos: [Two; 9] = [("add", add), ("sub", sub), ("mul", mul), ("and", and), ("or", or), ("xor", xor), ("eq", eq), ("ult", ult), ("ule", ule)];
-    let wide: [Two; 4] = [("mul_ok", mul_ok), ("smul_ok", smul_ok), ("mul_high", mul_high), ("lshr", lshr)];
+    let wide: [Two; 6] = [("udiv", udiv), ("urem", urem), ("mul_ok", mul_ok), ("smul_ok", smul_ok), ("mul_high", mul_high), ("lshr", lshr)];
     let mut p = Proofs { sv: Solver::new().unwrap(), rewritten: 0 };
     for w in [1, 2, 7, 8, 16, 32, 64] {
         let all = operands(w, var(w), var(w));

@@ -969,6 +969,32 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested): all four blocks are L2 with both solvers. A C program makes 300,000 steps and compares each result with a plain search. Two callers are proven, one that takes the place of a block it gave back, and one that leaves the map as it was.
 - **Speed** (tested, one Intel CPU, pairs of taking and giving back): 5 to 8 ns for up to 16 bytes, 24 to 30 ns for up to 100, about 440 ns with 1000 blocks in use. The same method in plain Rust: 6 to 9, 20 to 25 and 670. `malloc`: 14 to 18, 9 to 15 and 15.
 
+## D97. `exists` in contracts
+
+- **Why:** "0 means that the buffers differ" and "there is a zero in the buffer" could not be written, so a compare that stops early had no full contract.
+- **Options:** (a) free nesting of `forall` and `exists`; (b) `exists` where `forall` may start a line, not under a `forall`; (c) a name for the element, given by the code. (b): (a) leads to questions that solvers often leave open, and (c) needs a new kind of variable and one more thing to get wrong. (b) covers every case we met.
+- **How:** relied on, it is a new number about which only the line is known. To be shown, its opposite, "no element is so", becomes a fact for all elements, and the solver has to find a contradiction. That is the usual rule of logic, and a wrong use of it is among the planted bugs.
+- A true line can be refused, because the solver only tries elements that the code or the contract names. The message then says so.
+- Safety still never rests on memory contents: a search for a byte that is known to be there needs its compare with the length.
+
+## D98. Products of wide numbers
+
+- **Why:** 256-bit multiplication, the core of most public key code, could not be specified.
+- **Meaning:** as long as both factors together, so it never overflows. Written out in rows, as on paper.
+- **Proof, options:** (a) give the solver the products; (b) replace each 64-bit product by a free number first, about which only its largest value is known, and compare sums; (c) a second kind of prover for algebra. (a) does not end even for 128 bits. (c) is a new trusted part. (b): if the claim holds for any numbers, it holds for the products, so it can only refuse too much; the real products are asked about if it fails. Long numbers are shown element by element, each with those below as facts.
+- **Carries** are now described by top bits instead of comparisons, in the model of `adc` and in contracts. It is the same value, tested against the CPU, and the solvers need far fewer steps.
+- **Measured** on one machine: a 256 by 256 bit product, one block for a row and one that adds four rows, checks in 1.6 s; `build` with both solvers takes 12 s.
+
+## D99. `div`, and `/` and `%` in contracts
+
+- **Why:** writing a number in decimal, hash tables and time arithmetic need division.
+- **Options for the instruction:** (a) none, multiply by a constant instead; (b) `div` as the CPU has it, 128 by 64 bits, if the quotient fits; (c) `div` with `rdx` = 0. (a) cannot be proven by either solver within 40 s and does not divide by variables. (b) needs a claim about a 128-bit number before each use. (c): one simple rule, and it cannot stop the program. That is the 44th everyday instruction.
+- **`E-DIV`** is part of L0: `rdx` is 0 and the divisor is not. Afterwards the flags are unknown.
+- **Secrets:** the time of `div` depends on the numbers on many CPUs, so a secret in it is refused.
+- **Proof:** quotient and remainder become free numbers, too. For a constant divisor c, `q <= MAX / c`, `r < c` and `a = q * c + r` say exactly what they are, so that question replaces the first one. For others some true facts are used first, as in D98. `terms.rs` checks these facts on numbers.
+- **Measured:** `write_u64`, any number as decimal text, checks in 6 s and is refused in 5 to 28 s when wrong. That is slow, and stands in GAPS.md with the other hard blocks.
+- No `<<` was added. Shifts in code are by constants, and `x * 8` already says it.
+
 ## D100. The library reverses a block and inserts a byte
 
 - **What:** `reverse_bytes` turns a block round in place. `insert_byte` moves the bytes from `pos` on one place up and writes the new byte. Both are ordinary Tenon in `programs/bytes.tn`. The language does not change. The contracts are those of the milestone 4 tasks, with other register choices where needed.
@@ -995,3 +1021,44 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested, one Intel CPU, the best of 60 rounds, six runs), nanoseconds per call: taking a block 1.5 to 1.8 in both, giving 500 back in random order 1.8 to 2.1 against 1.8 to 2.3 in Rust. Taking one and giving it back at once: 2.4 to 2.9 against 2.5 to 2.9.
 - **Why D87 saw a difference:** probably the place of the code in memory. A second copy of Tenon's own bytes, linked elsewhere, differs from the first by 0.3 ns in every run. Rust's compiler also makes nearly the same instructions as ours. We no longer have the old test program, so this cause is **assumed**.
 - **What stays true:** Rust can put such a short function into its caller and save the call. Tenon cannot do that for code in C or Rust.
+
+## D103. Memory of whole elements, and a second way to ask
+
+- **Why:** a sorted insert into 64-bit elements, some ring buffers, and a pool block taken and given back were right and ran out of budget. The solver spent it on bytes that overlap in thousands of ways, although the code only touches whole elements.
+- **Options:** (a) more steps; (b) a second model of memory, with elements instead of bytes, in the checker; (c) the same model, but another question for the solver where that is certain to mean the same. (c): (a) makes every refusal slower as well, and (b) is a large trusted part.
+- **How:** the last bits of many offsets are known, since `i * 8 + 3` ends in 3. Two such places with different last bits never meet. If every read of an array is a known byte of a whole element, the array becomes an unknown function from the element's place to its value, and a read after writes becomes a choice between the written values. Nothing is lost: any function is some memory, and any memory is some function.
+- **Bytes the same way, but only on a second try.** With bytes, that question is slower for most programs (a third more time over all 40), and much faster for ring buffers. So it is asked when the first one ran out of steps. No answer other than "out of steps" is ever asked twice.
+- **Promises in another element size:** a callee's `forall` about bytes is now used at each byte of the caller's element, not at the first only.
+- **One result:** the places tried for `buf[t + i]`, `buf[i - k]` and a choice of the two are now found in every spelling, before only for `buf[i + t]`.
+- **Tested:** 240 random questions about elements of 2, 4 and 8 bytes get the same answer in all three forms (`elements_are_read_as_their_bytes`). Planted bugs are in `evidence/gaps/sabotage.py`. All programs in the repository give the same reports as before, in the same total time.
+- **Result** (one machine): the sorted insert takes 1 s, before never. Of 36 old attempts by agents to read a ring buffer, 2 run out of budget, 7 before.
+
+## D104. Checks that C callers can switch on
+
+- **Why:** the best proof says nothing if C passes a wrong length. The header only repeated the contract as a comment.
+- **Options:** (a) leave it at the comment; (b) checks inside the blocks; (c) checks in the C header, written from the contract, off by default. (c): (b) would be hidden instructions, and they would cost time in every call. (c) costs nothing when off, and the program under it stays byte for byte the same.
+- **How:** `tenon build` writes a function `tenon_checked_NAME` for each block that C can call, and a macro that puts it in the place of the block. A line that does not hold ends the program and is named.
+- **Not trusted:** no proof rests on these checks, and a report does not mention them.
+- **Tested:** `c_callers_can_be_checked` has a right and a wrong call for every operator and every kind of check. All C test programs run with and without them.
+
+## D105. The solver names inputs that chance does not find
+
+- **Why:** a table with given contents, as for squares, CRC or character classes, could not be asked for in a `need` line. No generated input had these contents, so the contract counted as possibly empty.
+- **Options:** (a) believe the solver's answer that the lines can be true; (b) let it name an input, and evaluate the `need` lines on it; (c) a header line with an example. (b): (a) rests on an answer about all elements that solvers do not give reliably, and the tests would still have nothing to run on. (c) is one more thing to write.
+- **How:** for regions of up to 4, 16 or 64 elements, or up to 256 if the header fixes the length, every `forall` is written out, and the solver gives numbers and bytes. What it names counts only if evaluating the `need` lines says that it fits, so a mistake here cannot pass a contract.
+- Only blocks with fewer than ten generated inputs get this. They then have up to ten, as many as L1 asks for, with different numbers.
+
+## D106. No search for pairs of edits where single ones exhaust the solver
+
+- **Why:** wrong code that copies 64 bytes per pass was refused only after 37 s to more than 200 s. Most of that went into repairs made of two edits, each of which used up the solver's budget.
+- **Options:** (a) a smaller budget for repairs, rejected in D57 because good repairs were lost; (b) stop the whole search at the first question that runs out; (c) try all single edits, and pairs only if no single edit ran out. (c): (b) loses repairs for ring buffers.
+- **Measured:** 40 programs with one wrong instruction or `inv` line each. All get as many repairs as before. For the copy code, one of them lost a "repair" of two edits that made the fast loop unreachable, which is no loss.
+- The full check of a repair used to stop all its parts at the first failure, at a point that depends on the machine, and so did the count. Now each part goes on to its own first failure. The reviewer found this by reading.
+- The rule counts questions, not time, so the report stays the same on every machine.
+
+## D107. A refused `inv` says when memory facts are the reason
+
+- **Why:** a block that called `arena_alloc` had just learned `n > 0` from the promise of that block, and Tenon refused `inv r8 < n` with "can be false". That promise mentions memory, so L0 does not use it (SPEC section 7). The message did not say so, and looked like a mistake of the checker.
+- **Options:** (a) let such facts count for L0; (b) explain it in SPEC.md only; (c) ask the solver once more with all facts and say so in the message. (c): (a) would let safety rest on contracts that may be only tested, and (b) is read only by those who know what to look for.
+- This changes a message about a claim that has already failed, never an answer. It is one question with a short budget per refused line, and none in the search for repairs.
+- The same block showed that one claim about a whole region after two calls ran out of budget, and the same claim in parts (`0..a`, `a..b`) did not. SPEC.md now says so at `E-UNKNOWN`.

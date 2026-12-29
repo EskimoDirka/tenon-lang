@@ -293,7 +293,7 @@ fn enter(
     let mut active: Vec<(usize, u64)> = vec![];
     let mut i = 0;
     let fail = |m: &Machine, code: &'static str, line, access, place: Option<String>| {
-        let l0 = ["E-BOUNDS", "E-CLOBBER", "E-JUNK", "E-NULL", "E-OUT"].contains(&code);
+        let l0 = ["E-BOUNDS", "E-CLOBBER", "E-DIV", "E-JUNK", "E-NULL", "E-OUT"].contains(&code);
         Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, place, callee: None })))
     };
     while *fuel > 0 {
@@ -346,6 +346,11 @@ fn enter(
             },
             Kind::Ins(Ins { op: Op::Bsf, src: Opnd::Reg(r), .. }) if m.num(*r) == 0 => {
                 return fail(&m, "E-JUNK", line, None, Some(String::new()));
+            }
+            Kind::Ins(Ins { op: Op::Div, src: Opnd::Reg(r), .. }) if m.num(*r) == 0 || m.num((model::RDX, 64)) != 0 => {
+                let high = m.num((model::RDX, 64)) != 0;
+                let text = if high { "rdx must be 0 at a `div`" } else { "can be 0 here, and a `div` by 0 stops the program" };
+                return fail(&m, "E-DIV", line, None, Some(text.into()));
             }
             Kind::Vector(v) => {
                 if let Err(a) = m.vector(v) {

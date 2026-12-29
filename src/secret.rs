@@ -96,7 +96,10 @@ impl Walk<'_> {
             let keeps_some = i.op.flags_after(ALL_FLAGS) != i.op.flags_after(0);
             t.flags = out || keeps_some && t.flags;
         }
-        if i.op == Op::Mul {
+        if i.op == Op::Div && (out || t.regs[RDX as usize]) {
+            self.bad("`div` of a secret: its time depends on the values".into());
+        }
+        if matches!(i.op, Op::Mul | Op::Div) {
             (t.regs[RAX as usize], t.regs[RDX as usize]) = (out, out);
             (t.old[RAX as usize], t.old[RDX as usize]) = (false, false);
         } else if let (Opnd::Reg((r, w)), true) = (&i.dst, i.op.writes_dst()) {

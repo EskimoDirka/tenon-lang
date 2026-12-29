@@ -180,7 +180,9 @@ fn c_calls_the_allocator() {
     run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build", FILE]).arg(d.join("heap")));
     let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/heap.c");
     let exe = d.join("main");
-    run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(main).arg(d.join("heap.s")));
-    assert_eq!(run(&mut Command::new(&exe)), b"all right\n");
+    for extra in [&[][..], &["-DTENON_CHECK"]] {
+        run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(&main).arg(d.join("heap.s")).args(extra));
+        assert_eq!(run(&mut Command::new(&exe)), b"all right\n");
+    }
     std::fs::remove_dir_all(&d).unwrap();
 }

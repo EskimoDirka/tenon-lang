@@ -1,0 +1,31 @@
+block any_byte
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = v: u8
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  give r <= 1
+  give r == 1 => exists i in 0..n: buf[i] == v
+  give r == 0 => forall i in 0..n: buf[i] != v
+{
+  xor eax, eax
+  xor ecx, ecx
+  test rsi, rsi
+  je @done
+loop @next
+  inv rcx < n
+  inv rax == 0
+  inv forall i in 0..rcx: buf[i] != v
+  dec n - rcx
+  cmp byte [rdi + rcx], dl
+  je @found
+  add rcx, 1
+  cmp rcx, rsi
+  jb @next
+@done:
+  ret
+@found:
+  mov eax, 1
+  ret
+}

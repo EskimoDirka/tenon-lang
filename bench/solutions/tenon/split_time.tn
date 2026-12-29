@@ -1,0 +1,26 @@
+block split_time
+  in rdi = out: &mut [u64; 3]
+  in rsi = secs: u64
+  clobber rax, rcx, rdx, flags
+  stack 0
+  give out[0] == secs / 3600
+  give out[1] == secs % 3600 / 60
+  give out[2] == secs % 60
+{
+  mov rax, rsi
+  mov ecx, 60
+  xor edx, edx
+  div rcx
+  mov qword [rdi + 16], rdx
+  mov rax, rsi
+  mov ecx, 3600
+  xor edx, edx
+  div rcx
+  mov qword [rdi], rax
+  mov rax, rdx
+  mov ecx, 60
+  xor edx, edx
+  div rcx
+  mov qword [rdi + 8], rax
+  ret
+}

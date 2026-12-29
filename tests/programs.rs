@@ -243,9 +243,25 @@ fn questions_about_repairs_are_counted() {
     let all = asked(&right);
     for (from, to) in [("  jb @next", "  jbe @next"), ("  cmp rcx, r9\n  ja @done", "  cmp rcx, r9\n  jae @done")] {
         assert!(right.contains(from));
-        let wrong = asked(&right.replacen(from, to, 1));
+        // Claims about results are dropped once safety fails. How many were asked by then differs from run to run.
+        let wrong = (0..3).map(|_| asked(&right.replacen(from, to, 1))).min().unwrap();
         assert!(wrong > all && wrong < 2 * all, "{from}: {wrong} questions, and {all} for the right program");
     }
+}
+
+/// Wrong code that copies 64 bytes on each pass: single edits run out of steps already, so pairs are left out.
+#[test]
+fn hard_blocks_get_no_pairs_of_repairs() {
+    let lib = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/bytes.tn")).unwrap();
+    let copy = &lib[lib.find("block copy_bytes").unwrap()..lib.find("block fill_bytes").unwrap()];
+    let (from, to) = ("  movdqu xmmword [rdi + rcx + 16], xmm1\n", "  movdqu xmmword [rdi + rcx + 16], xmm2\n");
+    assert_eq!(copy.matches(from).count(), 1);
+    let mut sv = Solver::new().unwrap();
+    let c = check_source(&format!("{}\n", copy.replace(from, to).trim_end()), &mut sv);
+    assert!(codes(&c).iter().any(|x| x.0 == "E-INV"), "{}", c.json);
+    println!("{} questions", sv.queries);
+    // With pairs there were 1765.
+    assert!(sv.queries < 900, "{} questions", sv.queries);
 }
 
 /// Code that is not safe gets no further, in any part of the check. This one asked 167
@@ -500,7 +516,7 @@ fn rejected_cases() {
             "E-BOUNDS",
         ),
         ("wrong result", "in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r == x".into(), "mov eax, edi / ret", "E-GIVE"),
-        ("missing instruction", h("clobber none / stack 0 / give 0 == 0"), "div rcx / ret", "E-INSTR"),
+        ("missing instruction", h("clobber none / stack 0 / give 0 == 0"), "idiv rcx / ret", "E-INSTR"),
         ("mixed widths", h("clobber rax / stack 0 / give 0 == 0"), "mov rax, edx / ret", "E-INSTR"),
         ("constant too large", h("clobber rdx, flags / stack 0 / give 0 == 0"), "add rdx, 0x80000000 / ret", "E-INSTR"),
         ("two memory operands", h("clobber none / stack 0 / give 0 == 0"), "mov byte [rdi], byte [rsi] / ret", "E-INSTR"),
@@ -726,7 +742,7 @@ fn short_reference() {
         .filter(|l| l.starts_with("| `"))
         .flat_map(|l| l.split('|').nth(1).unwrap().split('`').skip(1).step_by(2))
         .collect();
-    assert_eq!(names.len(), 43);
+    assert_eq!(names.len(), 44);
     for n in names {
         assert!(short.contains(&format!("`{n}`")), "{n}");
     }
@@ -828,5 +844,39 @@ fn a_block_turned_round_is_proven() {
         assert_eq!(TURNED.matches(from).count(), 1);
         let c = check_source(&TURNED.replace(from, to), &mut Solver::new().unwrap());
         assert!(!c.ok && c.reports[0].problems.iter().any(|p| p.d.code == code), "{to}: {}", c.json);
+    }
+}
+
+/// Tables with given contents: no input for them comes up by chance, so the solver names some.
+#[test]
+fn tables_with_given_contents() {
+    let table = |ty: &str, more: &str, need: &str, give: &str, read: &str| {
+        let more: String = more.split(" / ").filter(|l| !l.is_empty()).map(|l| format!("  {l}\n")).collect();
+        let need: String = need.split(" / ").map(|l| format!("  need {l}\n")).collect();
+        format!("block look_up\n  in rdi = t: &[{ty}]\n  in rsi = i: u64\n{more}  out rax = r: u64\n  clobber none\n  stack 0\n{need}  give {give}\n{{\n  {read}\n  ret\n}}\n")
+    };
+    let byte = "movzx eax, byte [rdi + rsi]";
+    let word = "mov rax, qword [rdi + rsi*8]";
+    let squares = "forall k in 0..16: t[k] == k * k & 255";
+    let named = "forall k in 0..n: t[k] == k * k";
+    let rising = "forall i in 0..n: forall j in i + 1..n: t[i] + 7 < t[j]";
+    for (src, tests) in [
+        (table("u8; 16", "", &format!("i < 16 / {squares}"), "r == i * i & 255", byte), 10),
+        (table("u64; n", "in rdx = n: u64", &format!("n <= 256 / i < n / {named}"), "r == i * i", word), 10),
+        (table("u64; n", "in rdx = n: u64", &format!("n == 5 / i < n / t[0] == 9 / {}", rising.replace("t[i] + 7", "t[i]").replace("i in", "a in").replace("i + 1", "a + 1").replace("t[i]", "t[a]")), "r == t[i]", word), 5),
+    ] {
+        let c = check(&src);
+        assert!(c.ok && c.reports[0].level == Level::Proven, "{src}{}", c.json);
+        assert!(c.json.to_string().contains(&format!("\"passed\":{tests}")), "{}", c.json);
+    }
+    for (src, code) in [
+        (table("u8; 16", "", &format!("i < 16 / {squares}"), "r == i * i + 1 & 255", byte), "E-GIVE"),
+        (table("u8; 16", "", &format!("i < 17 / {squares}"), "r == i * i & 255", byte), "E-BOUNDS"),
+        (table("u8; 16", "", &format!("i < 16 / {squares} / t[3] == 8"), "r == i * i & 255", byte), "C-VACUOUS"),
+        // The solver is not told that such a long table rises, and what it names does not. That is no input.
+        (table("u64; 100", "", "i < 100 / t[0] == 9 / forall a in 0..100: forall b in a + 1..100: t[a] < t[b]", "r == t[i]", word), "E-UNKNOWN"),
+    ] {
+        let c = check(&src);
+        assert!(!c.ok && codes(&c)[0].0 == code, "{src}{}", c.json);
     }
 }

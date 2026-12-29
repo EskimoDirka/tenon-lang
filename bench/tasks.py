@@ -46,7 +46,10 @@ class Task:
     examples: list
     needs: list = field(default_factory=list)  # guarantees by the caller, as Tenon `need` lines
     alias: dict = field(default_factory=dict)  # {length: (other length, factor)}, the same guarantees for Zero
-    base: str | None = None  # the task whose solution the agent gets as the code to change
+    base: str | None = None  # the task whose solution the agent gets as the code to change, or "broken" for bench/broken/ID.tn
+    points: str | None = None  # the region that the result leads into; its value here is an element's index, or MAX for null
+    lib: dict = field(default_factory=dict)  # Tenon only: {file: blocks} that stand behind the agent's code
+    calls: dict = field(default_factory=dict)  # Tenon only: {block or "own": how many calls of it the code needs}
 
     def cases(self, seed, count):
         rng = random.Random(f"{self.id}/{seed}")
@@ -903,3 +906,210 @@ task(
 )
 
 FULL = ["parse_u16", "utf8_decode", "cond_swap", "reduce_once", "take_slot", "ring_read", "split_rgb", "find_header_end"]
+
+
+# ---- what fresh agents had not tried by the end of milestone 5. Tenon only
+
+
+def split_time(c):
+    s = c["secs"]
+    return None, {"out": words(s // 3600, s % 3600 // 60, s % 60)}
+
+
+task(
+    id="split_time",
+    group="new",
+    text="secs is a number of seconds. Store the full hours in out[0], the minutes that are left (0 to 59) in out[1] and the seconds that are left (0 to 59) in out[2].",
+    params=[region("out", 3, 8, mut=True), num("secs")],
+    ret=None,
+    model=split_time,
+    gen=lambda r: {"out": r.randbytes(24), "secs": r.choice([r.randrange(200), r.randrange(100000), r.randrange(2**64)])},
+    edges=[{"out": b"." * 24, "secs": s} for s in (0, 59, 60, 3599, 3600, 3661, 86399, MAX)],
+    examples=[{"out": bytes(24), "secs": 7384}, {"out": bytes(24), "secs": 59}],
+)
+
+
+def any_byte(c):
+    return int(c["v"] in c["buf"]), {}
+
+
+task(
+    id="any_byte",
+    group="new",
+    text="Return 1 if at least one of the n bytes of buf is equal to v, else 0. n may be 0.",
+    params=[region("buf", "n"), num("n"), num("v", 8)],
+    ret="r",
+    model=any_byte,
+    gen=lambda r: (lambda b: {"buf": b, "n": len(b), "v": r.choice([r.randrange(256), b[r.randrange(len(b))] if b else 0])})(bytes(r.randrange(r.choice([4, 256])) for _ in range(length(r)))),
+    edges=[{"buf": b, "n": len(b), "v": v} for b, v in ((b"", 0), (b"a", 97), (b"a", 98), (b"xa", 97), (b"ax", 97), (b"b" * 300, 97), (b"b" * 299 + b"a", 97))],
+    examples=[{"buf": b"tenon", "n": 5, "v": 111}, {"buf": b"tenon", "n": 5, "v": 97}],
+)
+
+
+def mul128(c):
+    a, b = (int.from_bytes(c[k], "little") for k in "ab")
+    return None, {"d": (a * b).to_bytes(32, "little")}
+
+
+task(
+    id="mul128",
+    group="new",
+    text="a and b are 128-bit unsigned numbers, lowest word first. Store their 256-bit product in d, lowest word first.",
+    params=[region("d", 4, 8, mut=True), region("a", 2, 8), region("b", 2, 8)],
+    ret=None,
+    model=mul128,
+    gen=lambda r: {"d": r.randbytes(32), "a": words(*(r.choice([0, 1, MAX, r.randrange(2**64)]) for _ in "ab")), "b": words(*(r.choice([0, 1, MAX, r.randrange(2**64)]) for _ in "ab"))},
+    edges=[{"d": b"." * 32, "a": words(*a), "b": words(*b)} for a, b in (((0, 0), (0, 0)), ((MAX, MAX), (MAX, MAX)), ((0, 1), (0, 1)), ((MAX, 0), (MAX, 0)), ((1, MAX), (MAX, 1)))],
+    examples=[{"d": bytes(32), "a": words(3, 0), "b": words(5, 1)}],
+)
+
+
+def join(c):
+    n, m, cap = c["n"], c["m"], c["cap"]
+    if n + m > cap:
+        return MAX, {"dst": c["dst"]}
+    return n + m, {"dst": c["a"] + c["b"] + c["dst"][n + m :]}
+
+
+def gen_join(r):
+    a, b = r.randbytes(r.randrange(20)), r.randbytes(r.randrange(20))
+    cap = max(0, len(a) + len(b) + r.choice([0, -1, 1, r.randrange(-9, 30)]))
+    return {"dst": r.randbytes(cap), "cap": cap, "a": a, "n": len(a), "b": b, "m": len(b)}
+
+
+task(
+    id="join",
+    group="new",
+    text="Store the n bytes of a and behind them the m bytes of b in dst, and return n + m. The bytes of dst behind them stay as they are. "
+    "If n + m is more than cap, change nothing and return 0xffffffffffffffff. n and m may be 0. Write a block of your own that copies "
+    "bytes, and call it twice from the given block; submissions without two such calls are refused.",
+    params=[region("dst", "cap", mut=True), num("cap"), region("a", "n"), num("n"), region("b", "m"), num("m")],
+    ret="r",
+    model=join,
+    gen=gen_join,
+    edges=[{"dst": b"." * cap, "cap": cap, "a": b"a" * n, "n": n, "b": b"b" * m, "m": m} for cap, n, m in ((0, 0, 0), (5, 0, 0), (5, 5, 0), (5, 0, 5), (5, 3, 2), (5, 3, 3), (4, 5, 0), (300, 100, 199))],
+    examples=[{"dst": b"......", "cap": 6, "a": b"ab", "n": 2, "b": b"cde", "m": 3}, {"dst": b"....", "cap": 4, "a": b"ab", "n": 2, "b": b"cde", "m": 3}],
+    calls={"own": 2},
+)
+
+
+def arena(used, cap, n):
+    at = used + 15 & ~15
+    return at if used <= cap and n > 0 and at <= cap and n <= cap - at else None
+
+
+def two_pieces(c):
+    used, cap, n, heap = unwords(c["used"])[0], c["cap"], c["n"], c["heap"]
+    p = arena(used, cap, n)
+    if p is None:
+        return 0, {"used": c["used"], "heap": heap}
+    q = arena(p + n, cap, n)
+    if q is None:
+        return 0, {"used": words(p + n), "heap": heap}
+    heap = bytearray(heap)
+    heap[p : p + n], heap[q : q + n] = b"\1" * n, b"\2" * n
+    return 1, {"used": words(q + n), "heap": bytes(heap)}
+
+
+def gen_pieces(r):
+    n = r.choice([0, 1, 15, 16, 17, r.randrange(60)])
+    cap = max(0, 2 * n + r.randrange(-20, 60))
+    return {"used": words(r.choice([0, 0, r.randrange(20), cap, cap + 1, MAX])), "heap": r.randbytes(cap), "cap": cap, "n": n}
+
+
+task(
+    id="two_pieces",
+    group="new",
+    text="heap is an arena: used[0] says how many of its bytes are taken. Take two pieces of n bytes with arena_alloc. If both are there, "
+    "store 1 in every byte of the first piece and 2 in every byte of the second, and return 1. If one of them is not there, return 0 "
+    "and leave heap unchanged; if it is the second, the first stays taken. used[0] may hold any number.",
+    params=[region("used", 1, 8, mut=True), region("heap", "cap", mut=True), num("cap"), num("n")],
+    ret="r",
+    model=two_pieces,
+    gen=gen_pieces,
+    edges=[{"used": words(u), "heap": b"." * cap, "cap": cap, "n": n} for u, cap, n in ((0, 0, 0), (0, 32, 16), (0, 31, 16), (0, 20, 4), (0, 19, 4), (5, 64, 1), (MAX, 40, 4), (33, 32, 1), (0, 300, 140))],
+    examples=[{"used": words(1), "heap": b"." * 40, "cap": 40, "n": 3}, {"used": words(0), "heap": b"." * 18, "cap": 18, "n": 3}],
+    lib={"programs/alloc.tn": ["arena_alloc"]},
+    calls={"arena_alloc": 2},
+)
+
+
+def new_cell(c):
+    used, cells = unwords(c["used"])[0], c["cells"]
+    return (used, {"used": words(used + 1)}) if used < cells else (MAX, {"used": c["used"]})
+
+
+task(
+    id="new_cell",
+    group="new",
+    text="Write a small allocator. heap has cells elements of 8 bytes, and used[0] says how many of them are taken; they are taken in order. "
+    "Take the next one: add 1 to used[0] and return a pointer to that element. If all are taken, or used[0] is larger than cells, "
+    "change nothing and return a null pointer. (The examples show a pointer as the index of its element, and null as 0xffffffffffffffff.)",
+    params=[region("used", 1, 8, mut=True), region("heap", "cells", 8), num("cells")],
+    ret="p",
+    points="heap",
+    model=new_cell,
+    gen=lambda r: (lambda n: {"used": words(r.choice([0, n, max(0, n - 1), n + 1, r.randrange(n + 1), MAX])), "heap": r.randbytes(8 * n), "cells": n})(r.randrange(20)),
+    edges=[{"used": words(u), "heap": b"." * 8 * n, "cells": n} for u, n in ((0, 0), (0, 1), (1, 1), (2, 1), (MAX, 3), (7, 8))],
+    examples=[{"used": words(1), "heap": bytes(16), "cells": 2}, {"used": words(2), "heap": bytes(16), "cells": 2}],
+)
+
+
+def gen_pool(r):
+    n = r.randrange(1, 6)
+    link = [r.choice([MAX, n, r.randrange(n)]) for _ in range(n)]
+    head = r.choice([r.randrange(n), r.randrange(n), n, MAX])
+    cells = 8 * n + r.randrange(4)
+    return {"head": words(head), "link": words(*link), "n": n, "heap": r.randbytes(8 * cells), "cells": cells, "v": r.randrange(2**64)}
+
+
+def pool_case(head, link):
+    n = len(link)
+    return {"head": words(head), "link": words(*link), "n": n, "heap": words(*range(100, 100 + 8 * n)), "cells": 8 * n, "v": 7}
+
+
+def use_block(c):
+    h, n = unwords(c["head"])[0], c["n"]
+    if h >= n or unwords(c["link"])[h] == MAX:
+        return MAX, {"head": c["head"], "link": c["link"], "heap": c["heap"]}
+    at = 64 * h
+    old = int.from_bytes(c["heap"][at : at + 8], "little")
+    return old, {"head": c["head"], "link": c["link"], "heap": c["heap"][:at] + words(c["v"]) + c["heap"][at + 8 :]}
+
+
+POOL = dict(
+    group="new",
+    params=[region("head", 1, 8, mut=True), region("link", "n", 8, mut=True), num("n"), region("heap", "cells", 8, mut=True), num("cells"), num("v")],
+    gen=gen_pool,
+    edges=[pool_case(0, [1, 2]), pool_case(1, [MAX, 2]), pool_case(0, [MAX, 2]), pool_case(2, [1, 2]), pool_case(MAX, [1]), pool_case(0, [1])],
+    examples=[pool_case(1, [2, 0]), pool_case(0, [MAX])],
+    needs=["n <= cells", "8 * n <= cells"],
+    lib={"programs/alloc.tn": ["pool_alloc", "pool_free"]},
+    calls={"pool_alloc": 1, "pool_free": 1},
+)
+
+
+task(
+    id="use_block",
+    text="heap is a pool of n blocks of 8 elements each, with head and link as its bookkeeping. Take a block with pool_alloc. If there is none, "
+    "return 0xffffffffffffffff. Else read the first element of the block, store v in it, give the block back with pool_free, and "
+    "return the element as it was before. head and link are then as before, and so is every other element of heap.",
+    ret="r",
+    model=use_block,
+    **POOL,
+)
+
+
+task(
+    id="repair_block",
+    text="Change code that exists. The code below is refused. It should take a block from the pool heap with pool_alloc, read its first element, "
+    "store v in it, give the block back with pool_free, and return the element as it was before; without a free block, it should "
+    "return 0xffffffffffffffff. head, link and every other element of heap end as they were. Find out what is wrong and mend it, "
+    "header lines included. Your block is called repair_block.",
+    ret="r",
+    model=use_block,
+    base="broken",
+    **POOL,
+)
+
+NEW = ["split_time", "any_byte", "mul128", "join", "two_pieces", "new_cell", "use_block", "repair_block"]

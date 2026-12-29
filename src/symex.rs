@@ -264,6 +264,11 @@ impl Exec<'_> {
         self.obs.push(Ob { l0, d, goal, facts: st.facts.clone(), cands: st.cands.clone(), show, access: None });
     }
 
+    /// Require a contract line.
+    fn line(&mut self, st: &State, l0: bool, d: Diag, c: Claim, show: &[Reg]) {
+        self.ob(st, l0, d, c.goal, show);
+        self.obs.last_mut().unwrap().facts.extend(c.denied.map(Fact::new));
+    }
     /// The `live` line of our region `r`, for the element at byte `off`, with these contents of memory.
     fn live(&self, r: usize, off: T, now: &[T]) -> Option<(&Live, Formula)> {
         let to = &self.e.regions[r];
@@ -324,6 +329,10 @@ impl Exec<'_> {
     fn formula(&self, st: &State, names: &HashMap<String, T>, e: &Expr) -> (Formula, Vec<Formula>) {
         let reg = |r| zx(64, self.int(st, r));
         self.cx(st, names, &reg).formula(e)
+    }
+    fn claim(&self, st: &State, names: &HashMap<String, T>, e: &Expr) -> Claim {
+        let reg = |r| zx(64, self.int(st, r));
+        self.cx(st, names, &reg).claim(e)
     }
     fn cx<'a>(&'a self, st: &'a State, names: &'a HashMap<String, T>, reg: &'a dyn Fn(Reg) -> T) -> Cx<'a> {
         Cx { b: self.b, regions: &self.e.regions, names, reg, now: &st.mem, entry: &self.e.mem, view: &[] }
@@ -459,6 +468,18 @@ impl Exec<'_> {
                 st.facts.push(Fact { small, vector: small.is_none(), ..Fact::new(Formula::plain(f)) });
             }
             first = Some(r);
+        }
+        if x.op == Op::Div {
+            let Opnd::Reg(r) = x.src else { unreachable!() };
+            let high = (model::RDX, 64);
+            for (r, goal, text) in [
+                (high, eq(self.int(st, high), b64(0)), "rdx must be 0 at a `div`".to_string()),
+                (r, not(eq(b, b64(0))), format!("{} can be 0 here, and a `div` by 0 stops the program", reg_name(r))),
+            ] {
+                let goal = Formula::plain(goal);
+                self.ob(st, true, Diag::new("E-DIV", line, text), goal.clone(), &[r]);
+                st.facts.push(Fact::new(goal));
+            }
         }
         let mut out = model::exec(x.op, a, b, &st.flags);
         out.val = first.or(out.val);
@@ -635,7 +656,7 @@ impl Exec<'_> {
             let (f, _) = cx.formula(&l.e);
             let m = format!("`{name}` needs `{}`, which can be false here", print_expr(&l.e));
             firm &= !reads_memory(f.m);
-            self.ob(st, !reads_memory(f.m), bad(m), f.clone(), &show);
+            self.line(st, !reads_memory(f.m), bad(m), cx.claim(&l.e), &show);
             st.facts.push(Fact { views: views.clone(), ..Fact::new(f) });
         }
 
@@ -732,7 +753,8 @@ impl Exec<'_> {
             let mut regs = vec![];
             regs_in(&c.e, &mut regs);
             let m = format!("`{}` can be false {when}", print_expr(&c.e));
-            self.ob(st, l0, Diag::new("E-INV", c.line, m), f.clone(), &regs);
+            let claim = self.claim(st, &self.e.names, &c.e);
+            self.line(st, l0, Diag::new("E-INV", c.line, m), claim, &regs);
             st.facts.push(Fact::new(f));
         }
         if let Some((_, before)) = back {
@@ -826,7 +848,8 @@ impl Exec<'_> {
             // Being defined is a property of the header, checked with the contract.
             let (f, _) = self.formula(&st, &names, &c.e);
             let m = format!("`{}` can be false at the `ret` on line {line}", print_expr(&c.e));
-            self.ob(&st, false, Diag::new("E-GIVE", c.line, m), f.clone(), &outs);
+            let claim = self.claim(&st, &names, &c.e);
+            self.line(&st, false, Diag::new("E-GIVE", c.line, m), claim, &outs);
             st.facts.push(Fact::new(f));
         }
     }

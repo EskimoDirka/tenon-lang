@@ -1,0 +1,37 @@
+block mul128
+  in rdi = d: &mut [u64; 4]
+  in rsi = a: &[u64; 2]
+  in rdx = b: &[u64; 2]
+  clobber rax, rcx, rdx, r8, r9, r10, r11, flags
+  stack 0
+  give d[0..4] == a[0..2] * b[0..2]
+{
+  mov rcx, rdx
+  mov r9, qword [rcx]
+  mov rax, qword [rsi]
+  mul r9
+  mov r8, rax
+  mov r10, rdx
+  mov rax, qword [rsi + 8]
+  mul r9
+  mov r9, r10
+  add r9, rax
+  adc rdx, 0
+  mov r10, rdx
+  mov rcx, qword [rcx + 8]
+  mov rax, qword [rsi]
+  mul rcx
+  add r9, rax
+  adc r10, rdx
+  mov r11d, 0
+  adc r11, 0
+  mov rax, qword [rsi + 8]
+  mul rcx
+  add r10, rax
+  adc r11, rdx
+  mov qword [rdi], r8
+  mov qword [rdi + 8], r9
+  mov qword [rdi + 16], r10
+  mov qword [rdi + 24], r11
+  ret
+}

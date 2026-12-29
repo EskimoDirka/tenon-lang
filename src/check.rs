@@ -114,6 +114,10 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
         i.small = interp::small_inputs(b);
         i.all = i.small.clone();
         i.all.extend(interp::generated(b, o.seed, o.tests).into_iter().filter(|x| !i.small.contains(x)));
+        // A block without any `need` has inputs enough.
+        if i.all.len() < FEW && !b.need.is_empty() {
+            proposed(b, &mut i, sv);
+        }
     }
     let (mut r, ran) = verdict(b, all, &i, sv);
     if r.level != Level::None && !matches!(r.contract, Some("vacuous" | "undefined")) {
@@ -126,6 +130,60 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
         }
     }
     r
+}
+
+/// Inputs that chance does not find, such as a table with given contents: some that the solver names, with different
+/// numbers. They count only if evaluating the `need` lines says that they fit.
+fn proposed(b: &Block, known: &mut Inputs, sv: &mut Solver) {
+    while let (true, Some(i)) = (known.all.len() < FEW, one_more(b, &known.all, sv)) {
+        known.small.push(i.clone());
+        known.all.push(i);
+    }
+}
+const FEW: usize = 10;
+fn one_more(b: &Block, known: &[Input], sv: &mut Solver) -> Option<Input> {
+    let e = symex::entry(b);
+    let rs = &e.regions;
+    // Regions of at most so many elements, unless the header says how many.
+    [4, 16, 64].into_iter().find_map(|most: u64| {
+        let lens: Vec<T> = rs.iter().map(|r| len_term(&r.len, &e.names)).collect();
+        let cap: Vec<u64> = lens.iter().map(|n| as_const(*n).unwrap_or(most)).collect();
+        let mut asserts: Vec<T> = lens.iter().zip(&cap).map(|(n, c)| ule(*n, b64(*c))).collect();
+        for i in known {
+            asserts.push(i.ints.iter().fold(bool(false), |any, (n, v)| disj(any, not(eq(e.names[n], b64(*v))))));
+        }
+        if cap.iter().any(|c| *c > 256) {
+            return None;
+        }
+        let at: Vec<T> = (0..=most.max(cap.iter().copied().max().unwrap_or(0))).map(b64).collect();
+        for f in &e.facts {
+            match f.f.vars.len() {
+                0 => asserts.push(f.f.m),
+                1 => asserts.extend(at.iter().map(|i| f.f.at(&[*i]).m)),
+                2 if at.len() <= 65 => asserts.extend(at.iter().flat_map(|i| at.iter().map(|j| f.f.at(&[*i, *j]).m))),
+                _ => {}
+            }
+        }
+        let bytes = |k: usize| cap[k] as usize * rs[k].elem as usize;
+        let mut show: Vec<T> = int_names(b).iter().map(|n| e.names[*n]).collect();
+        let ints = show.len();
+        show.extend((0..rs.len()).flat_map(|k| (0..bytes(k)).map(|i| sel(e.mem[k], b64(i as u64))).collect::<Vec<_>>()));
+        let Verdict::Refuted(v) = sv.sat(&asserts, &show) else { return None };
+        let (numbers, mut rest) = v.split_at(ints);
+        let ints: Vec<(String, u64)> = int_names(b).iter().map(|n| n.to_string()).zip(numbers.iter().copied()).collect();
+        let mut mem = vec![];
+        for (k, r) in rs.iter().enumerate() {
+            let (own, more) = rest.split_at(bytes(k));
+            rest = more;
+            let n = match &r.len {
+                Len::Num(n) => *n,
+                Len::Name(s) => ints.iter().find(|x| x.0 == *s)?.1,
+            };
+            mem.push(own[..n as usize * r.elem as usize].iter().map(|x| *x as u8).collect());
+        }
+        let i = Input { ints, mem };
+        interp::allowed(b, rs, &i).map(|_| i)
+    })
 }
 
 fn internal(b: &Block, r: &mut Report, m: String) {
@@ -260,6 +318,7 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
             }
         }
         let e = symex::entry(b);
+        let mut claims = vec![];
         match &flow {
             _ if k == 0 => {
                 let (c, found) = contract_checks(b, &e, &inputs.all, &mut sv);
@@ -269,7 +328,8 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
                 Ok(obs) => {
                     part.claims.0 = obs.len();
                     let mine = obs.iter().enumerate().skip((k - 1) % PARTS).step_by(PARTS).filter(|o| o.1.l0 == l0);
-                    part.prove(b, f, &e, &seen, mine, &mut sv)
+                    part.prove(b, f, &e, &seen, mine, &mut sv);
+                    claims = obs;
                 }
                 Err(d) => part.stuck = Some(d),
             },
@@ -277,6 +337,8 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
         }
         if k > 0 && l0 && !(part.found.is_empty() && part.stuck.is_none()) {
             not_safe.store(true, Ordering::Relaxed);
+            // Only now, so that the other parts do not wait for it.
+            part.found.iter_mut().for_each(|(n, _, p)| explain(&claims[*n], p, &mut sv));
         }
         sv.stop();
         part
@@ -462,8 +524,21 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
         }
         let at = nums(o.show.iter().map(|x| x.0.clone()).zip(rest.iter().copied()));
         put("example", obj(vec![("kind", s("step")), ("in", nums(model.unwrap())), ("at", at)]));
+        if o.d.msg.contains("exists ") {
+            p.d.msg += "; only elements that the code or the contract names were tried for `exists`, so the example may be wrong";
+        }
     }
     Some(p)
+}
+
+/// If safety failed at a state that only the solver knows, and facts about memory would rule it
+/// out, say so. The claim has failed either way. One question, and none in the search for repairs.
+fn explain(o: &Ob, p: &mut Problem, sv: &mut Solver) {
+    let step = p.more.iter().any(|(k, v)| k == "example" && matches!(v, J::Obj(x) if x.contains(&("kind".into(), s("step")))));
+    let helps = ["E-INV", "E-BOUNDS", "E-CALL", "E-NULL", "E-DIV"].contains(&o.d.code) && o.facts.iter().any(|f| f.mem);
+    if o.l0 && step && helps && sv.proved_by_all(&o.facts, &o.goal, &o.cands) {
+        p.d.msg += "; that this cannot happen follows only from a fact about memory contents, which does not count for safety, so test it in code before this line";
+    }
 }
 
 /// None: too many steps.
@@ -752,7 +827,6 @@ fn informed(n: usize, sv: &mut Solver) -> Vec<Mutex<Solver>> {
 /// fails ends the work.
 fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> bool {
     let Ok(flow) = flow_of(b, all) else { return false };
-    let failed = AtomicBool::new(false);
     let solvers = informed(PARTS, sv);
     let done = in_parallel(if only.is_some() { 1 } else { PARTS }, |k| {
         let mut sv = solvers[k].lock().unwrap();
@@ -761,8 +835,7 @@ fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> b
         let was = |o: &&Ob| only.is_none_or(|r| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));
         let mine: Vec<&Ob> = obs.iter().filter(was).skip(k).step_by(if only.is_some() { 1 } else { PARTS }).collect();
         for o in &mine {
-            if failed.load(Ordering::Relaxed) || discharge(b, &flow, &e, &[], o, &mut sv, &mut false).is_some() {
-                failed.store(true, Ordering::Relaxed);
+            if discharge(b, &flow, &e, &[], o, &mut sv, &mut false).is_some() {
                 return None;
             }
         }
@@ -770,9 +843,9 @@ fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> b
     });
     let sum: usize = done.iter().flatten().map(|c| c.1).sum();
     let ok = done.iter().all(|c| c.is_some_and(|c| only.is_some() || c.0 == sum));
-    // Where one part's failure ended the others, what they had answered depends on their speed.
+    // No part stops another, so what they asked, and whether it ran out of steps, is the same on every machine.
     for x in solvers {
-        sv.learn(x.into_inner().unwrap(), ok || only.is_some());
+        sv.learn(x.into_inner().unwrap(), true);
     }
     ok
 }
@@ -832,10 +905,15 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
         (c.len(), c.into_iter().zip(mends).filter(|x| x.1).map(|x| x.0).collect())
     };
     let ones = edits(b);
+    let dry = sv.dry;
     let (used, good) = some(TRIES, &mut ones.iter().map(|(e, n)| (vec![e.clone()], n.clone())), sv);
     let fixes: Vec<Vec<Edit>> = good.into_iter().filter(|x| passes(&x.1, all, None, sv)).map(|x| x.0).collect();
     if !fixes.is_empty() {
         return fixes;
+    }
+    // Where single edits already exhaust the solver, pairs would do so many times over.
+    if sv.dry > dry {
+        return vec![];
     }
     let mut twos = ones.iter().flat_map(|(e1, n)| {
         let later = edits(n).into_iter().filter(|(e2, _)| e2.0 > e1.0);

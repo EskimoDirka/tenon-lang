@@ -1,0 +1,110 @@
+block use_block
+  in rdi = head: &mut [u64; 1]
+  in rsi = link: &mut [u64; n]
+  in rdx = n: u64
+  in rcx = heap: &mut [u64; cells]
+  in r8 = cells: u64
+  in r9 = v: u64
+  out rax = r: u64
+  clobber r9, r10, r11, flags
+  stack 8
+  def h = head[0]
+  def ok = h < n && link[h] != MAX
+  live heap[i]: i >> 3 < n && link[i >> 3] == MAX
+  need n <= cells
+  need 8 * n <= cells
+  give r == (if ok then old heap[8 * h] else MAX)
+  give head[0] == h
+  give forall i in 0..n: link[i] == old link[i]
+  give forall i in 0..cells: heap[i] == (if ok && i == 8 * h then v else old heap[i])
+{
+  mov r11, r9
+  call pool_alloc
+  test rax, rax
+  je @none
+  mov r9, rax
+  mov r10, qword [rax]
+  mov qword [rax], r11
+  mov r11, r10
+  call pool_free
+  mov rax, r11
+  ret
+@none:
+  mov rax, -1
+  ret
+}
+
+block pool_alloc
+  in rdi = head: &mut [u64; 1]
+  in rsi = link: &mut [u64; n]
+  in rdx = n: u64
+  in rcx = heap: &[u64; cells]
+  in r8 = cells: u64
+  out rax = p: ptr heap
+  clobber r9, r10, flags
+  stack 0
+  def h = head[0]
+  def ok = h < n && link[h] != MAX
+  live heap[i]: i >> 3 < n && link[i >> 3] == MAX
+  need n <= cells
+  need 8 * n <= cells
+  give p == MAX || p + 8 <= cells
+  give ok => p == 8 * h && head[0] == old link[h] && link[h] == MAX
+  give !ok => p == MAX && head[0] == h
+  give forall i in 0..n: !(ok && i == h) => link[i] == old link[i]
+{
+  mov r9, qword [rdi]
+  cmp r9, rdx
+  jae @full
+  mov r10, qword [rsi + r9*8]
+  cmp r10, -1
+  je @full
+  mov qword [rdi], r10
+  mov qword [rsi + r9*8], -1
+  shl r9, 6
+  lea rax, [rcx + r9]
+  ret
+@full:
+  xor eax, eax
+  ret
+}
+
+block pool_free
+  in rdi = head: &mut [u64; 1]
+  in rsi = link: &mut [u64; n]
+  in rdx = n: u64
+  in rcx = heap: &[u64; cells]
+  in r8 = cells: u64
+  in r9 = p: ptr heap
+  out rax = ok: u64
+  clobber r9, r10, flags
+  stack 0
+  def b = p >> 3
+  def mine = p != MAX && p & 7 == 0 && b < n && link[b] == MAX && head[0] != MAX
+  live heap[i]: i >> 3 < n && link[i >> 3] == MAX
+  give ok == (if mine then 1 else 0)
+  give mine => head[0] == b && link[b] == old head[0]
+  give !mine => head[0] == old head[0]
+  give forall i in 0..n: !(mine && i == b) => link[i] == old link[i]
+{
+  test r9, r9
+  je @no
+  sub r9, rcx
+  test r9, 63
+  jne @no
+  shr r9, 6
+  cmp r9, rdx
+  jae @no
+  cmp qword [rsi + r9*8], -1
+  jne @no
+  mov r10, qword [rdi]
+  cmp r10, -1
+  je @no
+  mov qword [rsi + r9*8], r10
+  mov qword [rdi], r9
+  mov eax, 1
+  ret
+@no:
+  xor eax, eax
+  ret
+}
