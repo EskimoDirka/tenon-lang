@@ -1,0 +1,253 @@
+//! The proofs rest on `symex`, which walks a block with unknown numbers. If it misread an
+//! instruction, a call or a loop, both solvers would get the same wrong question. Here it is
+//! compared with `interp`, which runs the block on real numbers and is itself compared with
+//! the CPU (`tests/hardware.rs`): every state that a run passes through must be one of
+//! those that the walk allows at that place. Only then does a proof about the walk say
+//! anything about the runs.
+mod common;
+use common::*;
+use std::collections::HashMap;
+use tenon::calls::flow_of;
+use tenon::check::in_parallel;
+use tenon::flow::Flow;
+use tenon::interp::{self, Input, Rng, Step, V};
+use tenon::model::Flags;
+use tenon::solve::{Solver, Verdict};
+use tenon::symex::{self, Entry, State, Val};
+use tenon::syntax::*;
+use tenon::term::*;
+
+/// What the run knows to be true before an instruction.
+struct Real {
+    /// Registers that the run has written or got as input. The others hold anything.
+    regs: HashMap<u8, V>,
+    flags: Flags,
+    mem: Vec<Vec<u8>>,
+}
+
+/// Everything that must hold if the run is in this state of the walk, or none if the shape differs.
+fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
+    let mut to: HashMap<T, T> = HashMap::new();
+    let mut must = vec![];
+    for (n, v) in &i.ints {
+        match node(e.names[n]) {
+            N::Var(..) => drop(to.insert(e.names[n], b64(*v))),
+            _ => must.push(eq(e.names[n], b64(*v))),
+        }
+    }
+    for (r, v) in &real.regs {
+        match (*v, at.regs[*r as usize]) {
+            (V::Int(v), Val::Int(t)) => must.push(eq(t, b64(v))),
+            (V::Ptr(p, off), Val::Ptr(q, t)) if p == q => must.push(eq(t, b64(off))),
+            (V::Ptr(p, off), Val::Near(q, null, t)) if p == q => must.extend([not(null), eq(t, b64(off))]),
+            (V::Int(0), Val::Near(_, null, _)) => must.push(null),
+            (V::Vec(v), Val::Vec(t)) => must.extend(t.iter().zip(v.to_le_bytes()).map(|(t, b)| eq(*t, bv(8, b as u64)))),
+            _ => return None,
+        }
+    }
+    for (r, w) in [(real.flags.cf, at.flags.cf), (real.flags.zf, at.flags.zf), (real.flags.sf, at.flags.sf), (real.flags.of, at.flags.of)] {
+        match (r.and_then(as_bool), w) {
+            (Some(r), Some(w)) => must.push(if r { w } else { not(w) }),
+            // The walk may know less, never more.
+            (None, Some(_)) => return None,
+            (_, None) => {}
+        }
+    }
+    for (terms, bytes) in [(&e.mem, &i.mem), (&at.mem, &real.mem)] {
+        for (m, bytes) in terms.iter().zip(bytes) {
+            must.extend(bytes.iter().enumerate().map(|(k, b)| eq(sel(*m, b64(k as u64)), bv(8, *b as u64))));
+        }
+    }
+    for f in &at.facts {
+        // A fact about all elements is tried on the first few.
+        let mut all: Vec<Vec<T>> = vec![vec![]];
+        for _ in &f.f.vars {
+            all = all.iter().flat_map(|p| [0, 1, 2, 3, 7].map(|k| [&p[..], &[b64(k)]].concat())).collect();
+        }
+        must.extend(all.iter().map(|p| f.f.at(p).m));
+    }
+    Some(must.into_iter().map(|t| subst(t, &mut to)).filter(|t| as_bool(*t) != Some(true)).collect())
+}
+
+/// Compare one block on these inputs, at up to `most` places of each run. How many states were found.
+fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, sv: &mut Solver) -> usize {
+    let e = symex::entry(b);
+    let mut found = 0;
+    let mut known: HashMap<usize, Vec<State>> = HashMap::new();
+    for i in inputs {
+        let mut steps: Vec<Step> = vec![];
+        interp::run_traced(b, flow, i, true, Some(&mut steps));
+        let mut real = Real { regs: HashMap::new(), flags: Flags::default(), mem: i.mem.clone() };
+        let (mut p, mut n) = (0, 0);
+        for x in &b.ins {
+            let v = match x.ty {
+                Ty::Region { .. } => {
+                    p += 1;
+                    V::Ptr(p - 1, 0)
+                }
+                Ty::Int(64) => {
+                    n += 1;
+                    V::Int(i.ints[n - 1].1)
+                }
+                _ => {
+                    n += 1;
+                    continue;
+                }
+            };
+            real.regs.insert(x.reg.0, v);
+        }
+        let picked: Vec<usize> = if steps.len() <= most { (0..steps.len()).collect() } else { (0..most).map(|_| r.next() as usize % steps.len()).collect() };
+        for k in 0..steps.len() {
+            // The state before step `k`, where the walk has passed every label and loop head on the way.
+            if k > 0 {
+                let s = &steps[k - 1];
+                real.regs.extend(s.regs.iter().copied());
+                real.flags = s.flags.unwrap_or(real.flags);
+                for (m, from, bytes) in &s.mem {
+                    real.mem[*m][*from..*from + bytes.len()].copy_from_slice(bytes);
+                }
+            }
+            let at = b.body.iter().position(|x| x.line == steps[k].line).unwrap();
+            // A loop head forgets the flags, and the trace leaves loop heads out.
+            if matches!(at.checked_sub(1).map(|a| &b.body[a].kind), Some(Kind::Loop { .. })) {
+                real.flags = Flags::default();
+            }
+            if !picked.contains(&k) {
+                continue;
+            }
+            let ways = known.entry(at).or_insert_with(|| symex::arrivals(b, flow, &e, at).map_or(vec![], |x| x.0));
+            if ways.is_empty() {
+                return found;
+            }
+            let fits = ways.iter().any(|w| agree(&e, w, &real, i).is_some_and(|m| sv.sat(&m, &[]) != Verdict::Proved));
+            assert!(fits, "no state of the walk fits this run, before line {} on {i:?}\n{}", steps[k].line, print_block(b));
+            found += 1;
+        }
+    }
+    found
+}
+
+fn files() -> Vec<String> {
+    let dirs = ["programs", "samples", "tests/programs", "bench/solutions/tenon", "bench/speed/tenon"];
+    let of = |d: &str| std::fs::read_dir(format!("{}/{d}", env!("CARGO_MANIFEST_DIR"))).unwrap().map(|f| f.unwrap().path()).collect::<Vec<_>>();
+    let mut all: Vec<_> = dirs.iter().flat_map(|d| of(d)).filter(|p| p.extension().is_some_and(|e| e == "tn")).collect();
+    all.sort();
+    all.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect()
+}
+
+#[test]
+fn runs_of_real_programs_stay_within_the_walk() {
+    let blocks: Vec<(Block, Vec<Block>)> = files().iter().filter_map(|t| parse(t).ok()).flat_map(|all| all.clone().into_iter().map(move |b| (b, all.clone()))).collect();
+    let found = in_parallel(blocks.len(), |k| {
+        let (b, all) = &blocks[k];
+        let Ok(flow) = flow_of(b, all) else { return 0 };
+        let (small, more) = (interp::small_inputs(b), interp::generated(b, 1, 60));
+        let short = |i: &&Input| i.mem.iter().all(|m| m.len() <= 80);
+        let inputs: Vec<Input> = small.iter().step_by(small.len() / 6 + 1).chain(more.iter().filter(short).take(6)).cloned().collect();
+        compare(b, &flow, &inputs, 8, &mut Rng(k as u64), &mut Solver::new().unwrap())
+    });
+    println!("{} states of {} blocks", found.iter().sum::<usize>(), found.iter().filter(|n| **n > 0).count());
+    assert!(found.iter().sum::<usize>() > 2000 && found.iter().filter(|n| **n > 0).count() > 30, "{found:?}");
+}
+
+/// Random instructions of every form, on registers and on a small region.
+#[test]
+fn runs_of_random_code_stay_within_the_walk() {
+    let few = |r: u8| [0, 1, 2, 6].contains(&r);
+    let only = |i: &Ins| [i.dst, i.src].iter().all(|o| !matches!(o, Opnd::Reg((r, _)) if !few(*r)));
+    let mut forms: Vec<Kind> = reg_forms().into_iter().filter(only).map(Kind::Ins).collect();
+    let data = [0u8, 1, 2, 6];
+    let memory: Vec<Kind> = [(None, 0), (None, 3), (Some((8, 1)), 0), (Some((8, 4)), 1)]
+        .into_iter()
+        .flat_map(|(x, d)| mem_forms(7, x, d, data.into_iter()))
+        .map(Kind::Ins)
+        .collect();
+    let at = |d| Mem { size: 16, base: 7, index: Some((8, 1)), disp: d };
+    let vectors = [
+        Vector::Load(16, at(0)), Vector::Load(17, at(5)), Vector::Store(at(2), 16), Vector::Movq(17, 0), Vector::Punpcklqdq(16, 17),
+        Vector::Pcmpeqb(16, 17), Vector::Pmovmskb(1, 16),
+    ];
+    forms.extend([0, 1, 2, 6].iter().flat_map(|r| [Kind::Push(*r), Kind::Pop(*r)]).cycle().take(forms.len() / 12));
+    let head = "block t\n  in rax = a: u64\n  in rcx = c: u64\n  in rdx = d: u64\n  in rsi = s: u64\n  in rdi = m: &mut [u8; 40]\n  in r8 = k: u64\n  \
+                clobber rax, rcx, rdx, rsi, xmm0, xmm1, flags\n  stack 0\n  need k < 4\n  give 0 == 0\n{\n  ret\n}\n";
+    let empty = parse(head).unwrap().remove(0);
+    let done = in_parallel(8, |job| {
+        let mut r = Rng(1000 + job as u64);
+        let mut sv = Solver::new().unwrap();
+        let (mut programs, mut found) = (0, 0);
+        while programs < 120 {
+            let mut b = empty.clone();
+            let mut pushed = 0;
+            let mut body = vec![];
+            for k in 0..2 + r.next() % 10 {
+                let kind = match r.next() % 8 {
+                    0..=3 => forms[r.next() as usize % forms.len()].clone(),
+                    4 | 5 => memory[r.next() as usize % memory.len()].clone(),
+                    6 => Kind::Vector(vectors[r.next() as usize % vectors.len()]),
+                    _ => {
+                        let c = tenon::model::Cond::E.near().iter().chain(tenon::model::Cond::L.near()).cycle().nth(r.next() as usize % 7).unwrap();
+                        body.push(Kind::Jcc(*c, format!("l{k}")));
+                        body.push(forms[r.next() as usize % forms.len()].clone());
+                        Kind::Label(format!("l{k}"))
+                    }
+                };
+                body.push(kind);
+            }
+            body.iter().for_each(|k| pushed += matches!(k, Kind::Push(_)) as i32 - matches!(k, Kind::Pop(_)) as i32);
+            body.extend((0..pushed).map(|_| Kind::Pop(0)));
+            body.push(Kind::Ret);
+            b.body = body.into_iter().enumerate().map(|(k, kind)| Item { line: k + 1, kind }).collect();
+            // The header fits only some of these. The walk does not depend on `clobber` and `stack`.
+            let flow = match flow_of(&b, &[]) {
+                Ok(f) => f,
+                Err(d) => {
+                    let word = |after: &str| d[0].msg.split(after).nth(1).and_then(|t| t.trim_end_matches('`').parse().ok());
+                    if d.len() > 1 || d[0].code != "E-STACK" {
+                        continue;
+                    }
+                    let Some(n) = word("must say `stack ") else { continue };
+                    b.stack = n;
+                    let Ok(f) = flow_of(&b, &[]) else { continue };
+                    f
+                }
+            };
+            let number = |r: &mut Rng| [0, 1, 2, 255, 1 << 31, 1 << 63, u64::MAX, r.next()][r.next() as usize % 8];
+            let inputs: Vec<Input> = (0..3)
+                .map(|_| Input {
+                    ints: ["a", "c", "d", "s", "k"].iter().map(|n| (n.to_string(), if *n == "k" { r.next() % 4 } else { number(&mut r) })).collect(),
+                    mem: vec![(0..40).map(|_| [0, 1, 128, r.next() as u8][r.next() as usize % 4]).collect()],
+                })
+                .collect();
+            found += compare(&b, &flow, &inputs, 12, &mut r, &mut sv);
+            programs += 1;
+        }
+        found
+    });
+    println!("{done:?} states");
+    assert!(done.iter().sum::<usize>() > 5000);
+}
+
+/// `rep` from and to places that differ, in one region and between two. The last instruction is
+/// there so that the state after `rep` is looked at.
+#[test]
+fn runs_of_rep_stay_within_the_walk() {
+    let head = "block t\n  in rdi = d: &mut [u8; 24]\n  in rsi = s: &[u8; 24]\n  in rcx = n: u64\n  in rax = v: u64\n  in rdx = k: u64\n  \
+                clobber CLOB\n  stack 0\n  need n <= 4\n  need k <= 4\n  give 0 == 0\n{\n";
+    let bodies = [
+        ("lea rdi, [rdi + rdx + 9]\n  lea rsi, [rsi + rdx*2 + 2]\n  rep movsb", "rcx, rsi, rdi"),
+        ("lea rsi, [rdi + rdx + 1]\n  lea rdi, [rdi + 15]\n  rep movsb", "rcx, rsi, rdi"),
+        ("lea rdi, [rdi + rdx + 3]\n  rep stosb", "rcx, rdi"),
+        ("add rdi, 9\n  sub rdi, 3\n  rep stosb\n  lea rdi, [rdi + rdx]\n  mov ecx, 2\n  rep movsb", "rcx, rsi, rdi, flags"),
+    ];
+    let done = in_parallel(bodies.len(), |k| {
+        let b = parse(&format!("{}  {}\n  mov ecx, 0\n  ret\n}}\n", head.replace("CLOB", bodies[k].1), bodies[k].0)).unwrap().remove(0);
+        let flow = flow_of(&b, &[]).map_err(|d| d[0].msg.clone()).unwrap();
+        let mut r = Rng(k as u64);
+        let ints = |n, k| [("n", n), ("v", 0x1ff), ("k", k)].map(|(a, v): (&str, u64)| (a.to_string(), v)).to_vec();
+        let mut mem = || (0..24).map(|_| r.next() as u8).collect::<Vec<u8>>();
+        let inputs: Vec<Input> = [(0, 0), (1, 4), (3, 1), (4, 4), (4, 0)].map(|(n, k)| Input { ints: ints(n, k), mem: vec![mem(), mem()] }).to_vec();
+        compare(&b, &flow, &inputs, 9, &mut Rng(1), &mut Solver::new().unwrap())
+    });
+    println!("{done:?} states");
+    assert!(done.iter().all(|n| *n >= 15));
+}

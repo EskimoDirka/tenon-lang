@@ -106,7 +106,7 @@ BUGS = [
     ("src/serve.rs", "while lock.try_lock().is_err() {", "while false {", SERVE, "serve: two servers may run"),
     ("src/serve.rs", "        let reply = answer(&v, known);\n", "        let reply = answer(&v, known);\n        c.write_all(&reply)?;\n", SERVE, "serve: an answer nobody waits for is lost"),
     ("src/solve.rs", "self.ask_server(&easy, PROMPT)".replace("self", "sv"), "sv.ask_server(&easy, HANG)", SERVE, "serve: a silent server holds a check up"),
-    ("src/check.rs", ".chain(up).chain(served)", ".chain(up).chain(served.filter(|_| false))", SERVE, "serve: the report does not name the server"),
+    ("src/check.rs", ".chain(null).chain(served)", ".chain(null).chain(served.filter(|_| false))", SERVE, "serve: the report does not name the server"),
     ("src/solve.rs", "as_bool(f.f.m) == Some(false)) ||", "as_bool(f.f.m) != Some(true)) ||", VEC, "vectors: a value of bsf counts as impossible too early"),
 ]
 

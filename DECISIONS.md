@@ -876,3 +876,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Decided by Ron** on 2026-12-29: Tenon is meant for whole applications in the end. Small, critical routines, called through C, come first.
 - **What it changes now:** the README, which said that applications were not meant. The order of the work stays. A choice that would block applications later needs a reason here.
 - **Not decided:** how to get there. One idea is a simpler language on top of Tenon.
+
+## D92. Both solvers get one question, so the question itself is tested
+
+- **Why:** `symex.rs` turns a block into questions, and `term.rs` rewrites them on the way. A mistake there passes both solvers (D49). So far random terms and planted faults were all that stood against it.
+- **Options:** (a) a second translation, written by another agent, and compare the answers; (b) compare the walk with real runs; (c) move the translation into a proof assistant. (b) now: (a) doubles the trusted code and the author may misread the same line in the same way, and (c) is milestone 7.
+- **How:** `tests/walk.rs` runs a block on real numbers in `interp.rs`, which is itself compared with the CPU, and asks the solver at each step whether the walk allows this state there. If it does not, the walk believes something false. It covers every program in the repository, random code of every form, and `rep` between different places.
+- **Rewriting:** `tests/rules.rs` gives each constructor of terms every kind of operand and lets Z3 prove that the result equals the plain operation. No rule was wrong.
+- **What this does not show:** that the walk asks about everything it should. That stays with the planted faults and the review.
+- **Tested against itself:** `evidence/gaps/sabotage.py` plants 17 mistakes in both files. The first round missed three: no program copied between different places with `rep`, looked at the count after it, or moved a pointer down. A test was added for these.
+- **Planted bugs that no longer fit:** 8 of the 240 matched no line any more, or more than one. They are matched again, and `tests/planted.py` runs with the ordinary tests. The price: whoever changes such a line of the checker also has to adjust the planted bug.

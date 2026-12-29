@@ -16,9 +16,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51) | Accepted: CI compares each log with `main`, so such a line shows up unless it is in a new log |
 | CI knows who approved a trusted change, but not who wrote each commit; all agents here use one GitHub account (D51) | Accepted: the proposer signs for the whole change |
 | A pull request could remove the CI check that asks for its review (D51) | Accepted, with a rule: whoever merges sees that the job `trust` ran and passed |
-| Both solvers get the same question from us, so a mistake in our translation passes both (D49) | 7. Until then: native runs, planted faults, and the review of trusted code |
+| Both solvers get the same question from us, so a mistake in our translation passes both (D49). Reduced by D92: about 20,000 states that real runs pass through are compared with what the checker believes there. That tests our reading of instructions, calls and loops; it proves nothing, and it does not test whether the checker asks about everything it should | 7. For the second half: native runs, planted faults, and the review of trusted code |
 | C callers are not checked: a wrong length or a `need` that does not hold is up to them (D49) | Accepted: the header repeats the contract as a comment |
-| Term rewriting is tested on random terms, not proven (D18) | 7 |
+| Term rewriting: the solver has proven about 10,000 rewrites and 20,000 reads of memory, which meet every rule for the shapes and constants we listed (D92). Other constants, and folding of two constants, are only tested, on random terms (D18) | Accepted: a rule that holds for the listed constants and fails for others would have to depend on the constant itself |
 | The encoder is tested, not proven (D9) | 7 |
 | `tools/check-commits.py` can be made to skip commits by a replace ref or a graft file in the local repository; the reviewer of D86 found it. `tools/check-trust.py` calls git in the same way and was not tried. A clone does not bring either along (tested), so we do not expect it in CI | With the next change of these scripts: run git with `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null` |
 | The commit rule does not see programs inside SPEC.md or tests (D30) | Accepted: they are examples, and nothing depends on them |
@@ -53,7 +53,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | After `tenon serve` has seen a block, 5 of 19 edits of ordinary hard blocks still took 1.1 to 5.1 s, and edits of vector code up to 13 s, because an edit near the start changes most questions. The first check of a block is not faster (D81) | Faster questions: later, when a real routine needs it |
 | A copy of 64 bytes per pass with `inv rcx <= n - 64` and `jbe` is refused with `E-UNKNOWN`: the solver runs out of steps at `ret`. With `<` and `jb` it is proven (D83) | Split the claim at `ret` by the parts that the `inv` lines cover |
 | Refusing wrong code that copies 64 bytes per pass takes 14 to 48 s in what we measured (D85), most of it the search for repairs (D77) | 6: stop the search after a fixed number of attempts that run out of steps, if a measurement as in D57 shows that no good repairs are lost |
-| 6 of the 121 planted bugs in `evidence/milestone1`, `2`, `3` and `5` no longer match exactly one place in the code, which has changed since, so they test nothing | 6: match them to the code of today, and let CI check that every planted bug still fits |
 | `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions, which now include `rep movsb` and `rep stosb`, with Intel's list (D54, D71) | 6: compare with the list, which we could not open so far. The rest is accepted, and in every report that relies on it |
 | A block with `secret` may leave secret values in its `clobber` registers and in its old stack space. An attacking agent found this in `mod_add256` (D54) | Accepted, as in C. A line that asks for wiping, when a routine needs it |
 | `secret` cannot make anything public again, so a routine that may reveal a result by a jump is refused (D54) | When a routine needs it |
@@ -83,6 +82,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| 8 of 240 planted bugs no longer matched the code, so they tested nothing | Matched to the code of today. Test: `planted_bugs_still_fit`, which fails online as soon as one does not fit (D92) |
 | All speeds against Rust were measured on Intel, so limits such as 1024 bytes for `rep` could have been wrong on AMD (D84) | Measured on a Ryzen 5 7600X (`evidence/speed/README.md`). The limit fits |
 | The instruction model was tested on one CPU type (D14) | Online runs on three AMD and four Intel server CPUs, counted in D14. Tests: `tests/hardware.rs`, `tests/vectors.rs`, `tests/rep.rs` |
 | No block could return a pointer or take one back, so no allocator could be written for C (D13) | `ptr REGION` (D87), `programs/alloc.tn`. Tests: `accepted`, `rejected`, `allocators_are_proven_and_used`, `c_calls_the_allocators` in `tests/pointers.rs` |
