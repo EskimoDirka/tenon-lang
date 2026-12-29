@@ -46,6 +46,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | `heap_alloc` looks for room from the start of the heap each time. With 1000 blocks in use, taking one and giving one back takes about 0.45 µs, `malloc` 15 ns. Next to the same method in plain Rust it takes 0.65 to 1.6 times as long (D96, one Intel CPU) | Lists of free blocks by size, when a program needs many blocks |
 | Contracts have no "there is a block so that". So `heap_alloc` says what it finds with a sequence, and a caller who must know the exact place has to name each byte of `map` that it relies on (D96) | When a second program needs it |
 | A pool block is taken and given back in 1.3 times the time of the same code in Rust; the arena is equal (D87, a short measurement on one Intel CPU) | With the next speed work |
+| No general allocator with blocks of any size that can be given back (D87) | After the first use of the pool |
+| The comment in the C header does not say that a `ptr` argument must be `NULL` or lead to the start of an element of its region (D87). A block that uses the pointer after its null check relies on that | In the comment, with the next change of `src/cabi.rs` |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
 | Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best Rust functions on Intel and 2.5 to 5.9 times on AMD, which use 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
 | Copies and fills of about 100 to 2000 bytes take up to 2.5 times as long as in Rust, also with 16-byte registers (D73, D84). At 16 KB they are equal on the Intel and the AMD CPU we measured | With 32-byte registers, if they come |
@@ -84,6 +86,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| A pool block seemed to be taken and given back in 1.3 times the time of the same code in Rust (D87) | It is as fast (D101). Measurement: `evidence/speed/pool.rs` |
 | A copy of 64 bytes per pass with `inv rcx <= n - 64` and `jbe` was refused with `E-UNKNOWN` (D83) | D89. Test: `long_copies` |
 | A block with `secret` left secret values in its `clobber` registers and old stack space (D54) | `wipe` (D95). Tests: `wipe_leaves_nothing_behind`, `callees_may_wipe_and_reveal` |
 | `secret` could not make anything public again, so a routine that may reveal a result by a jump was refused (D54) | `reveal`, with approval (D95). Test: `callees_may_wipe_and_reveal` |

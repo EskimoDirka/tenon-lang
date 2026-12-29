@@ -988,3 +988,10 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Goal of D60 for these routines:** met at 100 bytes, missed at 16 KB, except for reversing against Rust built for any CPU.
 - **Proof:** both solvers. Z3 alone takes about 15 s and 47 s, and both also pass with four other solver seeds. An edit of `insert_byte` is therefore not checked within a second (`GAPS.md`).
 - **Tests:** C compares both with its own loops at every length up to 300 and around the limits. Seven wrong versions are refused. The wrong versions of the whole library moved to `tests/broken_library.rs`, so that the online run puts them on another machine.
+
+## D101. The pool is as fast as the same code in Rust (corrects D87)
+
+- **D87 said** 1.3 times slower. Measured again with both called in the same way, there is no difference to close, so `programs/alloc.tn` stays as it is.
+- **Result** (tested, one Intel CPU, the best of 60 rounds, six runs), nanoseconds per call: taking a block 1.5 to 1.8 in both, giving 500 back in random order 1.8 to 2.1 against 1.8 to 2.3 in Rust. Taking one and giving it back at once: 2.4 to 2.9 against 2.5 to 2.9.
+- **Why D87 saw a difference:** probably the place of the code in memory. A second copy of Tenon's own bytes, linked elsewhere, differs from the first by 0.3 ns in every run. Rust's compiler also makes nearly the same instructions as ours. We no longer have the old test program, so this cause is **assumed**.
+- **What stays true:** Rust can put such a short function into its caller and save the call. Tenon cannot do that for code in C or Rust.
