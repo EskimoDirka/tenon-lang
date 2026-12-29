@@ -995,6 +995,33 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Measured:** `write_u64`, any number as decimal text, checks in 6 s and is refused in 5 to 28 s when wrong. That is slow, and stands in GAPS.md with the other hard blocks.
 - No `<<` was added. Shifts in code are by constants, and `x * 8` already says it.
 
+## D100. The library reverses a block and inserts a byte
+
+- **What:** `reverse_bytes` turns a block round in place. `insert_byte` moves the bytes from `pos` on one place up and writes the new byte. Both are ordinary Tenon in `programs/bytes.tn`. The language does not change. The contracts are those of the milestone 4 tasks, with other register choices where needed.
+- **Why these two:** Ron chose more routines before 32-byte registers. As plain loops, these took 3.3 and 48 times as long as Rust on long blocks, the worst of all our examples.
+- **How to reverse:** 8 bytes from each end per pass, turned with `bswap`. Options: (a) this; (b) 16 bytes from each end. (b) was hardly faster, because `bswap` is the limit, and Tenon has no instruction that reorders the bytes of a vector register.
+- **How to insert:** 64 bytes per pass from the end down, then 16, then two writes that overlap for the rest. Options: (a) 32 bytes per pass; (b) 64. Both are equal up to 1000 bytes. At 16 KB (a) takes about 3 times Rust's time and (b) 1.7 at best, and both take 40 to 60 s to prove. So (b).
+- **Result** (tested, one Intel CPU, three alignments), time divided by Rust's, whose insertion calls the C library's `memmove`:
+
+| Bytes | Insert | Reverse, Rust for any CPU | Reverse, Rust with AVX2 |
+|---|---|---|---|
+| 8 | 1.1 to 1.2 | 1.3 to 1.4 | 1.1 |
+| 32 | 1.0 | 0.61 to 0.65 | 0.91 |
+| 100 | 0.9 to 1.0 | 0.76 to 0.84 | 1.0 |
+| 1000 | 1.5 to 1.6 | 0.51 | 2.3 to 2.5 |
+| 16384 | 1.7 to 3.3 | 0.49 to 0.52 | 2.5 to 4.1 |
+
+- **Goal of D60 for these routines:** met at 100 bytes, missed at 16 KB, except for reversing against Rust built for any CPU.
+- **Proof:** both solvers. Z3 alone takes about 15 s for the reversal and 40 to 55 s for the insertion, and both also pass with four other solver seeds. An edit of `insert_byte` is therefore not checked within a second (`GAPS.md`).
+- **Tests:** C compares both with its own loops at every length up to 300 and around the limits. Seven wrong versions are refused. The wrong versions of the whole library moved to `tests/broken_library.rs`, so that the online run puts them on another machine.
+
+## D101. The pool is as fast as the same code in Rust (corrects D87)
+
+- **D87 said** 1.3 times slower. Measured again with both called in the same way, there is no difference to close, so `programs/alloc.tn` stays as it is.
+- **Result** (tested, one Intel CPU, the best of 60 rounds, six runs), nanoseconds per call: taking a block 1.5 to 1.8 in both, giving 500 back in random order 1.8 to 2.1 against 1.8 to 2.3 in Rust. Taking one and giving it back at once: 2.4 to 2.9 against 2.5 to 2.9.
+- **Why D87 saw a difference:** probably the place of the code in memory. A second copy of Tenon's own bytes, linked elsewhere, differs from the first by 0.3 ns in every run. Rust's compiler also makes nearly the same instructions as ours. We no longer have the old test program, so this cause is **assumed**.
+- **What stays true:** Rust can put such a short function into its caller and save the call. Tenon cannot do that for code in C or Rust.
+
 ## D103. Memory of whole elements, and a second way to ask
 
 - **Why:** a sorted insert into 64-bit elements, some ring buffers, and a pool block taken and given back were right and ran out of budget. The solver spent it on bytes that overlap in thousands of ways, although the code only touches whole elements.

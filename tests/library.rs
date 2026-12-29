@@ -1,5 +1,5 @@
 //! `programs/bytes.tn`, the library of fast routines: proven, called from C and from
-//! other blocks, and refused when broken.
+//! other blocks. `broken_library.rs` breaks it.
 use std::path::Path;
 use std::process::Command;
 use tenon::check::{check_source, Checked};
@@ -68,50 +68,5 @@ fn other_blocks_call_the_library() {
         assert_eq!(PAD.matches(from).count(), 1);
         let c = check(&all(&PAD.replace(from, to)));
         assert!(!c.ok && !c.reports[0].problems.is_empty(), "{from}: {}", c.json);
-    }
-}
-
-#[test]
-fn broken_versions_are_refused() {
-    for (name, from, to, code) in [
-        // The last 64 or 16 bytes are written first, and the loops rely on that.
-        ("copy_bytes", "  movdqu xmmword [rdi + r8 + 48], xmm3\n", "", "E-INV"),
-        ("copy_bytes", "  movdqu xmmword [rdi + r8], xmm0\n  je @done\n", "  je @done\n", "E-INV"),
-        ("copy_bytes", "  add rcx, 16\n", "  add rcx, 17\n", "E-INV"),
-        ("copy_bytes", "  sub r8, 16\n", "  sub r8, 15\n", "E-BOUNDS"),
-        ("copy_bytes", "  mov r9, qword [rsi + r8]\n", "  mov r9, rax\n", "E-GIVE"),
-        ("fill_bytes", "[rdi + rcx + 16], xmm0", "[rdi + rcx + 8], xmm0", "E-INV"),
-        ("fill_bytes", "  punpcklqdq xmm0, xmm0\n", "", "E-INV"),
-        ("copy_bytes", "  rep movsb\n", "", "E-GIVE"),
-        ("copy_bytes", "  mov rcx, rdx\n", "", "E-JUNK"),
-        ("copy_bytes", "  mov rsi, r9\n", "", "E-CLOBBER"),
-        ("fill_bytes", "  mov rcx, rsi\n", "", "E-BOUNDS"),
-        ("fill_bytes", "  mov rdi, r8\n", "", "E-CLOBBER"),
-        ("find_byte", "[rdi + r11]", "[rdi + r11 + 1]", "E-BOUNDS"),
-        ("find_byte", "jne @tail", "je @tail", "E-GIVE"),
-        ("find_difference", "  jne @byte\n", "", "E-INV"),
-        // The steps of 32 bytes.
-        ("find_byte", "  sub r8, 32\n", "  sub r8, 31\n", "E-BOUNDS"),
-        ("find_byte", "  add rax, 32\n", "  add rax, 33\n", "E-INV"),
-        ("find_byte", "  punpcklqdq xmm1, xmm1\n", "", "E-INV"),
-        ("find_byte", "  bsf ecx, ecx\n", "", "E-GIVE"),
-        ("find_difference", "  mov rax, r8\n", "", "E-BOUNDS"),
-        ("find_difference", "  add rax, rcx\n", "", "E-GIVE"),
-        ("find_difference", "qword [rsi + rax]\n", "qword [rdi + rax]\n", "E-INV"),
-        ("find_crlf", "  sub r8, 17\n", "  sub r8, 16\n", "E-INV"),
-        ("find_crlf", "  add rax, 16\n", "  add rax, 17\n", "E-INV"),
-        ("find_crlf", "  punpcklqdq xmm3, xmm3\n", "", "E-INV"),
-        ("find_crlf", "  mov rax, r8\n", "", "E-INV"),
-        // Without the last pass, and with one that never ends.
-        ("find_crlf", "  jb @wide\n", "", "E-GIVE"),
-        ("find_crlf", "  jb @wide\n", "  jbe @wide\n", "E-DEC"),
-        ("find_crlf", "  bsf ecx, ecx\n", "", "E-GIVE"),
-        ("find_crlf", "  jbe @done\n", "", "E-INV"),
-    ] {
-        let good = block(name);
-        assert_eq!(good.matches(from).count(), 1, "{name}: {from}");
-        let c = check(&good.replace(from, to));
-        let codes: Vec<_> = c.reports[0].problems.iter().map(|p| p.d.code).collect();
-        assert!(!c.ok && codes.contains(&code), "{name}, {to}: {}", c.json);
     }
 }

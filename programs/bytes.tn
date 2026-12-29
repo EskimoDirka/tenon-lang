@@ -457,3 +457,171 @@ loop @next
 @done:
   ret
 }
+
+block reverse_bytes
+  in rdi = buf: &mut [u8; n]
+  in rsi = n: u64
+  clobber rax, rcx, rdx, r8, flags
+  stack 0
+  give forall i in 0..n: buf[i] == old buf[n - 1 - i]
+{
+  xor ecx, ecx
+  mov rdx, rsi
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 16
+  jb @bytes
+loop @word
+  inv rcx <= rdx
+  inv rdx <= n
+  inv rcx == n - rdx
+  inv forall i in 0..rcx: buf[i] == old buf[n - 1 - i]
+  inv forall i in rcx..rdx: buf[i] == old buf[i]
+  inv forall i in rdx..n: buf[i] == old buf[n - 1 - i]
+  inv rdx - rcx >= 16
+  dec rdx
+  sub rdx, 8
+  mov rax, qword [rdi + rcx]
+  mov r8, qword [rdi + rdx]
+  bswap rax
+  bswap r8
+  mov qword [rdi + rcx], r8
+  mov qword [rdi + rdx], rax
+  add rcx, 8
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 16
+  jae @word
+@bytes:
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 2
+  jb @done
+loop @byte
+  inv rcx <= rdx
+  inv rdx <= n
+  inv rcx == n - rdx
+  inv forall i in 0..rcx: buf[i] == old buf[n - 1 - i]
+  inv forall i in rcx..rdx: buf[i] == old buf[i]
+  inv forall i in rdx..n: buf[i] == old buf[n - 1 - i]
+  inv rdx - rcx >= 2
+  dec rdx
+  sub rdx, 1
+  movzx eax, byte [rdi + rcx]
+  movzx r8d, byte [rdi + rdx]
+  mov byte [rdi + rcx], r8b
+  mov byte [rdi + rdx], al
+  add rcx, 1
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 2
+  jae @byte
+@done:
+  ret
+}
+
+block insert_byte
+  in rdi = buf: &mut [u8; cap]
+  in rsi = cap: u64
+  in rdx = len: u64
+  in rcx = pos: u64
+  in r8b = v: u8
+  out rax = r: u64
+  clobber rdx, r9, r10, xmm0, xmm1, xmm2, xmm3, xmm4, flags
+  stack 0
+  def ok = len < cap && pos <= len
+  give ok => r == len + 1
+  give ok => forall i in 0..pos: buf[i] == old buf[i]
+  give ok => buf[pos] == v
+  give ok => forall i in pos + 1..len + 1: buf[i] == old buf[i - 1]
+  give ok => forall i in len + 1..cap: buf[i] == old buf[i]
+  give !ok => r == MAX
+  give !ok => forall i in 0..cap: buf[i] == old buf[i]
+{
+  cmp rdx, rsi
+  jae @bad
+  cmp rcx, rdx
+  ja @bad
+  lea rax, [rdx + 1]
+  mov r9, rdx
+  sub r9, rcx
+  cmp r9, 16
+  jb @under
+  movdqu xmm4, xmmword [rdi + rcx]
+  cmp r9, 80
+  jbe @narrow
+loop @wide
+  inv rdx >= pos
+  inv rdx - pos > 80
+  inv rdx <= len
+  inv forall i in 0..rdx + 1: buf[i] == old buf[i]
+  inv forall i in rdx + 1..len + 1: buf[i] == old buf[i - 1]
+  inv forall i in len + 1..cap: buf[i] == old buf[i]
+  dec rdx
+  sub rdx, 64
+  movdqu xmm0, xmmword [rdi + rdx]
+  movdqu xmm1, xmmword [rdi + rdx + 16]
+  movdqu xmm2, xmmword [rdi + rdx + 32]
+  movdqu xmm3, xmmword [rdi + rdx + 48]
+  movdqu xmmword [rdi + rdx + 1], xmm0
+  movdqu xmmword [rdi + rdx + 17], xmm1
+  movdqu xmmword [rdi + rdx + 33], xmm2
+  movdqu xmmword [rdi + rdx + 49], xmm3
+  mov r9, rdx
+  sub r9, rcx
+  cmp r9, 80
+  ja @wide
+@narrow:
+  cmp r9, 16
+  jbe @last
+loop @step
+  inv rdx >= pos
+  inv rdx - pos > 16
+  inv rdx <= len
+  inv forall i in 0..rdx + 1: buf[i] == old buf[i]
+  inv forall i in rdx + 1..len + 1: buf[i] == old buf[i - 1]
+  inv forall i in len + 1..cap: buf[i] == old buf[i]
+  dec rdx
+  sub rdx, 16
+  movdqu xmm0, xmmword [rdi + rdx]
+  movdqu xmmword [rdi + rdx + 1], xmm0
+  mov r9, rdx
+  sub r9, rcx
+  cmp r9, 16
+  ja @step
+@last:
+  movdqu xmmword [rdi + rcx + 1], xmm4
+  mov byte [rdi + rcx], r8b
+  ret
+@under:
+  cmp r9, 8
+  jb @few
+  mov r9, qword [rdi + rcx]
+  sub rdx, 8
+  mov r10, qword [rdi + rdx]
+  mov qword [rdi + rcx + 1], r9
+  mov qword [rdi + rdx + 1], r10
+  mov byte [rdi + rcx], r8b
+  ret
+@few:
+  cmp rdx, rcx
+  je @put
+loop @byte
+  inv rdx > pos
+  inv rdx <= len
+  inv forall i in 0..rdx + 1: buf[i] == old buf[i]
+  inv forall i in rdx + 1..len + 1: buf[i] == old buf[i - 1]
+  inv forall i in len + 1..cap: buf[i] == old buf[i]
+  dec rdx
+  sub rdx, 1
+  movzx r9d, byte [rdi + rdx]
+  mov byte [rdi + rdx + 1], r9b
+  cmp rdx, rcx
+  ja @byte
+@put:
+  mov byte [rdi + rcx], r8b
+  ret
+@bad:
+  mov rax, -1
+  ret
+}

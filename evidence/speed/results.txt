@@ -880,3 +880,190 @@ copy	1000	rust	9.47	1.00
 copy	1000	tenon library	21.51	2.27
 fill_bytes	1000	rust	14.06	1.00
 fill_bytes	1000	tenon library	20.51	1.46
+# reverse_bytes and insert_byte (D100), a later run on the same kind of CPU. SKEW 0, 1 and 16, one after the other.
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+reverse	8	rust	3.43	1.00
+reverse	8	tenon	3.75	1.09
+reverse	8	tenon library	4.37	1.28
+insert_byte	8	rust	5.92	1.00
+insert_byte	8	tenon	4.39	0.74
+insert_byte	8	tenon library	6.78	1.15
+reverse	32	rust	5.29	1.00
+reverse	32	tenon	11.33	2.14
+reverse	32	tenon library	3.25	0.61
+insert_byte	32	rust	6.25	1.00
+insert_byte	32	tenon	12.03	1.93
+insert_byte	32	tenon library	6.30	1.01
+reverse	100	rust	9.23	1.00
+reverse	100	tenon	30.06	3.26
+reverse	100	tenon library	7.78	0.84
+insert_byte	100	rust	7.51	1.00
+insert_byte	100	tenon	35.27	4.70
+insert_byte	100	tenon library	7.55	1.01
+reverse	1000	rust	91.18	1.00
+reverse	1000	tenon	320.54	3.52
+reverse	1000	tenon library	46.93	0.51
+insert_byte	1000	rust	15.07	1.00
+insert_byte	1000	tenon	333.17	22.11
+insert_byte	1000	tenon library	24.65	1.64
+reverse	16384	rust	1488.90	1.00
+reverse	16384	tenon	5290.20	3.55
+reverse	16384	tenon library	728.70	0.49
+insert_byte	16384	rust	109.55	1.00
+insert_byte	16384	tenon	5305.30	48.43
+insert_byte	16384	tenon library	182.25	1.66
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+reverse	8	rust	4.12	1.00
+reverse	8	tenon	4.52	1.10
+reverse	8	tenon library	4.41	1.07
+insert_byte	8	rust	6.10	1.00
+insert_byte	8	tenon	4.36	0.72
+insert_byte	8	tenon library	6.67	1.09
+reverse	32	rust	3.60	1.00
+reverse	32	tenon	11.77	3.27
+reverse	32	tenon library	3.30	0.92
+insert_byte	32	rust	6.26	1.00
+insert_byte	32	tenon	11.99	1.92
+insert_byte	32	tenon library	6.30	1.01
+reverse	100	rust	7.64	1.00
+reverse	100	tenon	29.71	3.89
+reverse	100	tenon library	7.92	1.04
+insert_byte	100	rust	7.74	1.00
+insert_byte	100	tenon	35.27	4.56
+insert_byte	100	tenon library	7.87	1.02
+reverse	1000	rust	19.31	1.00
+reverse	1000	tenon	330.68	17.13
+reverse	1000	tenon library	48.53	2.51
+insert_byte	1000	rust	15.66	1.00
+insert_byte	1000	tenon	345.37	22.06
+insert_byte	1000	tenon library	25.45	1.63
+reverse	16384	rust	177.45	1.00
+reverse	16384	tenon	5289.40	29.81
+reverse	16384	tenon library	728.80	4.11
+insert_byte	16384	rust	108.70	1.00
+insert_byte	16384	tenon	5313.80	48.89
+insert_byte	16384	tenon library	183.00	1.68
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+reverse	8	rust	3.42	1.00
+reverse	8	tenon	3.75	1.09
+reverse	8	tenon library	4.37	1.28
+insert_byte	8	rust	5.92	1.00
+insert_byte	8	tenon	4.39	0.74
+insert_byte	8	tenon library	6.78	1.15
+reverse	32	rust	4.89	1.00
+reverse	32	tenon	10.63	2.18
+reverse	32	tenon library	2.96	0.61
+insert_byte	32	rust	5.70	1.00
+insert_byte	32	tenon	10.97	1.92
+insert_byte	32	tenon library	5.75	1.01
+reverse	100	rust	9.56	1.00
+reverse	100	tenon	31.40	3.28
+reverse	100	tenon library	7.72	0.81
+insert_byte	100	rust	8.60	1.00
+insert_byte	100	tenon	36.48	4.24
+insert_byte	100	tenon library	7.65	0.89
+reverse	1000	rust	83.11	1.00
+reverse	1000	tenon	292.27	3.52
+reverse	1000	tenon library	43.28	0.52
+insert_byte	1000	rust	14.50	1.00
+insert_byte	1000	tenon	302.98	20.90
+insert_byte	1000	tenon library	22.44	1.55
+reverse	16384	rust	1592.10	1.00
+reverse	16384	tenon	5654.15	3.55
+reverse	16384	tenon library	827.90	0.52
+insert_byte	16384	rust	113.80	1.00
+insert_byte	16384	tenon	5483.65	48.19
+insert_byte	16384	tenon library	376.50	3.31
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+reverse	8	rust	4.08	1.00
+reverse	8	tenon	4.22	1.03
+reverse	8	tenon library	4.39	1.08
+insert_byte	8	rust	5.36	1.00
+insert_byte	8	tenon	3.85	0.72
+insert_byte	8	tenon library	5.89	1.10
+reverse	32	rust	3.56	1.00
+reverse	32	tenon	11.74	3.29
+reverse	32	tenon library	3.28	0.92
+insert_byte	32	rust	6.27	1.00
+insert_byte	32	tenon	11.95	1.91
+insert_byte	32	tenon library	6.30	1.00
+reverse	100	rust	6.73	1.00
+reverse	100	tenon	27.42	4.07
+reverse	100	tenon library	6.88	1.02
+insert_byte	100	rust	7.98	1.00
+insert_byte	100	tenon	34.13	4.28
+insert_byte	100	tenon library	7.26	0.91
+reverse	1000	rust	20.18	1.00
+reverse	1000	tenon	320.25	15.87
+reverse	1000	tenon library	47.18	2.34
+insert_byte	1000	rust	14.65	1.00
+insert_byte	1000	tenon	306.73	20.94
+insert_byte	1000	tenon library	22.45	1.53
+reverse	16384	rust	267.55	1.00
+reverse	16384	tenon	4821.70	18.02
+reverse	16384	tenon library	705.80	2.64
+insert_byte	16384	rust	101.75	1.00
+insert_byte	16384	tenon	4838.80	47.56
+insert_byte	16384	tenon library	332.10	3.26
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+reverse	8	rust	4.03	1.00
+reverse	8	tenon	5.82	1.44
+reverse	8	tenon library	5.74	1.42
+insert_byte	8	rust	5.93	1.00
+insert_byte	8	tenon	5.34	0.90
+insert_byte	8	tenon library	6.84	1.15
+reverse	32	rust	5.86	1.00
+reverse	32	tenon	12.08	2.06
+reverse	32	tenon library	3.83	0.65
+insert_byte	32	rust	6.68	1.00
+insert_byte	32	tenon	12.84	1.92
+insert_byte	32	tenon library	6.73	1.01
+reverse	100	rust	9.47	1.00
+reverse	100	tenon	32.93	3.48
+reverse	100	tenon library	7.21	0.76
+insert_byte	100	rust	8.26	1.00
+insert_byte	100	tenon	34.56	4.19
+insert_byte	100	tenon library	7.97	0.97
+reverse	1000	rust	91.17	1.00
+reverse	1000	tenon	322.81	3.54
+reverse	1000	tenon library	46.92	0.51
+insert_byte	1000	rust	15.93	1.00
+insert_byte	1000	tenon	332.17	20.85
+insert_byte	1000	tenon library	24.91	1.56
+reverse	16384	rust	1489.50	1.00
+reverse	16384	tenon	5287.50	3.55
+reverse	16384	tenon library	729.05	0.49
+insert_byte	16384	rust	113.75	1.00
+insert_byte	16384	tenon	5483.80	48.21
+insert_byte	16384	tenon library	263.00	2.31
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+reverse	8	rust	6.21	1.00
+reverse	8	tenon	5.31	0.86
+reverse	8	tenon library	6.73	1.08
+insert_byte	8	rust	7.50	1.00
+insert_byte	8	tenon	6.76	0.90
+insert_byte	8	tenon library	8.17	1.09
+reverse	32	rust	3.62	1.00
+reverse	32	tenon	11.74	3.24
+reverse	32	tenon library	3.31	0.91
+insert_byte	32	rust	6.26	1.00
+insert_byte	32	tenon	11.99	1.91
+insert_byte	32	tenon library	6.30	1.01
+reverse	100	rust	7.41	1.00
+reverse	100	tenon	32.92	4.44
+reverse	100	tenon library	7.43	1.00
+insert_byte	100	rust	7.93	1.00
+insert_byte	100	tenon	34.16	4.30
+insert_byte	100	tenon library	7.80	0.98
+reverse	1000	rust	20.10	1.00
+reverse	1000	tenon	322.93	16.07
+reverse	1000	tenon library	47.00	2.34
+insert_byte	1000	rust	15.89	1.00
+insert_byte	1000	tenon	333.19	20.97
+insert_byte	1000	tenon library	24.90	1.57
+reverse	16384	rust	291.50	1.00
+reverse	16384	tenon	5284.30	18.13
+reverse	16384	tenon library	728.70	2.50
+insert_byte	16384	rust	109.50	1.00
+insert_byte	16384	tenon	5306.10	48.46
+insert_byte	16384	tenon library	253.90	2.32

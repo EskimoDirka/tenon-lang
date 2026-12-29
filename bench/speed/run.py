@@ -8,7 +8,7 @@ import json, os, pathlib, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).parent
 SAMPLES = ["samples/copy.tn", "samples/fill.tn", "samples/find_byte.tn"]
-LIBRARY = [("programs/bytes.tn", n) for n in ("copy_bytes", "fill_bytes", "find_byte", "find_difference", "find_crlf")]
+LIBRARY = [("programs/bytes.tn", n) for n in ("copy_bytes", "fill_bytes", "find_byte", "find_difference", "find_crlf", "reverse_bytes", "insert_byte")]
 SOLVED = [f"bench/solutions/tenon/{n}.tn" for n in ("find_crlf", "reverse", "insert_byte", "add192")]
 TENON = os.environ.get("TENON", "target/release/tenon")
 
