@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Speed against Rust is measured and planned (D60 to D66). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -240,6 +240,8 @@ Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **s
 
 ## D31. Focused checking comes from block boundaries, not from stored results
 
+**Corrected by D61:** "Blood" here is jkindrix/blood. Ron meant a different language of that name, anomalyco/blood. The choice stands; D64 adds to it.
+
 Ron asked for Blood's focused compilation: redo only what an edit touched.
 
 - **Tenon today (tested, `evidence/focus/`):** `tenon edit` checks only the block it replaces. That took 0.24 to 0.29 s in files of 1, 10 and 40 blocks. `tenon check` on the whole file took 0.24, 2.4 and 9.2 s. These are small, similar blocks on one machine; a hard block will take longer.
@@ -254,6 +256,8 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **Tests needed:** a header change that breaks a caller must be reported in that caller; a body edit must not trigger other blocks; a partial check must never report the whole file as accepted.
 
 ## D32. What Tenon takes from other languages
+
+**Corrected by D61:** "Blood" here is jkindrix/blood, not the anomalyco/blood that Ron meant.
 
 - **Options:** (a) take every good feature; (b) take a feature only if it helps an agent and does not weaken a higher priority; (c) stay with the present design.
 - **Choice:** (b). Each addition costs reference tokens and usually adds code to trust, so "all of the best" would make Tenon worse at its first and third priorities.
@@ -468,6 +472,75 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **When to look again:** if Zero's prover leaves its experimental state or proves loops that write several regions, which we could not get it to do. The tasks and scoring in `bench/` can be run again for that; the tokens need a new limit from Ron.
 - **Gaps moved to milestone 5:** milestone 4 went into measuring, because its result decided whether the rest was worth building. Its open gaps moved, in two groups. Those about who may approve what, and the second solver, come first in milestone 5: `programs/` holds no program yet, so nothing depends on them today, and the first real routine will. The rest are measurements that the real routines give anyway.
 
+## D60. The speed goal: match or beat Rust on small, critical routines
+
+- **Decided by Ron** on 2026-12-29. The order of priorities stays, so speed never weakens soundness, control, agent success or fast feedback. **His rule:** a speed feature goes in only if tests show that it does not make everyday Tenon harder for agents to write.
+- **What "Rust" means here:** ordinary safe Rust with its standard library, fully optimized, for the same CPU. A routine meets the goal at 1.1 times Rust's time or less, at 100 bytes and at 16 KB. The best Rust library is reported beside it, not required: such libraries are hand-tuned vector code. **Rejected:** requiring the best library (it would fail routines that beat all normal code), and Rust without vectors (nobody ships that).
+- **Today** (tested, `evidence/speed/`): met by `add192` and `find_byte`, and beaten by four times with a proven 8-bytes-per-pass `find_byte`. Missed by everything that moves many bytes: 2 to 49 times slower.
+- **Why Tenon can win at all:** a proof removes checks that Rust makes while running, and an agent can use a trick that a compiler does not find. **Why it does not win everywhere:** good Rust can use the same instructions. So no claim of "faster than Rust" without a routine and a number.
+
+## D61. What the Blood that Ron meant does (corrects D31 and D32)
+
+D31 and D32 read jkindrix/blood. This is [anomalyco/blood](https://github.com/anomalyco/blood), read at `7d9308d` on 2026-12-29. All of it is **sourced**: we did not run it.
+
+- **Fast checks.** Its README says 0.2 s for a one-line change in 3.6 million lines. [Every definition is its own step](https://github.com/anomalyco/blood/blob/main/compiler/query/schema.blood), and [each step records what it read](https://github.com/anomalyco/blood/blob/main/docs/invariants.md), even what it looked for and did not find. A caller reads only the signature of what it calls, so a change inside a body stops there. The keys of stored results are full 256-bit hashes that cover the compiler's own stages.
+- **Same idea as Tenon:** a Tenon caller reads only the header (D31). What Tenon lacks is the store.
+- **Speed.** It has no secret: it goes through LLVM and Clang, as Rust does, for AVX2 CPUs by default. Its fast tools use [vector types written out by hand](https://github.com/anomalyco/blood/blob/main/std/simd.blood), and its [prover](https://github.com/anomalyco/blood/blob/main/compiler/prove/README.md) removes checks that it can prove. The figure of 3.26 times ripgrep comes from a secondary page without a method, and its own WebAssembly benchmark against Rust [leaves speed out until it is measured again](https://github.com/anomalyco/blood/blob/main/bench/wasm/README.md).
+- **Safety.** It says that its ownership checker [still accepts some unsafe programs](https://github.com/anomalyco/blood/blob/main/.github/SECURITY.md).
+- **To take:** remembered answers (D64); vectors spelled out by the author, never found by a compiler (D63); one command that applies a tested repair (D66).
+- **Left out:** LLVM (rewrites code and is large to trust); results stored on disk (D64); its prover without a solver, which is quick but proves only number ranges and ownership, not what a routine computes.
+
+## D62. No optimizing compiler
+
+- **Options:** (a) a compiler that rewrites code for speed; (b) agents write fast code, helped by a library; (c) (b), and later a tool that suggests faster code.
+- **Choice:** (c). Ron agreed on 2026-12-29. Each line stays one instruction.
+- **Library:** fast, proven routines that other blocks `call`. A few agents write them, the rest need no vectors.
+- **Later, after the core is stable:** a tool that proposes a faster block as ordinary Tenon code, accepted only with the same contract and the same proof. It needs no trust. Not started.
+
+## D63. Vector instructions: seven first, as an optional chapter
+
+- **Options:** (a) stay with 8-byte registers; (b) a small 16-byte set that every x86-64 CPU has (SSE2); (c) go to 32 bytes (AVX2) at once.
+- **Choice:** (b), then AVX2 load and store and its matching forms as a second step.
+- **Why not (a):** copies stay 2.8 times slower than Rust (tested). **Why not (c) at once:** it needs a CPU requirement in the header, a rule for the upper register halves (`vzeroupper`) and a new instruction encoding. The 16-byte set shares its model, and already gives searches 10 times Rust's speed in a sketch. **But SSE2 alone does not reach the goal for copies** (2.7 times); AVX2 does (1.07).
+- **First set:** `movdqu` load and store, `movq` from a 64-bit register, `punpcklqdq` (with `movq` it repeats 8 bytes), `pcmpeqb`, `pmovmskb`, `por`, and the scalar `bsf` to turn a mask into a position. `bsf` of zero leaves junk, so the checker requires a non-zero source.
+- **What is added to the trusted code** (assumed sizes): a vector is 16 separate byte values, so the solver never sees numbers wider than 64 bits and `src/term.rs` keeps its widths. New: the seven models and `bsf` (about 60 lines), their encodings (60), a second register file in parser, flow analysis, symbolic run, interpreter and native runner (200 to 300). Every form is tested on hardware and by both decoders, as today.
+- **Needed first:** the checker must prove wide writes. `main` cannot prove a 32-byte step; a prototype can (`evidence/speed/wide-copy.patch`). It also halves the time for 16-byte steps.
+- **For agents:** the everyday reference gets one changed line, `Vectors: tenon help vectors`. The rest is a chapter of its own in SPEC.md. No everyday rule, message or spelling changes.
+
+**The test for Ron's rule**, in order of cost:
+
+1. Without agents, in CI: every existing program gives the same report, byte for byte. REFERENCE.md grows by at most 100 characters.
+2. With agents, before vectors are merged: eight everyday tasks, reference before and after, opus and haiku, two runs each: 64 runs. Passes if there are no more failures than before beyond one run, and the tokens added by a task grow by less than 10 %, with a 95 % interval that stays below 25 %. If it is unclear, vectors wait.
+3. Vector tasks for a few agents, to see that the chapter is usable. This decides how the chapter is written, not whether everyday Tenon is harmed.
+
+**Cost of step 2:** about 3.5 million tokens (measured in D45: 43,000 per opus run and 67,000 per haiku run). Ron is asked before it starts.
+
+## D64. Fast answers on hard blocks: ask in parallel, then remember in memory
+
+- **Problem (tested):** file size is not what hurts first. Edits stay under 0.4 s up to 25,000 lines. But a hard block takes 3 to 14 s in a file of any size, and the target is 1 s.
+- **Options:** (a) ask a block's questions in parallel; (b) remember answers on disk, as Blood does; (c) remember them only in a checker that keeps running.
+- **Choice:** (a), then (c).
+- **Why (a):** the questions are independent and each has its own step budget, so answers and reports do not change. From the measured times, four cores should bring 14 s to about 4 s (assumed).
+- **Why (c):** after an edit, half to nine tenths of the solver time went to questions that had been asked before, word for word. The key is the whole question, so an old answer is right exactly when it was right before. With (a), most edits that we tried should land between 0.5 and 2 s (assumed).
+- **Why not (b):** a file can be forged or damaged, and then a wrong program passes (D31). `build` never uses remembered answers.
+- **Also:** the search for duplicate block names compares all pairs, which makes 1 million lines take 10 to 19 s. A set fixes that.
+
+## D65. Order of the work
+
+1. Trust changes of milestone 5 (another thread): signed review of trusted code comes first, because everything below changes trusted code.
+2. Wide writes in the checker, questions in parallel, the duplicate-name fix. They help every program and add nothing for agents to learn.
+3. A library of fast routines with today's instructions: find, compare and copy with 8 to 32 bytes per pass.
+4. SSE2 set, behind the test of D63.
+5. AVX2.
+6. The remembering checker, if edits still miss 1 s after step 2.
+
+**Rejected:** vectors first. The checker could not prove what they do, and step 3 already beats Rust in places.
+
+## D66. One command applies a tested repair
+
+- **Decided by Ron** on 2026-12-29, on our proposal. When a failed check offers a repair, one command applies it, so that the agent does not send the code again.
+- **Limits:** only when the agent asks; only repairs that Tenon has checked; never to a contract, a `need` or a `loose` line; and refused if the block has changed since. A repair can satisfy a weak contract and still be wrong, so it is never automatic.
+- **When:** a small change of its own, after step 1 of D65.
 
 ## Trusted base
 

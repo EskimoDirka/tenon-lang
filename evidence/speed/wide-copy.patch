@@ -1,0 +1,112 @@
+diff --git a/src/solve.rs b/src/solve.rs
+index 5e7d2a6..e1a3009 100644
+--- a/src/solve.rs
++++ b/src/solve.rs
+@@ -178,6 +178,40 @@ impl Solver {
+     /// Do the facts imply the goal? Facts with `forall` are used only at the
+     /// indexes in play, which can miss a proof but never invent one.
+     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
++        if goal.vars.len() == 1 {
++            let t = var(64);
++            let g = goal.at(&[t]);
++            let mut js: Vec<T> = vec![];
++            stores_at(g.m, t, &mut js);
++            if js.len() >= 8 {
++                // The bytes just written, one at a time, then everything else.
++                let ok = js.iter().all(|j| {
++                    let one = goal.at(&[*j]);
++                    self.prove_at(facts, l0, &one, cands, &[], false) == Verdict::Proved
++                });
++                if ok {
++                    let mut m = skip_stores(g.m, t, &mut HashMap::new());
++                    let off = |j: T| match node(j) {
++                        N::Add(a, k) if as_const(k).is_some() => (a, as_const(k).unwrap()),
++                        _ => (j, 0),
++                    };
++                    js.sort_by_key(|j| off(*j).1);
++                    let b0 = off(js[0]);
++                    let run = js.iter().enumerate().all(|(n, j)| off(*j) == (b0.0, b0.1 + n as u64));
++                    if run {
++                        m = disj(ult(sub(t, js[0]), b64(js.len() as u64)), m);
++                    } else {
++                        for j in &js {
++                            m = disj(eq(t, *j), m);
++                        }
++                    }
++                    let rest = Formula { vars: vec![t], m, idx: g.idx.clone() };
++                    if self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved {
++                        return Verdict::Proved;
++                    }
++                }
++            }
++        }
+         self.prove_at(facts, l0, goal, cands, show, false)
+     }
+ 
+@@ -359,3 +393,40 @@ pub fn smt(asserts: &[T], show: &[T]) -> (String, Vec<String>) {
+     }
+     (s + "(check-sat)\n", shown)
+ }
++
++/// Offsets of stores under a read at exactly `i`.
++fn stores_at(t: T, i: T, out: &mut Vec<T>) {
++    let n = node(t);
++    if let N::Sel(mut m, k) = n {
++        while let (true, N::Store(a, j, _)) = (k == i, node(m)) {
++            if !out.contains(&j) {
++                out.push(j);
++            }
++            m = a;
++        }
++    }
++    for k in kids(n) {
++        stores_at(k, i, out);
++    }
++}
++fn skip_stores(t: T, i: T, memo: &mut HashMap<T, T>) -> T {
++    let mut pairs = vec![];
++    fn walk(t: T, i: T, pairs: &mut Vec<(T, T)>) {
++        let n = node(t);
++        if let N::Sel(m0, k) = n {
++            let mut m = m0;
++            while let (true, N::Store(a, _, _)) = (k == i, node(m)) {
++                m = a;
++            }
++            if m != m0 {
++                pairs.push((t, sel(m, i)));
++            }
++        }
++        for k in kids(n) {
++            walk(k, i, pairs);
++        }
++    }
++    walk(t, i, &mut pairs);
++    memo.extend(pairs);
++    subst(t, memo)
++}
+diff --git a/src/term.rs b/src/term.rs
+index b0edbd4..0a433e7 100644
+--- a/src/term.rs
++++ b/src/term.rs
+@@ -345,6 +345,7 @@ pub fn sel(m: T, i: T) -> T {
+     match node(m) {
+         N::Store(_, j, v) if i == j => v,
+         N::Store(a, j, _) if as_const(i).is_some() && as_const(j).is_some() => sel(a, i),
++        N::Store(a, j, _) if gap(i, j) => sel(a, i),
+         N::Store(a, j, v) if spliced(a) => ite(eq(i, j), v, sel(a, i)),
+         N::Splice(old, lo, len, new) => ite(ult(sub(i, lo), len), sel(new, i), sel(old, i)),
+         _ => mk(N::Sel(m, i)),
+@@ -423,3 +424,13 @@ pub fn reads_memory(t: T) -> bool {
+     }
+     go(t, &mut Default::default())
+ }
++
++/// The same base plus two different constants, so never equal.
++fn gap(i: T, j: T) -> bool {
++    let split = |t: T| match node(t) {
++        N::Add(a, k) if as_const(k).is_some() => (a, as_const(k).unwrap()),
++        _ => (t, 0),
++    };
++    let (x, y) = (split(i), split(j));
++    x.0 == y.0 && x.1 != y.1
++}

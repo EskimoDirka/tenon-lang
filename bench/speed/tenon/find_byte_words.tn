@@ -1,0 +1,51 @@
+block find_byte_words
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber rcx, r8, r9, r10, r11, flags
+  stack 0
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  xor eax, eax
+  cmp rsi, 8
+  jb @tail
+  movzx ecx, dl
+  mov r8, 0x101010101010101
+  imul rcx, r8
+  mov r9, 0x8080808080808080
+loop @words
+  inv n >= 8
+  inv rax <= n - 8
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  mov r10, qword [rdi + rax]
+  xor r10, rcx
+  mov r11, r10
+  sub r10, r8
+  not r11
+  and r10, r11
+  test r10, r9
+  jne @tail
+  add rax, 8
+  mov r10, rsi
+  sub r10, rax
+  cmp r10, 8
+  jae @words
+@tail:
+  cmp rax, rsi
+  jae @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  cmp byte [rdi + rax], dl
+  je @done
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@done:
+  ret
+}
