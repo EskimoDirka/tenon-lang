@@ -34,7 +34,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
 | Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof, in five forms by now. With bytes it takes 6 s | 6, with the forms that the solver handles |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
-| A right but hard block takes 5 to 12 s to check, and a wrong one up to 13 s, before D79 up to 40 s (D52, D57, D77) | 6. The three real routines take under 1 s |
+| A right but hard block takes 5 to 12 s to check, and a wrong one up to 40 s. D79 made the search for repairs about three times faster. In the slowest ones left there is no such search: the check itself takes 37 s (D52, D57, D77) | 6. The three real routines take under 1 s |
 | `build` depends on the time Bitwuzla takes, because it has no step budget (D49) | Accepted: it can only refuse |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 6, if real routines hit the limit |
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |

@@ -132,7 +132,7 @@ One check on four cores. "Same report" leaves out the numbers of `--stats`.
 
 | Programs | Before | After | Same report |
 |---|---|---|---|
-| 16-byte comparison, a `cmp` moved behind its jump (slowest) | 36.4 s, 1340 questions | 12.7 s, 547 questions | yes |
+| 16-byte comparison, a `cmp` moved behind its jump (D77) | 36.4 s, 1340 questions | 12.7 s, 547 questions | yes |
 | 12 vector programs, 3 of them right, together | 106 s | 80 s | 12 of 12 |
 | 39 programs from `bench/solutions/tenon` and `programs`, one jump or `inv` changed at random, together | 141 s | 131 s | 39 of 39 |
 
