@@ -1,6 +1,6 @@
 # Tenon decisions
 
-Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Speed against Rust is measured and planned (D60 to D70). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
+Status: v0.1 in progress, 2026-12-28. Milestones 1 (D17 to D23), 2 (D24 to D30) and 3 (D35 to D40) are built, and milestone 4 (D41 to D47) is measured. Tenon goes on (D48). Speed against Rust is measured and planned (D60 to D72). Known gaps are in GAPS.md. D31 and D32 plan what comes next, and what they list for milestone 3 is done. Newest decisions go at the end; a reversed decision stays, marked "replaced by".
 
 Evidence labels: **proven** (machine-checked proof), **tested** (we ran it), **sourced** (someone else's published claim, linked), **assumed** (our judgement).
 
@@ -655,6 +655,25 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **Choice:** (b). Two instructions instead of eight, and no new registers. The checker already has a term for "this range was replaced" (D35). The proof of a copy needs no loop at all.
 - **Cost:** they use fixed registers and need the direction flag clear on entry. The C ABI promises that, so it becomes a listed assumption. Older CPUs run them slowly, but correctly.
 - **Before they go in:** Ron's rule for speed features (D60), so the agent test of D63 covers them too, and Ron is asked for its tokens first.
+
+## D71. How `rep movsb` and `rep stosb` are checked
+
+- **Options:** (a) a `Kind` of its own, like `push` and `call`; (b) an `Ins` with operands that must be written out. (a): the registers are fixed, so operands would only be a second way to be wrong.
+- **What must hold:** both ranges of `rcx` bytes lie in their regions, the target is writable, and within one region the ranges share no byte. An empty range may point anywhere, as for a `call`. The first two are what the CPU needs. The third keeps the meaning simple: with overlap the CPU copies bytes that it has just written.
+- **What is known afterwards:** the range holds the bytes of the other range, or `al` (terms `Moved` and `Fill` inside `Splice`). Nothing about this is asked of the solver, so a copy of any length is proven in about 0.1 s.
+- **Secrets:** the number of bytes and both places may not depend on one. The bytes may.
+- **New assumption:** the direction flag is clear. No Tenon instruction can set it, and the C ABI promises it on entry. Reports list `direction-flag-clear` only for programs that use `rep`.
+- **For agents:** one row in REFERENCE.md. All 65 programs in the repository give the same report as before, byte for byte (tested).
+- **Tests:** 4000 random cases of each against this CPU, two regions and one; 22 programs that must be refused. 16 planted bugs are all caught, after a first round found 13.
+
+## D72. The agent test for `rep movsb` and `rep stosb` (written before its runs)
+
+- **Why:** Ron's rule for speed features (D60). Ron set 1.8 million tokens for it on 2026-12-29, and chose this size over the 64 runs of D63.
+- **Runs:** the eight tasks of `FULL`, with the reference and checker of `main` (7ca57dc) and with those of D71, once each with `claude-opus-5-6` and `claude-haiku-5-5`: 32 runs, by `bench/desk.py`. No task asks for a block copy or fill, so this measures harm and not use.
+- **Passes if** the new version has no more failed runs than the old one, no accepted run is wrong, and for neither model the 95 % interval of the token ratio (`ratio.py`) lies wholly above 1. **If it has more failures** the instructions wait, and Ron hears why.
+- **What so few runs cannot show:** a small rise in tokens. A run is repeated only if the session broke it, and then that is written here.
+- **Result, 2026-12-29 (tested): passed.** All 32 runs right, no accepted run wrong, none repeated. Tokens new/old: 1.01 (0.998 to 1.02) opus, 1.07 (0.96 to 1.20) haiku. 1,764,489 tokens used.
+- **Counts against it:** haiku got 8 of 8 at the first attempt with the old reference and 4 of 8 with the new one. The rule did not cover this. We read it as chance: haiku got 12 of 24 at the first attempt on the same tasks in D45, no run used `rep`, and none of the errors was about it. Sixteen haiku runs cannot settle it, so look at it again in the next agent test.
 
 ## Trusted base
 
