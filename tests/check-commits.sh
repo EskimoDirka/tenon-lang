@@ -80,6 +80,8 @@ if "$tool" "$base" >/dev/null 2>&1; then
   exit 1
 fi
 git replace -d "$bad" >/dev/null
+git checkout -q "$base" -- samples
+git commit -qm "the program as it was"
 echo 3 >src/a.rs
 git commit -qam "after it"
 echo "$(git rev-parse HEAD) $base" >.git/info/grafts

@@ -352,7 +352,7 @@ fn wipe_leaves_nothing_behind() {
         ("rbx", "8", "mov rax, rdx / mov bl, 0 / push rbx / pop rbx / mov ebx, 0 / ret"),
         // On one of two ways.
         ("r8, flags", "8", "mov rax, rdx / test rcx, rcx / je @a / push rdx / pop r8 / jmp @b / @a: / push rcx / pop r8 / @b: / xor r8d, r8d / ret"),
-        ("r8, flags", "8", "mov rax, rdx / test rcx, rcx / jne @a / push rdx / pop r8 / jmp @b / @a: / push rcx / pop r8 / @b: / xor r8d, r8d / ret"),
+        ("r8, flags", "8", "mov rax, rdx / test rcx, rcx / je @a / push rcx / pop r8 / jmp @b / @a: / push rdx / pop r8 / @b: / xor r8d, r8d / ret"),
         ("r8, flags", "0", "mov r8, rdx / mov rax, r8 / test rcx, rcx / je @a / mov r8d, 0 / @a: / ret"),
     ] {
         assert!(run(clob, st, body) > 0, "{body}");
