@@ -19,11 +19,14 @@ LANG = ["--test", "language", "--", "wipe", "secret"]
 SOME = ["--test", "language", "--", "exists", "both_read", "lines"]
 LONG = ["--test", "language", "--", "wide_products", "both_read"]
 DIV = ["--test", "language", "--", "division", "both_read", "lines"]
+HINT = ["--test", "language", "--", "refused"]
 REP = ["--test", "rep"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
+    ("src/check.rs", "let left_out = o.l0 && o.facts.iter().any(|f| f.mem);", "let left_out = false;", HINT, "a refused line does not name memory as the reason"),
+    ("src/check.rs", "if left_out && sv.prove(&o.facts, false, &o.goal, &o.cands, &[]) == Verdict::Proved {", "if left_out {", HINT, "memory is blamed for every refused line"),
     ("src/symex.rs", "            st.mem[*r] = arr_var();\n", "", WALK, "a loop remembers memory that it writes"),
     ("src/symex.rs", "                _ => forget(kinds.regs[*r as usize], reg_name((*r, 64))),", "                _ => { let _ = forget(kinds.regs[*r as usize], reg_name((*r, 64))); continue }", WALK, "a loop remembers registers that it writes"),
     ("src/symex.rs", "yes.facts.push(Fact::new(Formula::plain(t)));", "yes.facts.push(Fact::new(Formula::plain(not(t))));", WALK, "a jump is taken when it is not"),

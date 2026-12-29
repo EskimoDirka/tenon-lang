@@ -520,6 +520,11 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
         }
         let at = nums(o.show.iter().map(|x| x.0.clone()).zip(rest.iter().copied()));
         put("example", obj(vec![("kind", s("step")), ("in", nums(model.unwrap())), ("at", at)]));
+        // Said only to help: the claim has failed.
+        let left_out = o.l0 && o.facts.iter().any(|f| f.mem);
+        if left_out && sv.prove(&o.facts, false, &o.goal, &o.cands, &[]) == Verdict::Proved {
+            p.d.msg += "; it follows only from a fact about memory contents, which does not count for safety, so test it in code before this line";
+        }
     }
     Some(p)
 }

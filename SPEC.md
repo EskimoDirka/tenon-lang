@@ -339,7 +339,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 - `held_back_by`, `assumes`, `unchecked` and `callers` (sections 8 and 9) appear only when there is something to list. Tests and mutants run the real callees. A callee that breaks its own header is reported there, not in the caller.
 - Problems with the file itself are in a top-level `errors` list. With `E-CANON`, the field `respelled` lists the lines that change, as `line`, `from` and `to`; it is empty if the number of lines changes. The blocks are checked all the same.
 - If a block fails L0, only its L0 errors and contract errors are shown.
-- `example.kind` is `run` when executing the block on that input really fails, or `step` when the solver only found a loop state that your `inv` lines allow. A `step` usually means a missing `inv`. The tool looks for the smallest `run` first.
+- `example.kind` is `run` when executing the block on that input really fails, or `step` when the solver only found a loop state that your `inv` lines allow. A `step` usually means a missing `inv`. The tool looks for the smallest `run` first. If the message ends with "it follows only from a fact about memory contents", your `inv` is true, but it is part of L0 (section 7) and rests on such a fact; test the value in code first.
 - A repair is one or two edits. After all of its edits the whole block passes; this was checked. It never edits a header. No `repairs` field means none was found, not that none exists.
 - `tenon repair FILE BLOCK N WHO --base REV` applies the N-th repair, counted from 1, and stores it like an edit. It makes the report again first, so only a repair that was just tested can go in, and it refuses with `E-STALE` if the block has changed. Read a repair before you apply it: it makes the block fit its contract, and a contract can be wrong.
 
@@ -362,7 +362,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-DEC` | measure does not shrink | fix the step or the measure |
 | `E-CALL` | callee requirement not met, no such block, or recursion | check sizes before the call |
 | `E-GIVE` | contract not met at a `ret` | fix code, or strengthen `inv` |
-| `E-UNKNOWN` | solver budget ran out | simplify, or add an `inv` |
+| `E-UNKNOWN` | solver budget ran out | simplify, add an `inv`, or say a `forall` over a region in parts: `0..a`, `a..b`, `b..n` |
 | `E-STALE` `E-STALE-DEP` | changed since you read it | redo your change on the returned text |
 | `E-APPROVAL` | header change that another agent has not approved, or a decision you may not make | keep the header, or propose with `--why` |
 | `E-LOG` `E-FILE` | the approval log is damaged, forged or from another issuer; a file cannot be read or written | restore the log and `tenon.trust` from version control |

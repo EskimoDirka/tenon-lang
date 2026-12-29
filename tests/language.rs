@@ -525,6 +525,28 @@ fn division_is_checked() {
 
 // ---- secrets ----
 
+/// An `inv` is part of L0, so facts about memory do not help it. The message says so, but only where they would.
+#[test]
+fn refused_lines_say_when_memory_is_the_reason() {
+    let t = |need: &str, more: &str| {
+        let head = format!("in rdi = b: &[u8; 4] / in rsi = n: u64 / out rax = r: u64 / clobber flags / stack 0 / {need}give r == n");
+        let body = format!("xor eax, eax / loop @next / inv rax < n / {more}dec n - rax / add rax, 1 / cmp rax, rsi / jb @next / ret");
+        check(&block(&head, &body)).reports.remove(0)
+    };
+    let hint = |need: &str| {
+        let r = t(need, "");
+        assert_eq!((r.level, r.problems[0].d.code), (Level::None, "E-INV"), "{:?}", r.problems);
+        r.problems[0].d.msg.contains("it follows only from a fact about memory contents")
+    };
+    assert!(hint("need b[0] == 0 && n > 0 / "));
+    assert!(!hint("need b[0] == 0 / "));
+    assert!(!hint(""));
+    // False only after a very long run, so the solver finds it, and no fact would help.
+    let r = t("need b[0] == 0 / need n > 0 / ", "inv rax < 0x100000000000 / ");
+    assert!(r.problems[0].d.code == "E-INV" && !r.problems[0].d.msg.contains("it follows"), "{:?}", r.problems);
+    assert_eq!(t("need n > 0 / ", "").level, Level::Proven);
+}
+
 #[test]
 fn secrets_stay_out_of_jumps_and_addresses() {
     let head = "in rdi = d: &mut [u64; 2] / in rsi = key: &[u64; 2] / in rdx = x: u64 / in rcx = pub: u64 / out rax = r: u64 / clobber CLOB / stack ST / give 0 == 0 / loose d / loose r / secret key / secret x";
