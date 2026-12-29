@@ -189,12 +189,16 @@ fn numbers_are_decided_without_memory() {
 #[test]
 fn repairs_are_checked() {
     let parse = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/parse_u64.tn")).unwrap();
+    let moved = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/move_down.tn")).unwrap();
     for (src, a, b) in [
         (sample("copy"), "  jb @next", "  jbe @next"),
         (sample("copy"), "  inv rcx < n", "  inv rcx <= n"),
         (sample("find_byte"), "  jb @next", "  jne @next"),
         (parse.clone(), "  ja @done\n  jb @add", "  jae @done\n  jb @add"),
         (parse, "  jb @next", "  jbe @next"),
+        // Proving these repairs takes many solver steps.
+        (moved.clone(), "  jne @next", "  jae @next"),
+        (moved, "  jne @next", "  jbe @next"),
     ] {
         let wrong = src.replacen(a, b, 1);
         let c = check(&wrong);
