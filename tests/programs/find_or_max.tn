@@ -1,0 +1,28 @@
+block find
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber flags
+  stack 0
+  give r == MAX || r < n && buf[r] == want
+  give r != MAX => forall i in 0..r: buf[i] != want
+  give r == MAX => forall i in 0..n: buf[i] != want
+{
+  xor eax, eax
+  test rsi, rsi
+  je @none
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  cmp byte [rdi + rax], dl
+  je @done
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@none:
+  mov rax, -1
+@done:
+  ret
+}

@@ -1,0 +1,89 @@
+block ring_read
+  in rdi = dst: &mut [u8; k]
+  in rsi = k: u64
+  in rdx = buf: &[u8; cap]
+  in rcx = cap: u64
+  in r8 = q: &mut [u64; 2]
+  out rax = r: u64
+  clobber rcx, r9, r10, r11, flags
+  stack 0
+  def h = q[0]
+  def c = q[1]
+  def ok = h < cap && c <= cap
+  give !ok => r == MAX
+  give !ok => q[0] == h && q[1] == c
+  give !ok => forall i in 0..k: dst[i] == old dst[i]
+  give ok && c <= k => r == c
+  give ok && c > k => r == k
+  give ok => r <= k && r <= c
+  give ok => forall i in 0..r: i < cap - h => dst[i] == buf[h + i]
+  give ok => forall i in 0..r: i >= cap - h => dst[i] == buf[i - (cap - h)]
+  give ok => forall i in r..k: dst[i] == old dst[i]
+  give ok => q[1] == c - r
+  give ok && r < cap - h => q[0] == h + r
+  give ok && r >= cap - h => q[0] == r - (cap - h)
+  give ok => q[0] < cap
+{
+  mov r9, qword [r8]
+  mov r10, qword [r8 + 8]
+  cmp r9, rcx
+  jae @bad
+  cmp r10, rcx
+  ja @bad
+  cmp rsi, r10
+  cmovb r10, rsi
+  sub rcx, r9
+  xor eax, eax
+  test r10, r10
+  je @done
+loop @one
+  inv rax < r10
+  inv rax < rcx
+  inv r9 < cap
+  inv cap - r9 == rcx - rax
+  inv r9 == h + rax
+  inv forall i in 0..rax: dst[i] == buf[h + i]
+  inv forall i in rax..k: dst[i] == old dst[i]
+  dec r10 - rax
+  movzx r11d, byte [rdx + r9]
+  mov byte [rdi + rax], r11b
+  add r9, 1
+  add rax, 1
+  cmp rax, r10
+  je @end
+  cmp rax, rcx
+  jb @one
+  xor r9d, r9d
+loop @two
+  inv rax < r10
+  inv r10 <= cap
+  inv r10 <= k
+  inv r9 <= rax
+  inv r9 < cap
+  inv rcx <= rax
+  inv r9 == rax - rcx
+  inv h < cap
+  inv rcx == cap - h
+  inv forall i in 0..rcx: dst[i] == buf[h + i]
+  inv forall i in rcx..rax: dst[i] == buf[i - rcx]
+  inv forall i in rax..k: dst[i] == old dst[i]
+  dec r10 - rax
+  movzx r11d, byte [rdx + r9]
+  mov byte [rdi + rax], r11b
+  add r9, 1
+  add rax, 1
+  cmp rax, r10
+  jb @two
+  jmp @done
+@end:
+  cmp rax, rcx
+  jne @done
+  xor r9d, r9d
+@done:
+  mov qword [r8], r9
+  sub qword [r8 + 8], rax
+  ret
+@bad:
+  mov rax, -1
+  ret
+}
