@@ -215,6 +215,19 @@ fn repairs_are_checked() {
     }
 }
 
+/// The numbers of `--stats` include the search for repairs, which proves one repair in full here.
+#[test]
+fn questions_about_repairs_are_counted() {
+    let right = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/parse_u64.tn")).unwrap();
+    let asked = |src: &str| {
+        let mut sv = Solver::new().unwrap();
+        check_source(src, &mut sv);
+        sv.queries
+    };
+    let (all, wrong) = (asked(&right), asked(&right.replacen("  jb @next", "  jbe @next", 1)));
+    assert!(wrong > all, "{wrong} questions, and {all} for the right program");
+}
+
 /// Written by an agent in the full comparison (D45) and refused then: the solver ran out of its budget.
 #[test]
 fn reading_a_ring_buffer_is_proven() {

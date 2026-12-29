@@ -42,4 +42,4 @@ The goal was under 1 second for an edit. It holds for correct edits of all three
 
 ## Planted faults
 
-`sabotage.py` breaks Tenon on purpose, one line at a time, 54 times. The tests missed 9 of these when they were first planted. They were extended, and notice all now. Reading by a second agent found 12 problems that neither tests nor planted faults had shown. None of them led to a wrong proof of a routine, but five could have let an unreviewed or unproven change pass.
+`sabotage.py` breaks Tenon on purpose, one line at a time, 55 times. The tests missed 9 of these when they were first planted. They were extended, and notice all now. Reading by a second agent found 12 problems that neither tests nor planted faults had shown. None of them led to a wrong proof of a routine, but five could have let an unreviewed or unproven change pass.

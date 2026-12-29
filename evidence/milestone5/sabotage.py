@@ -56,6 +56,7 @@ BUGS = [
     ("src/contract.rs", "!(2..=WIDEST).contains(&hi.saturating_sub(*lo))", "*hi < lo.saturating_add(2)", LANG, "a wide number may be empty"),
     ("src/check.rs", "good.into_iter().filter(|x| passes(&x.1, all, None, sv, &refuted))", "good.into_iter()", ["--test", "programs", "--", "repairs", "too_far"], "a repair is offered after half a check"),
     ("src/check.rs", "inputs.all, false)).take(n)", "inputs.all, false)).take(1)", ["--test", "programs", "--", "repairs", "too_far"], "only the first repair is tried"),
+    ("src/check.rs", "    count(&solvers, sv);\n    let sum", "    let sum", ["--test", "programs", "--", "repairs"], "questions about repairs are not counted"),
     ("src/secret.rs", "Kind::Jcc(..) if t.flags =>", "Kind::Jcc(..) if false =>", LANG, "a jump on a secret"),
     ("src/secret.rs", "        out |= i.op.reads_flags() != 0 && t.flags;\n", "", LANG, "a carry forgets the secret"),
     ("src/secret.rs", "t.mem[p] |= out;", "", LANG, "memory forgets the secret"),
