@@ -42,7 +42,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
 | No vector instructions, so no competitive bulk copy or crypto speed (D8) | Brought forward by Ron: first 16-byte, then 32-byte ones, for searches, once a test shows that everyday Tenon stays as easy (D63, D70) |
 | Copies and fills of about 100 to 2000 bytes take up to 2.4 times as long as in Rust (D73). From 4 KB on they are equal on the one CPU we measured | With the vector instructions |
-| Many `rep` copies in a row inside one region are slow to check: doubling a pattern takes 0.4 s with 7 copies, 2.3 s with 8, and gave no answer in 20 s with 9. Found by the reviewer of D71 | Next change of the checker: remember these reads, or stop with an error |
+| Eight or more `rep` copies in a row, each reading what the one before wrote, are slow to prove: 2 s for 8 and 15 s for 9. The time goes to the solver | Accepted: write the copies as a loop, which is proven in 0.3 s (D74) |
 | Comparing 16 or more bytes on each pass runs out of budget, so `find_difference` takes 8 (D69) | With the vector instructions, which need the same |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |

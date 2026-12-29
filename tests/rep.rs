@@ -248,3 +248,51 @@ fn every_question_is_asked_and_everything_is_forgotten() {
     assert_eq!(looped("rep movsb"), (vec![1, 2, 6, 7], vec![0]));
     assert_eq!(looped("rep stosb"), (vec![1, 2, 7], vec![0]));
 }
+
+/// Doubles a pattern: each pass copies what the passes before it wrote (D74).
+const REPEAT: &str = "block repeat_byte
+  in rdi = a: &mut [u8; 4096]
+  in sil = v: u8
+  clobber rcx, rsi, rdi, r8, r9, flags
+  stack 0
+  give forall i in 0..4096: a[i] == v
+{
+  mov r8, rdi
+  mov byte [rdi], sil
+  mov r9d, 1
+loop @double
+  inv r9 >= 1
+  inv r9 <= 2048
+  inv forall i in 0..r9: a[i] == v
+  dec 4096 - r9
+  mov rsi, r8
+  lea rdi, [r8 + r9]
+  mov rcx, r9
+  rep movsb
+  add r9, r9
+  cmp r9, 2048
+  jbe @double
+  mov rsi, r8
+  lea rdi, [r8 + r9]
+  mov ecx, 4096
+  sub rcx, r9
+  rep movsb
+  ret
+}
+";
+#[test]
+fn copies_in_a_loop() {
+    let c = check(REPEAT);
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+    for (from, to, code) in [
+        ("inv r9 <= 2048\n", "inv r9 <= 2049\n", "E-BOUNDS"),
+        // The bytes are taken from one place further on, where nothing is known yet.
+        ("  mov rsi, r8\n  lea rdi, [r8 + r9]\n  mov rcx, r9\n  rep movsb\n", "  lea rsi, [r8 + 1]\n  lea rdi, [r8 + r9 + 1]\n  mov rcx, r9\n  sub rcx, 1\n  rep movsb\n", "E-INV"),
+        ("  mov byte [rdi], sil\n", "", "E-INV"),
+        ("  sub rcx, r9\n", "  sub rcx, r9\n  shr rcx, 1\n", "E-GIVE"),
+    ] {
+        assert_eq!(REPEAT.matches(from).count(), 1, "{from}");
+        let c = check(&REPEAT.replace(from, to));
+        assert!(!c.ok && codes(&c).iter().any(|x| x.0 == code), "{to}: {}", c.json);
+    }
+}

@@ -697,6 +697,13 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **The headers stay.** The blocks put `rdi` and `rsi` back, so no caller changes and no approval was needed. The new path needs no `inv`.
 - **Result** (tested, same machine): 16 KB takes 0.87 to 1.0 of Rust's time, before 3.4 to 5.5. 1000 bytes still take 1.6 to 2.4 times as long as Rust, and 100 bytes 1.0 to 1.9 times.
 
+## D74. Facts are also used at the place that moved bytes came from
+
+- **Problem:** a loop that doubles a pattern with `rep movsb` was refused, although it is right. After the copy, byte `i` is what byte `i - k` was, but the checker used the loop's `inv` only for byte `i`.
+- **Options:** (a) let the solver choose the places; (b) also use each fact at every byte that the claim reads. (b): (a) makes answers depend on the solver's search.
+- **Sound:** a `forall` fact holds at every place, so using it at more places never proves anything false.
+- **Limit:** regions of bytes, and 32 places for each question.
+
 ## Trusted base
 
 | Part | Where |

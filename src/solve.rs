@@ -12,6 +12,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 pub const Z3_VERSION: &str = "5.5.0";
+/// How many places that moved bytes came from are looked at, for each question.
+const MOVES: usize = 32;
 /// Solver steps per question. Repeatable, unlike a time limit.
 pub const RLIMIT: u64 = 20_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
@@ -287,10 +289,13 @@ impl Solver {
         if as_bool(g.m) == Some(true) {
             return Verdict::Proved;
         }
+        // After `rep movsb`, byte `i` is what byte `i + k` was, so facts are needed there too.
+        let from = reads(g.m).into_iter().filter(|r| fresh.iter().any(|i| counts_from(*r, *i))).take(MOVES);
+        let from: Vec<T> = from.collect();
         let facts: Vec<&Fact> = facts.iter().filter(|f| !(l0 && f.mem)).collect();
         let mut at: Vec<T> = vec![];
         let ground = facts.iter().filter(|f| f.f.vars.is_empty()).flat_map(|f| &f.f.idx);
-        for t in fresh.iter().chain(&g.idx).chain(cands).chain(ground) {
+        for t in fresh.iter().chain(&g.idx).chain(&from).chain(cands).chain(ground) {
             if !at.contains(t) {
                 at.push(*t);
             }
@@ -354,6 +359,26 @@ impl Solver {
     }
 }
 
+/// Is `t` the number `i` with others added or taken away?
+fn counts_from(t: T, i: T) -> bool {
+    t == i
+        || match node(t) {
+            N::Add(a, b) => counts_from(a, i) || counts_from(b, i),
+            N::Sub(a, _) => counts_from(a, i),
+            _ => false,
+        }
+}
+/// The byte offsets that a term reads.
+fn reads(t: T) -> Vec<T> {
+    let (mut todo, mut seen, mut out) = (vec![t], HashSet::new(), vec![]);
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            out.extend(if let N::Sel(_, i) = node(t) { Some(i) } else { None });
+            todo.extend(kids(node(t)));
+        }
+    }
+    out
+}
 /// The memory variables in a term.
 fn arrays(t: T) -> HashSet<T> {
     let (mut todo, mut seen, mut out) = (vec![t], HashSet::new(), HashSet::new());
