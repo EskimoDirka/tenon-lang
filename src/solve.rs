@@ -21,6 +21,8 @@ pub const Z3_VERSION: &str = "5.5.0";
 const MOVES: usize = 32;
 /// Solver steps per question. Repeatable, unlike a time limit.
 pub const RLIMIT: u64 = 20_000_000;
+/// The budget of a first try with few facts.
+const SHORT: u64 = 2_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
 const HANG: Duration = Duration::from_secs(60);
 /// How long the server may take for an easy question, and to send or take what is ready.
@@ -82,6 +84,8 @@ pub struct Solver {
     line: Option<UnixStream>,
     /// How many answers the server had already.
     pub remembered: usize,
+    /// The step budget of the next question.
+    steps: u64,
 }
 
 fn find(name: &str, var: &str) -> Result<String, String> {
@@ -124,7 +128,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0 })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -155,7 +159,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0 }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -239,7 +243,7 @@ impl Solver {
         if asserts.iter().any(|a| as_bool(*a) == Some(false)) {
             return Verdict::Proved;
         }
-        let (mut text, names) = smt(&asserts, &show);
+        let (mut text, names) = smt(&asserts, &show, self.steps);
         if let Some(n) = self.seed {
             let set = format!("(reset)\n(set-option :smt.random_seed {n})\n(set-option :sat.random_seed {n})\n");
             text = text.replacen("(reset)\n", &set, 1);
@@ -331,7 +335,29 @@ impl Solver {
         if written == Some(true) || more && self.prove_cases(facts, l0, goal, cands) {
             return Verdict::Proved;
         }
-        self.prove_at(facts, l0, goal, cands, show, false)
+        // Fewer facts never prove more, but they can be the easier question.
+        let all = self.prove_at(facts, l0, goal, cands, show, Use::All);
+        if all == Verdict::out_of_steps() && self.prove_at(facts, l0, goal, cands, &[], Use::Own) == Verdict::Proved {
+            return Verdict::Proved;
+        }
+        all
+    }
+
+    /// For one place at a time: a short try with few facts, then all facts, then few again with the whole budget: neither
+    /// question is always the easier one. Fewer facts never prove more.
+    fn prove_few_first(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> Verdict {
+        self.steps = SHORT;
+        let short = self.prove_at(facts, l0, goal, cands, &[], Use::Own);
+        self.steps = RLIMIT;
+        if short == Verdict::Proved {
+            return short;
+        }
+        let all = self.prove_at(facts, l0, goal, cands, &[], Use::All);
+        let again = [&short, &all].iter().all(|v| **v == Verdict::out_of_steps());
+        if again && self.prove_at(facts, l0, goal, cands, &[], Use::Own) == Verdict::Proved {
+            return Verdict::Proved;
+        }
+        all
     }
 
     /// A claim after 16 bytes at a time were read, in pieces: the solver runs out of its
@@ -350,7 +376,7 @@ impl Solver {
             let rest = Formula { vars: vec![t], m: disj(inside, g.m), idx: g.idx };
             // What was read there says nothing about other places. Fewer facts never prove more.
             let few: Vec<Fact> = facts.iter().filter(|f| !f.vector).cloned().collect();
-            let mut ask = |facts: &[Fact], g: &Formula| self.prove_at(facts, l0, g, cands, &[], false) == Verdict::Proved;
+            let mut ask = |facts: &[Fact], g: &Formula| self.prove_at(facts, l0, g, cands, &[], Use::All) == Verdict::Proved;
             return runs.concat().iter().all(|j| ask(facts, &goal.at(&[*j]))) && (ask(&few, &rest) || ask(facts, &rest));
         }
         // Each value of a number that `bsf` found. The fact says that it is below `n`.
@@ -362,11 +388,11 @@ impl Solver {
             let goal = with(goal);
             let facts: Vec<Fact> = facts.iter().filter(usable).map(|f| Fact { f: with(&f.f), small: None, ..f.clone() }).collect();
             let cands: Vec<T> = cands.iter().map(|c| put(*c)).collect();
-            facts.iter().any(|f| as_bool(f.f.m) == Some(false)) || self.prove_at(&facts, l0, &goal, &cands, &[], false) == Verdict::Proved
+            facts.iter().any(|f| as_bool(f.f.m) == Some(false)) || self.prove_at(&facts, l0, &goal, &cands, &[], Use::All) == Verdict::Proved
         })
     }
 
-    /// A claim about every element, right after a run of bytes was written: ask
+    /// A claim about every element, right after bytes were written in one or two runs: ask
     /// for each written byte alone, then for all other places. The solver runs
     /// out of its budget when it has to find these cases itself. `Some(false)` if one of the
     /// written bytes fails, `None` if this way does not fit or does not decide the claim.
@@ -378,6 +404,7 @@ impl Solver {
         let g = goal.at(&[t]);
         let mut read = vec![];
         reads_at(g.m, t, &mut HashSet::new(), &mut read);
+        // Where the writes went, the newest first.
         let mut at: Vec<T> = vec![];
         for (_, _, stores) in &read {
             for j in stores {
@@ -386,19 +413,25 @@ impl Solver {
                 }
             }
         }
-        at.sort_by_key(|j| base_plus(*j).1);
-        if at.len() < 8 || !(1..at.len()).all(|k| at[k] == add(at[0], b64(k as u64))) {
+        let runs = side_by_side(&at);
+        if at.len() < 8 && runs.len() != 2 || runs.len() > 2 {
             return None;
         }
-        if !at.iter().all(|j| self.prove_at(facts, l0, &goal.at(&[*j]), cands, &[], false) == Verdict::Proved) {
-            return Some(false);
+        let mut ask = |g: &Formula| self.prove_few_first(facts, l0, g, cands) == Verdict::Proved;
+        // A run is every number from its first to first + len - 1, also past 2^64. So where
+        // `inside` is false, `t` is in none of the runs before, and no read sees their writes.
+        let mut inside = bool(false);
+        let mut past: Vec<T> = vec![];
+        for run in &runs {
+            let left = Formula { vars: vec![t], m: disj(inside, without(g.m, t, &read, &past)), idx: g.idx.clone() };
+            if !run.iter().all(|j| ask(&left.at(&[*j]))) {
+                return Some(false);
+            }
+            inside = disj(inside, ult(sub(t, run[0]), b64(run.len() as u64)));
+            past.extend(run);
         }
-        // `at` is every number from at[0] to at[0] + len - 1, also past 2^64. So where
-        // `inside` is false, `t` is none of them and each read sees the memory below.
-        let inside = ult(sub(t, at[0]), b64(at.len() as u64));
-        let mut below: HashMap<T, T> = read.iter().map(|(r, m, _)| (*r, sel(*m, t))).collect();
-        let rest = Formula { vars: vec![t], m: disj(inside, subst(g.m, &mut below)), idx: g.idx };
-        (self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved).then_some(true)
+        let rest = Formula { vars: vec![t], m: disj(inside, without(g.m, t, &read, &past)), idx: g.idx };
+        ask(&rest).then_some(true)
     }
 
     /// `prove`, but a goal about numbers alone is first tried without the facts
@@ -416,13 +449,13 @@ impl Solver {
     pub fn prove_shifted(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> Verdict {
         let v = self.prove(facts, false, goal, cands, &[]);
         let again = v != Verdict::Proved && facts.iter().any(|f| !shifts(&f.f).is_empty());
-        if again && self.prove_at(facts, false, goal, cands, &[], true) == Verdict::Proved {
+        if again && self.prove_at(facts, false, goal, cands, &[], Use::Shifted) == Verdict::Proved {
             return Verdict::Proved;
         }
         v
     }
 
-    fn prove_at(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T], shifted: bool) -> Verdict {
+    fn prove_at(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T], pick: Use) -> Verdict {
         let fresh: Vec<T> = goal.vars.iter().map(|_| var(64)).collect();
         let g = goal.at(&fresh);
         if as_bool(g.m) == Some(true) {
@@ -434,6 +467,8 @@ impl Solver {
         let facts: Vec<&Fact> = facts.iter().filter(|f| !(l0 && f.mem)).collect();
         let mut at: Vec<T> = vec![];
         let ground = facts.iter().filter(|f| f.f.vars.is_empty()).flat_map(|f| &f.f.idx);
+        let own: Vec<T> = if pick == Use::Own { reads(g.m).into_iter().take(MOVES).collect() } else { vec![] };
+        let cands = if pick == Use::Own { &own } else { cands };
         for t in fresh.iter().chain(&g.idx).chain(&from).chain(cands).chain(ground) {
             if !at.contains(t) {
                 at.push(*t);
@@ -450,7 +485,7 @@ impl Solver {
             let mut met = vec![];
             for f in &facts {
                 let mut here = at.clone();
-                let moved = if shifted { shifts(&f.f) } else { vec![] };
+                let moved = if pick == Use::Shifted { shifts(&f.f) } else { vec![] };
                 let moved = moved.iter().flat_map(|k| fresh.iter().map(|t| sub(*t, *k)));
                 for t in f.views.iter().flat_map(|v| at.iter().map(|t| v.inward(*t))).chain(moved) {
                     if !here.contains(&t) {
@@ -459,6 +494,9 @@ impl Solver {
                 }
                 for p in tuples(&here, f.f.vars.len()) {
                     let x = f.f.at(&p);
+                    if pick == Use::Own && !p.is_empty() && !arrays(x.m).is_subset(&ours) {
+                        continue;
+                    }
                     if as_bool(x.m) != Some(true) && !asserts.contains(&x.m) {
                         asserts.push(x.m);
                         if f.f.vars.is_empty() || !ours.is_disjoint(&arrays(x.m)) {
@@ -496,6 +534,53 @@ impl Solver {
         }
         unreachable!()
     }
+}
+
+/// Which facts with `forall` a question gets, and at which indexes.
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    /// All of them, at every index in play.
+    All,
+    /// Also where a fact such as `buf[i + 1] == old buf[i]` speaks of the goal's elements.
+    Shifted,
+    /// Only those about the memory that the goal reads, where the goal reads it.
+    Own,
+}
+
+/// The places in runs in which each is one more than the place before. The run with the newest write comes first.
+fn side_by_side(at: &[T]) -> Vec<Vec<T>> {
+    let mut all: Vec<(usize, i64, T)> = vec![];
+    for j in at {
+        let (base, k) = base_plus(*j);
+        all.push((at.iter().position(|x| base_plus(*x).0 == base).unwrap(), k as i64, *j));
+    }
+    all.sort_by_key(|x| (x.0, x.1));
+    let mut runs: Vec<Vec<T>> = vec![];
+    for (k, x) in all.iter().enumerate() {
+        match runs.last_mut() {
+            Some(r) if (all[k - 1].0, all[k - 1].1.wrapping_add(1)) == (x.0, x.1) => r.push(x.2),
+            _ => runs.push(vec![x.2]),
+        }
+    }
+    runs.sort_by_key(|r| at.iter().position(|j| r.contains(j)));
+    runs
+}
+
+/// `g` at a place `t` that is none of `past`: each of these reads without the writes that went there.
+fn without(g: T, t: T, read: &[(T, T, Vec<T>)], past: &[T]) -> T {
+    let mut to = HashMap::new();
+    for (r, below, _) in read {
+        let N::Sel(mut m, _) = node(*r) else { unreachable!() };
+        let mut kept = vec![];
+        while let (true, N::Store(b, j, v)) = (m != *below, node(m)) {
+            if !past.contains(&j) {
+                kept.push((j, v));
+            }
+            m = b;
+        }
+        to.insert(*r, sel(kept.into_iter().rev().fold(m, |m, (j, v)| store(m, j, v)), t));
+    }
+    subst(g, &mut to)
 }
 
 /// Is `t` the number `i` with others added or taken away?
@@ -769,7 +854,7 @@ impl Printer {
 }
 const ARR: &str = "(Array (_ BitVec 64) (_ BitVec 8))";
 
-pub fn smt(asserts: &[T], show: &[T]) -> (String, Vec<String>) {
+pub fn smt(asserts: &[T], show: &[T], steps: u64) -> (String, Vec<String>) {
     let mut p = Printer { ids: HashMap::new(), text: String::new(), arrays: false, seqs: vec![] };
     let names: Vec<String> = asserts.iter().map(|a| p.put(*a)).collect();
     let shown = show.iter().map(|a| p.put(*a)).collect();
@@ -779,7 +864,7 @@ pub fn smt(asserts: &[T], show: &[T]) -> (String, Vec<String>) {
         (true, false) => "QF_AUFBV",
         (false, false) => "QF_UFBV",
     };
-    let mut s = format!("(reset)\n(set-option :rlimit {RLIMIT})\n(set-logic {logic})\n{}", p.text);
+    let mut s = format!("(reset)\n(set-option :rlimit {steps})\n(set-logic {logic})\n{}", p.text);
     for n in names {
         s += &format!("(assert {n})\n");
     }

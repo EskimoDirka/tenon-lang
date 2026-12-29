@@ -4,6 +4,7 @@ Run from anywhere; about two minutes. With words as arguments, only the bugs who
 
 Left out because the same thing is checked twice: the `rev` in `repair` (src/main.rs), which `edit` compares again.
 Also left out: `sv.halt` in `verdict` (src/check.rs). Tests notice its loss only on a CPU with more cores (D80).
+Also: `for run in &runs[..1]` and splitting only from 8 bytes on (src/solve.rs). Every place is still asked about, in harder questions.
 And: `build` leaves the server alone twice, in src/main.rs and in `served` (src/solve.rs)."""
 import re
 import shutil
@@ -24,9 +25,16 @@ SAFE = ["--test", "programs", "--", "every_claim", "unsafe_code"]
 HALT = ["--test", "terms", "halted"]
 COUNT = ["--test", "programs", "questions"]
 BUGS = [
-    ("src/solve.rs", "b64(at.len() as u64))", "b64(at.len() as u64 + 1))", TERMS, "one byte after the written run is not asked about"),
-    ("src/solve.rs", "if !at.iter().all(|j| self.prove_at", "if false && !at.iter().all(|j| self.prove_at", TERMS, "the written bytes are not asked about"),
-    ("src/solve.rs", "(self.prove_at(facts, l0, &rest, cands, &[], false) == Verdict::Proved).then_some(true)", "{ let _ = rest; Some(true) }", TERMS, "all other places are not asked about"),
+    ("src/solve.rs", "b64(run.len() as u64))", "b64(run.len() as u64 + 1))", TERMS, "one byte after a written run is not asked about"),
+    ("src/solve.rs", "if !run.iter().all(|j| ask(", "if false && !run.iter().all(|j| ask(", TERMS, "the written bytes are not asked about"),
+    ("src/solve.rs", "ask(&rest).then_some(true)", "{ let _ = rest; Some(true) }", TERMS, "all other places are not asked about"),
+    ("src/solve.rs", "inside = disj(inside, ult(", "inside = conj(not(inside), ult(", TERMS, "runs: only the last one counts as asked about"),
+    ("src/solve.rs", "if !past.contains(&j) {", "if false {", TERMS, "runs: every write is forgotten, not only those of the runs before"),
+    ("src/solve.rs", "kept.into_iter().rev().fold", "kept.into_iter().fold", TERMS, "runs: the writes that are left change their order"),
+    ("src/solve.rs", "past.extend(run);", "past.extend(run); inside = bool(true);", TERMS, "runs: one run settles the claim"),
+    ("src/term.rs", "if matches!(node(b), N::Sub(p, _) if p == a) => kids(node(b))[1]", "if matches!(node(b), N::Sub(..)) => kids(node(b))[1]", TERMS, "a - (b - c) counts as c"),
+    ("src/term.rs", "as_const(k).unwrap().wrapping_neg()", "as_const(k).unwrap()", TERMS, "less a constant counts as more"),
+    ("src/term.rs", "(base, more.wrapping_add(k) & mask(width(t)))", "(base, k & mask(width(t)))", TERMS, "only the last constant counts"),
     ("src/term.rs", "i.0 == j.0 && i.1 != j.1", "i.1 != j.1", TERMS, "different terms count as never equal"),
     ("src/edit.rs", "(print_header(&new) == print_header(b)).then_some(text)", "Some(text)", REPAIR, "a repair may change the header"),
     ("src/edit.rs", "if l.trim() != from {", "if false {", REPAIR, "a repair lands on another line"),

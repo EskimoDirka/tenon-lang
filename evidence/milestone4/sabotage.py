@@ -13,7 +13,7 @@ WORK = Path("/tmp/sab4")
 PROOFS = ["--test", "programs"]
 EDITS = ["--test", "changes"]
 BUGS = [
-    ("src/solve.rs", "if again && self.prove_at(facts, false, goal, cands, &[], true) == Verdict::Proved {", "if again {", PROOFS, "a shifted fact counts as proof by itself"),
+    ("src/solve.rs", "if again && self.prove_at(facts, false, goal, cands, &[], Use::Shifted) == Verdict::Proved {", "if again {", PROOFS, "a shifted fact counts as proof by itself"),
     ("src/solve.rs", "if as_const(k) != Some(0) && add(i, k) == *ix", "if false && add(i, k) == *ix", PROOFS, "shifted facts are not used"),
     ("src/solve.rs", "if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {", "if apart {", PROOFS, "every goal about numbers counts as proved"),
     ("src/solve.rs", "let apart = !l0 &&", "let apart = false && !l0 &&", PROOFS, "facts about memory use up the budget"),
