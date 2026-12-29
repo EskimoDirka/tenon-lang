@@ -347,3 +347,79 @@ loop @byte
 @done:
   ret
 }
+
+block find_crlf
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  out rax = r: u64
+  clobber rcx, rdx, r8, xmm0, xmm1, xmm2, xmm3, flags
+  stack 0
+  give r == MAX || n >= 2 && r < n - 1
+  give r != MAX => buf[r] == 13 && buf[r + 1] == 10
+  give r != MAX => forall i in 0..r: buf[i] != 13 || buf[i + 1] != 10
+  give r == MAX && n >= 2 => forall i in 0..n - 1: buf[i] != 13 || buf[i + 1] != 10
+{
+  mov r8, rsi
+  sub r8, 17
+  jb @short
+  mov rax, 0xd0d0d0d0d0d0d0d
+  movq xmm2, rax
+  punpcklqdq xmm2, xmm2
+  mov rax, 0xa0a0a0a0a0a0a0a
+  movq xmm3, rax
+  punpcklqdq xmm3, xmm3
+  xor eax, eax
+loop @wide
+  inv n >= 17
+  inv rax <= n - 17
+  inv forall i in 0..rax: buf[i] != 13 || buf[i + 1] != 10
+  dec n - rax
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm1, xmmword [rdi + rax + 1]
+  pcmpeqb xmm0, xmm2
+  pcmpeqb xmm1, xmm3
+  pmovmskb ecx, xmm0
+  pmovmskb edx, xmm1
+  and ecx, edx
+  jne @found
+  add rax, 16
+  cmp rax, r8
+  jbe @wide
+  mov rcx, rax
+  sub rcx, 16
+  mov rax, r8
+  cmp rcx, r8
+  jb @wide
+  mov rax, -1
+  ret
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+  ret
+@short:
+  mov rax, -1
+  mov rcx, rsi
+  sub rcx, 1
+  jbe @done
+  xor eax, eax
+loop @next
+  inv rax < n - 1
+  inv forall i in 0..rax: buf[i] != 13 || buf[i + 1] != 10
+  dec n - rax
+  cmp byte [rdi + rax], 13
+  je @maybe
+  add rax, 1
+  cmp rax, rcx
+  jb @next
+  mov rax, -1
+  ret
+@maybe:
+  cmp byte [rdi + rax + 1], 10
+  je @done
+  add rax, 1
+  cmp rax, rcx
+  jb @next
+  mov rax, -1
+@done:
+  ret
+}

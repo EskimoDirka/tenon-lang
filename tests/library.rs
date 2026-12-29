@@ -92,6 +92,15 @@ fn broken_versions_are_refused() {
         ("find_difference", "  mov rax, r8\n", "", "E-BOUNDS"),
         ("find_difference", "  add rax, rcx\n", "", "E-GIVE"),
         ("find_difference", "qword [rsi + rax]\n", "qword [rdi + rax]\n", "E-INV"),
+        ("find_crlf", "  sub r8, 17\n", "  sub r8, 16\n", "E-INV"),
+        ("find_crlf", "  add rax, 16\n", "  add rax, 17\n", "E-INV"),
+        ("find_crlf", "  punpcklqdq xmm3, xmm3\n", "", "E-INV"),
+        ("find_crlf", "  mov rax, r8\n", "", "E-INV"),
+        // Without the last pass, and with one that never ends.
+        ("find_crlf", "  jb @wide\n", "", "E-GIVE"),
+        ("find_crlf", "  jb @wide\n", "  jbe @wide\n", "E-DEC"),
+        ("find_crlf", "  bsf ecx, ecx\n", "", "E-GIVE"),
+        ("find_crlf", "  jbe @done\n", "", "E-INV"),
     ] {
         let good = block(name);
         assert_eq!(good.matches(from).count(), 1, "{name}: {from}");

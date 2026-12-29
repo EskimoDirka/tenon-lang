@@ -62,6 +62,9 @@ mod plain {
         c as u64
     }
 }
+unsafe extern "sysv64" fn memmem_crate(a: u64, n: u64, _: u64, _: u64, _: u64) -> u64 {
+    memchr::memmem::find(std::slice::from_raw_parts(a as *const u8, n as usize), b"\r\n").map_or(u64::MAX, |i| i as u64)
+}
 /// The fastest common Rust library for finding a byte. It picks AVX2 at run time.
 unsafe extern "sysv64" fn memchr_crate(a: u64, n: u64, v: u64, _: u64, _: u64) -> u64 {
     memchr::memchr(v as u8, std::slice::from_raw_parts(a as *const u8, n as usize)).map_or(n, |i| i as u64)
@@ -177,7 +180,7 @@ fn main() {
         // Equal data, so every version reads all of it.
         let differ: Vec<(&str, F)> = vec![("rust", plain::difference), ("rust ==", plain::equal), ("tenon library", t("lib_find_difference"))];
         jobs.push(("difference", n, differ, [s, s + (1 << 15), n, 0, 0]));
-        jobs.push(("find_crlf", n, vec![("rust", plain::find_crlf), ("tenon", t("find_crlf"))], [s, n, 0, 0, 0]));
+        jobs.push(("find_crlf", n, vec![("rust", plain::find_crlf), ("rust memmem", memmem_crate), ("tenon", t("find_crlf")), ("tenon library", t("lib_find_crlf"))], [s, n, 0, 0, 0]));
         jobs.push(("reverse", n, vec![("rust", plain::reverse), ("tenon", t("reverse"))], [d, n, 0, 0, 0]));
         // Shifts n - 1 bytes by one place.
         jobs.push(("insert_byte", n, vec![("rust", plain::insert_byte), ("tenon", t("insert_byte"))], [d, n, n - 1, 0, 9]));

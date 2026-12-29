@@ -11,7 +11,7 @@ One Intel Xeon 2.1 GHz cloud machine, 4 cores, Rust 1.100.1. All numbers are **t
 | `add192` | 0.99 for its 24 bytes | | 1.22 against the build for any CPU: about equal |
 | `find_byte`, a byte per pass | 1.00 | 1.00 | the same loop as Rust's |
 | `find_byte_words`, 8 bytes per pass | 0.32 | **0.25** | proven, no vectors |
-| `find_crlf` | 2.21 | 1.99 | not tuned |
+| `find_crlf` | 2.21 | 1.99 | not tuned; the library has a fast one since D82 |
 | `reverse` | 3.49 | 30 | Rust uses vectors; 3.6 against the build for any CPU |
 | `insert_byte` | 3.81 | 49 | Rust calls the C library's `memmove` |
 | `copy`, a byte per pass | 9.58 | 42 | Rust calls the C library's `memcpy` |
@@ -42,6 +42,8 @@ Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 an
 | `find_difference`, with vectors (D78), against a Rust loop | 0.13 to 0.55 | 0.07 to 0.13 | 0.04 to 0.09 | 0.04 to 0.08 |
 | the same against Rust's `==` | 0.80 to 0.92 | 0.97 to 1.1 | 1.9 to 2.2 | 2.5 |
 | the same before D78, against `==` | 0.90 to 1.1 | 1.4 | 2.8 to 3.1 | 3.8 to 3.9 |
+| `find_crlf`, with vectors (D82), against a Rust loop | 0.97 to 1.1 at 8, 0.25 to 0.28 at 32 | 0.17 to 0.18 | 0.13 | 0.13 |
+| the same against `memmem` of the `memchr` library | 0.79 to 0.88 at 8, 0.14 to 0.15 at 32 | 0.24 to 0.49 | 1.0 to 1.4 | 1.6 to 1.9 |
 | `copy_bytes` | 0.70 to 1.0 | 1.5 to 1.9 | 1.9 to 2.4 | 0.87 to 1.0 |
 | the same without `rep` | 0.75 to 1.0 | 1.5 to 1.7 | 2.8 to 3.4 | 3.4 to 5.5 |
 | `fill_bytes` | 0.72 to 1.0 | 1.0 to 1.5 | 1.6 to 2.4 | 0.87 to 1.0 |
