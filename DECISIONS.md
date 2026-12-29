@@ -1069,7 +1069,6 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Options:** (a) a secret of GitHub Actions that certifies on request; (b) a key on Ron's own computer, used only in sessions that Ron allows; (c) go on and replace it after each loss. (a) lets anyone who may start a workflow certify a name, and (c) makes replacing the key a habit, which is the change that deserves the most attention. Ron chose (b).
 - **What stays the same:** the key never leaves that computer, old signatures stay valid, and new ones need a certificate from the last line of `tenon.trust`.
 - **The price:** a new agent can only sign after Ron has allowed one session.
-- **After a switch**, `tenon trusted` answers `E-LOG` for `programs/trusted.log` until the next proposal, which writes the new issuer into it. This is meant: nothing trusted can change in between without a new line there.
 
 ## D109. What fresh agents made of the new features
 
@@ -1081,3 +1080,27 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Options:** (a) always use such lines at that place too; (b) only when the claim has failed; (c) only explain it in the message. (b) and (c): with (a) every question grows. The extra question has half the usual budget, so a refusal of such a program takes some seconds longer (4.7 s for a fill loop that took 1.2 s). It is not asked in the search for repairs: the reviewer measured 18.8 s with it there. Simple loops now pass. For the agent's program half the budget is too little, and a proof that needs nearly all of it would not be stable, so there the message says how to write the line. The run that found this form was accepted at once.
 - An extra fact that follows from a line can never make a false claim pass. The new part only chooses places.
 - **For the second**, SPEC.md now says at `E-UNKNOWN` to divide in the contract as the code does.
+
+## D110. Seven instructions for 32-byte registers (AVX2)
+
+- **Why:** above 100 bytes the library's searches take 2.5 to 5.9 times as long as Rust's best functions, which use these registers. Ron allowed the work and its agent test on 2026-12-29.
+- **What:** `vmovdqu`, `vpbroadcastb`, `vpcmpeqb`, `vpor`, `vpand`, `vpmovmskb`, `vzeroupper`. **Options:** (a) wide forms of the six of D75; (b) those and `vpor` and `vpand`; (c) all of AVX2 that compilers use. (b): joining two comparisons before the one mask is worth about 30 % on long searches (sketches in assembly, tested), and (c) is far more to trust than any routine we have needs.
+- **Sketches** (one Intel CPU, ns): finding a byte in 1000 bytes, `memchr` 12, 32 bytes per pass 15, 64 per pass 11; in 16 KB, `memchr` 119, 242 and 159.
+- **Registers. Options:** (a) `ymm` registers of their own; (b) `ymm3` is `xmm3` with an upper half, as on the CPU. (b): with (a) a write to one would change the other unseen.
+- **Upper halves. Options:** (a) model what every old and new instruction does to them; (b) one rule: once a ymm register has been written, `ret`, `call` and the xmm instructions wait for `vzeroupper`. (b): on Intel CPUs since Skylake each of our xmm instructions is slowed down while an upper half is in use, and before that each change cost tens of cycles ([source](https://johnk.dev/articles/vex-transition-penalties.html)). So (a) would accept code that is right and slow, and the reason would be hidden. The rule is one bit in `src/flow.rs`, new code is `E-UPPER`.
+- **The line is exact:** a `cpu avx2` that nothing in the block needs is refused too, because every caller would have to say it as well (found by the reviewer).
+- `clobber` names only the `xmm` register, since after `vzeroupper` that half is all that a caller can still see.
+- **The CPU. Options:** (a) test for it at run time; (b) a header line `cpu avx2`, which a caller needs too; (c) only a note in the report. (b): (a) is a hidden instruction or a runtime, and with (c) a block that crashes on an older CPU looks like any other. The report also lists `cpu-has-avx2` as assumed, and the C header can check it (D104).
+- **Encoding:** always the three-byte VEX prefix, so that there is one form. The short one saves a byte in some.
+- **For agents:** REFERENCE.md, which every agent reads first, does not change by a byte. All else is section 16 of SPEC.md (`tenon help avx2`), and one sentence in section 14.
+- **Secrets:** all seven are on [Intel's list](https://www.intel.com/content/www/us/en/developer/articles/technical/software-security-guidance/resources/data-operand-independent-timing-instructions.html) of instructions whose time does not depend on their data (read on 2026-12-29).
+- **Tests:** `tests/avx2.rs`: every register combination on this CPU, in three decoders, and programs to accept and to refuse. Planted mistakes are in `evidence/speed/sabotage.py`.
+
+## D111. The agent test for 32-byte registers (written before its runs)
+
+- **The rule** (D60): a speed feature stays only if tests show that everyday Tenon does not get harder for agents to write. Ron set 3.5 million tokens as the limit.
+- **Everyday code. Options:** (a) the 64 runs of D76 again, 3.5 million tokens; (b) show that nothing differs. (b), because this time nothing that an agent sees in such a task differs: a comparison of runs would measure chance only. It passes if the prompts of all benchmark tasks are the same byte for byte, and if the old and the new version answer every program we have with the same report, right programs and wrong ones.
+- **Code with vectors** is where an agent can meet the new chapter, so the tokens go there. Three tasks that need 16-byte instructions and must run on every x86-64 CPU, with the version before D110 and the one after it, twice each, with `claude-opus-5-6` and `claude-haiku-5-5`: 24 runs. **Passes if** no accepted run is wrong, the new version has at most one failed run more than the old, and no program in it uses AVX2 without being asked to.
+- **Code with the new instructions:** three tasks, twice each, both models, only the new version: 12 runs. **Passes if** no accepted run is wrong and at least 9 of the 12 are right. If fewer are, the feature is too hard to use, and waits.
+- The runs stop before 3.5 million tokens, and then what is missing is written here. A run is repeated only if the session broke it.
+- **After a switch**, `tenon trusted` answers `E-LOG` for `programs/trusted.log` until the next proposal, which writes the new issuer into it. This is meant: nothing trusted can change in between without a new line there.

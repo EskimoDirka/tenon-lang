@@ -46,7 +46,7 @@ fn the_cpu_does_what_the_model_says() {
             let bits = |v: V| match v {
                 V::Int(v) => v,
                 V::Ptr(p, off) => base[p].wrapping_add(off),
-                V::Vec(_) => unreachable!(),
+                V::Vec(_) | V::Wide(..) => unreachable!(),
             };
             let flags = 0x202 | r.next() & 0x8d5;
             let mut real = Regs { r: std::array::from_fn(|k| bits(m.regs[k])), flags, ..Default::default() };

@@ -143,6 +143,9 @@ class Tenon(Lang):
         """`tenon help TOPIC`, but from the copy of SPEC.md without programs that copy memory (DECISIONS D16)."""
         code, spec = sh([sys.executable, ROOT / "tools/agent-reference.py"], ROOT)
         assert code == 0, spec
+        # The names that `tenon help` knows too, in versions that have the section.
+        names = {"vectors": "14", "pointers": "15"} | ({"avx2": "16"} if "\n## 16. " in spec else {})
+        topic = names.get(topic, topic)
         if section := re.search(rf"^## {re.escape(topic)}\. .*?(?=^## |\Z)", spec, re.S | re.M):
             return section[0].strip()
         lines = [x for x in spec.splitlines() if f"`{topic}`" in x]
@@ -172,6 +175,9 @@ class Tenon(Lang):
             made = [x for x in re.findall(r"^  call (\w+)$", body, re.M) if x == name or name == "own" and x not in names]
             if len(made) < most:
                 return False, f"`{task.id}` must call " + (f"`{name}`" if name != "own" else "a block of your own") + (" twice" if most == 2 else "")
+        for name in task.uses:
+            if not re.search(rf"^  {name} ", body, re.M):
+                return False, f"`{task.id}` must use `{name}`"
         if lib:
             (d / self.file).write_text(text.rstrip("\n") + "\n\n" + "\n".join(lib))
         code, out = sh([TENON, "check", self.file], d)

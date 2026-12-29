@@ -4,7 +4,7 @@
 //! byte gets out only if both make the same mistake. It knows the forms that Tenon emits and
 //! nothing else: any other byte is no instruction.
 use crate::encode::Placed;
-use crate::model::{Cond, Op, RAX, XMM0};
+use crate::model::{Cond, Op, RAX, XMM0, YMM};
 use crate::syntax::*;
 use crate::Diag;
 
@@ -125,6 +125,7 @@ pub fn decode(all: &[u8]) -> Option<(Code, usize)> {
         op = s.next()?;
     }
     let code = match (prefix, op) {
+        (0, 0xc4 | 0xc5) if !s.rex => vex(&mut s, op)?,
         (0x66 | 0xf3, 0x0f) => vector(&mut s, prefix)?,
         (0xf3, 0xa4 | 0xaa) if !s.rex => Code::Plain(Kind::Rep { copy: op == 0xa4 }),
         (0xf3, _) => return None,
@@ -278,6 +279,36 @@ fn vector(s: &mut Bytes, prefix: u8) -> Option<Code> {
         (0x66, 0x74, false, Opnd::Reg((r, _))) => Vector::Pcmpeqb(x(f), x(r)),
         (0x66, 0xd7, false, Opnd::Reg((r, _))) => Vector::Pmovmskb(f, x(r)),
         _ => return None,
+    };
+    Some(Code::Plain(Kind::Vector(v)))
+}
+
+/// Opcodes behind a VEX prefix. Only `vzeroupper` has the short one.
+fn vex(s: &mut Bytes, first: u8) -> Option<Code> {
+    let v = if first == 0xc5 {
+        if (s.next()?, s.next()?) != (0b1111_1000, 0x77) {
+            return None;
+        }
+        Vector::Vzeroupper
+    } else {
+        let (one, two, op) = (s.next()?, s.next()?, s.next()?);
+        let high = |k: u8| if one >> k & 1 == 0 { 8 } else { 0 };
+        (s.r, s.x, s.b) = (high(7), high(6), high(5));
+        // From the top: not wide (one bit), the second operand (four), 256 bits (one), prefix (two).
+        let (second, rest) = (15 - (two >> 3 & 15), two & 0b1000_0111);
+        let (f, rm) = s.modrm(YMM, 32)?;
+        let x = |r: u8| r + XMM0;
+        let lanes = |op, b| Vector::Vlanes(op, x(f), x(second), x(b));
+        match (one & 31, rest, op, second, rm) {
+            (1, 0b110, 0x6f, 0, Opnd::Mem(m)) => Vector::Vload(x(f), m),
+            (1, 0b110, 0x7f, 0, Opnd::Mem(m)) => Vector::Vstore(m, x(f)),
+            (1, 0b101, 0x74, _, Opnd::Reg((b, _))) => lanes(Lanes::Eq, b),
+            (1, 0b101, 0xeb, _, Opnd::Reg((b, _))) => lanes(Lanes::Or, b),
+            (1, 0b101, 0xdb, _, Opnd::Reg((b, _))) => lanes(Lanes::And, b),
+            (1, 0b101, 0xd7, 0, Opnd::Reg((r, _))) => Vector::Vpmovmskb(f, x(r)),
+            (2, 0b101, 0x78, 0, Opnd::Reg((r, _))) => Vector::Vpbroadcastb(x(f), x(r)),
+            _ => return None,
+        }
     };
     Some(Code::Plain(Kind::Vector(v)))
 }

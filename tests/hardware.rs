@@ -73,7 +73,7 @@ fn compare(i: &Ins, code: *const u8, regs: [u64; 16], fl: u64, base: Option<(u8,
         let want = match m.regs[r] {
             V::Int(v) => v,
             V::Ptr(_, o) => start.wrapping_add(o),
-            V::Vec(_) => unreachable!(),
+            V::Vec(_) | V::Wide(..) => unreachable!(),
         };
         assert_eq!(real.r[r], want, "{} in {}", tenon::model::REGS[r], say());
     }

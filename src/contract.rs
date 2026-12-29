@@ -306,7 +306,7 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
                     }
                 }
                 Ty::Int(w) if *w != x.reg.1 => {
-                    return bad(x.line, format!("u{w} needs a {w}-bit register, `{}` has {}", reg_name(x.reg), x.reg.1));
+                    return bad(x.line, format!("u{w} needs a {w}-bit register, `{}` has {}", reg_name(x.reg), if x.reg.1 == crate::model::YMM { 256 } else { x.reg.1 as u16 }));
                 }
                 _ => {}
             }

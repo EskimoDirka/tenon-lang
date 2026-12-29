@@ -158,11 +158,18 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                     Vector::Punpcklqdq(d, s) => put(i, vec![Kind::Vector(Vector::Pcmpeqb(d, s))]),
                     Vector::Pcmpeqb(d, s) => put(i, vec![Kind::Vector(Vector::Punpcklqdq(d, s))]),
                     // A wrong bit in the mask.
-                    Vector::Pmovmskb(d, _) => {
+                    Vector::Pmovmskb(d, _) | Vector::Vpmovmskb(d, _) => {
                         let flip = Ins { op: Op::Xor, dst: Opnd::Reg((d, 32)), src: Opnd::Imm(1) };
                         put(i, vec![it.kind.clone(), Kind::Ins(flip)]);
                     }
                     Vector::Movq(..) => {}
+                    Vector::Vload(d, m) => put(i, vec![Kind::Vector(Vector::Vload(d, next(m)))]),
+                    Vector::Vstore(m, s) => put(i, vec![Kind::Vector(Vector::Vstore(next(m), s))]),
+                    Vector::Vlanes(op, d, a, b) => {
+                        let other = if op == Lanes::Or { Lanes::And } else { Lanes::Or };
+                        put(i, vec![Kind::Vector(Vector::Vlanes(other, d, a, b))]);
+                    }
+                    Vector::Vpbroadcastb(..) | Vector::Vzeroupper => {}
                 }
             }
             Kind::Rep { copy } => {

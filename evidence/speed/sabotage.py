@@ -19,6 +19,7 @@ TERMS = ["--test", "terms"]
 REPAIR = ["--test", "changes", "repair"]
 REP = ["--test", "rep"]
 VEC = ["--test", "vectors"]
+AVX = ["--test", "avx2"]
 SERVE = ["--test", "serve"]
 SHARE = ["--test", "terms", "answers"]
 SAFE = ["--test", "programs", "--", "every_claim", "unsafe_code"]
@@ -60,24 +61,24 @@ BUGS = [
     ("src/model.rs", "let first = (0..w).rev().fold(", "let first = (0..w).fold(", VEC, "vectors: the interpreter takes the highest bit"),
     ("src/model.rs", "} else { bv(8, 0) })", "} else { ext(8 * k as u8 - 57, 8 * k as u8 - 64, v) })", VEC, "vectors: movq fills both halves"),
     ("src/model.rs", "if k < 8 { a[k] } else { b[k - 8] }", "if k < 8 { a[k] } else { b[k] }", VEC, "vectors: punpcklqdq takes the upper half"),
-    ("src/model.rs", "ite(eq(a[k], b[k]), bv(8, 255), bv(8, 0))", "ite(eq(a[k], b[k]), bv(8, 1), bv(8, 0))", VEC, "vectors: pcmpeqb gives 1"),
-    ("src/model.rs", "|low, k| cat(top(k), low)", "|low, k| cat(low, top(k))", VEC, "vectors: pmovmskb turns the bits round"),
-    ("src/symex.rs", "store(mem, add(off, b64(k as u64)), b))", "store(mem, off, b))", VEC, "vectors: a store counts for one byte"),
-    ("src/symex.rs", "std::array::from_fn(|k| self.load(st, r, at(k), 1))", "std::array::from_fn(|_| self.load(st, r, at(0), 1))", VEC, "vectors: a load repeats its first byte"),
+    ("src/model.rs", "|k| ite(eq(a[k], b[k]), bv(8, 255), bv(8, 0))", "|k| ite(eq(a[k], b[k]), bv(8, 1), bv(8, 0))", VEC, "vectors: pcmpeqb gives 1"),
+    ("src/model.rs", "(1..16).fold(top(0), |low, k| cat(top(k), low))", "(1..16).fold(top(0), |low, k| cat(low, top(k)))", VEC, "vectors: pmovmskb turns the bits round"),
+    ("src/symex.rs", "store(mem, add(off, b64(k as u64)), *b))", "{ let _ = k; store(mem, off, *b) })", VEC, "vectors: a store counts for one byte"),
+    ("src/symex.rs", "self.load(st, r, add(off, b64(k as u64)), 1)", "self.load(st, r, add(off, b64(k as u64 * 0)), 1)", VEC, "vectors: a load repeats its first byte"),
     ("src/symex.rs", "v @ Val::Vec(_) => v,", "Val::Vec(_) => st.regs[*r as usize],", VEC, "vectors: a loop keeps a vector that it writes"),
     ("src/symex.rs", "st.regs[*r as usize] = junk(*r as usize);", "if *r < 16 { st.regs[*r as usize] = junk(*r as usize) };", VEC, "vectors: a call keeps a vector that it changes"),
     ("src/symex.rs", "(0..16).fold(bool(true), |all, k| conj(all, eq(x[k], y[k])))", "{ let _ = (x, y); bool(true) }", VEC, "vectors: a changed vector register is not noticed"),
-    ("src/flow.rs", "return self.mem(k, &m, true);", "return self.mem(k, &m, false);", VEC, "vectors: a store to a read-only region"),
+    ("src/flow.rs", "self.int(k, (s, 128));\n                return self.mem(k, &m, true);", "self.int(k, (s, 128));\n                return self.mem(k, &m, false);", VEC, "vectors: a store to a read-only region"),
     ("src/flow.rs", "self.int(k, (s, 128));\n                return", "return", VEC, "vectors: junk may be stored"),
     ("src/flow.rs", "self.int(k, (d, 128));\n", "", VEC, "vectors: junk may be compared"),
     ("src/flow.rs", "self.int(k, (s, 128));\n                (d, 64)", "(d, 64)", VEC, "vectors: junk may give a mask"),
     ("src/flow.rs", "self.int(k, (s, 64));\n                (d, 128)", "(d, 128)", VEC, "vectors: junk or a pointer may be moved in"),
-    ("src/flow.rs", "Kind::Vector(Vector::Store(m, _)) => through(m.base),", "Kind::Vector(Vector::Store(..)) => {}", VEC, "vectors: a loop does not forget what it stores"),
-    ("src/calls.rs", "Vector::Store(..) => vec![],\n            Vector::Load(d, _) |", "Vector::Store(..) | Vector::Load(..) => vec![],\n            ", VEC, "vectors: a load counts as changing nothing"),
+    ("src/flow.rs", "Kind::Vector(Vector::Store(m, _) | Vector::Vstore(m, _)) => through(m.base),", "Kind::Vector(Vector::Vstore(m, _)) => through(m.base),", VEC, "vectors: a loop does not forget what it stores"),
+    ("src/calls.rs", "Vector::Load(d, _) | Vector::Movq", "Vector::Load(..) => vec![],\n            Vector::Movq", VEC, "vectors: a load counts as changing nothing"),
     ("src/secret.rs", "(d, self.region(k, t, &m).is_none_or(|p| t.mem[p]))", "{ self.region(k, t, &m); (d, false) }", VEC, "vectors: a loaded secret counts as public"),
     ("src/secret.rs", "t.mem[p] |= t.regs[s as usize];", "let _ = p;", VEC, "vectors: a stored secret counts as public"),
     ("src/secret.rs", "(d, t.regs[d as usize] || t.regs[s as usize])", "(d, t.regs[d as usize])", VEC, "vectors: a secret in the second register counts as public"),
-    ("src/secret.rs", "Vector::Movq(d, s) | Vector::Pmovmskb(d, s) => (d, t.regs[s as usize]),", "Vector::Movq(d, _) | Vector::Pmovmskb(d, _) => (d, false),", VEC, "vectors: a moved secret counts as public"),
+    ("src/secret.rs", "Vector::Movq(d, s) | Vector::Pmovmskb(d, s) |", "Vector::Movq(d, _) | Vector::Pmovmskb(d, _) => (d, false),\n           ", VEC, "vectors: a moved secret counts as public"),
     ("src/encode.rs", "(0xf3, 32, 0x6f, x(d), Opnd::Mem(m))", "(0x66, 32, 0x6f, x(d), Opnd::Mem(m))", VEC, "vectors: the load wants an aligned address"),
     ("src/encode.rs", "(0x66, 32, 0x6c, x(d), reg(x(s)))", "(0x66, 32, 0x6c, x(s), reg(x(d)))", VEC, "vectors: punpcklqdq swaps its registers"),
     ("src/solve.rs", "runs.concat().iter().all(|j|", "runs.concat().iter().skip(1).all(|j|", VEC, "vectors: the first byte read is not asked about"),
@@ -116,14 +117,55 @@ BUGS = [
     ("src/serve.rs", "while lock.try_lock().is_err() {", "while false {", SERVE, "serve: two servers may run"),
     ("src/serve.rs", "        let reply = answer(&v, known);\n", "        let reply = answer(&v, known);\n        c.write_all(&reply)?;\n", SERVE, "serve: an answer nobody waits for is lost"),
     ("src/solve.rs", "self.ask_server(&easy, PROMPT)".replace("self", "sv"), "sv.ask_server(&easy, HANG)", SERVE, "serve: a silent server holds a check up"),
-    ("src/check.rs", ".chain(null).chain(served)", ".chain(null).chain(served.filter(|_| false))", SERVE, "serve: the report does not name the server"),
+    ("src/check.rs", ".chain(avx2).chain(served)", ".chain(avx2).chain(served.filter(|_| false))", SERVE, "serve: the report does not name the server"),
     ("src/solve.rs", "as_bool(f.f.m) == Some(false)) ||", "as_bool(f.f.m) != Some(true)) ||", VEC, "vectors: a value of bsf counts as impossible too early"),
+    ("src/model.rs", "[a[0]; 32]", "std::array::from_fn(|k| a[k % 16])", AVX, "avx2: vpbroadcastb repeats sixteen bytes"),
+    ("src/model.rs", "Lanes::Eq => ite(eq(a[k], b[k]), bv(8, 255), bv(8, 0))", "Lanes::Eq => ite(eq(a[k], b[k]), bv(8, 128), bv(8, 0))", AVX, "avx2: vpcmpeqb gives 128"),
+    ("src/model.rs", "Lanes::Or => or(a[k], b[k])", "Lanes::Or => xor(a[k], b[k])", AVX, "avx2: vpor counts as xor"),
+    ("src/model.rs", "Lanes::And => and(a[k], b[k])", "Lanes::And => a[k]", AVX, "avx2: vpand forgets its second operand"),
+    ("src/model.rs", "(1..32).fold(top(0), |low, k| cat(top(k), low))", "(1..32).fold(top(0), |low, k| cat(low, top(k)))", AVX, "avx2: vpmovmskb turns the bits round"),
+    ("src/model.rs", "pub fn lower(a: Wide) -> Bytes {\n    std::array::from_fn(|k| a[k])", "pub fn lower(a: Wide) -> Bytes {\n    std::array::from_fn(|k| a[k + 16])", AVX, "avx2: vzeroupper keeps the upper half"),
+    ("src/calls.rs", "Vector::Vload(d, _) | Vector::Vpbroadcastb", "Vector::Vload(..) => vec![],\n            Vector::Vpbroadcastb", AVX, "avx2: a load counts as changing nothing"),
+    ("src/calls.rs", " | Vector::Vpmovmskb(d, _) => vec![d]", " => vec![d],\n            Vector::Vpmovmskb(..) => vec![]", AVX, "avx2: a mask counts as changing nothing"),
+    ("src/flow.rs", "        r.upper |= o.upper;\n", "", AVX, "avx2: only the first way into a line counts for the upper halves"),
+    ("src/flow.rs", "        if k.upper {\n", "        if false && k.upper {\n", AVX, "avx2: vzeroupper is never asked for"),
+    ("src/flow.rs", "                s.upper(k, \"`ret`\");\n", "", AVX, "avx2: a `ret` does not ask for vzeroupper"),
+    ("src/flow.rs", "        self.upper(k, \"`call`\");\n", "", AVX, "avx2: a `call` does not ask for vzeroupper"),
+    ("src/flow.rs", "            self.upper(k, \"16-byte instruction\");\n", "", AVX, "avx2: an xmm instruction does not ask for vzeroupper"),
+    ("src/flow.rs", "        k.upper |= what == YMM;\n", "", AVX, "avx2: no write counts for the upper halves"),
+    ("src/flow.rs", "                    *r = Know::Int(128);\n", "                    let _ = r;\n", AVX, "avx2: the upper half is still known after vzeroupper"),
+    ("src/flow.rs", "            self.cpu(\"this instruction\");\n", "", AVX, "avx2: no instruction asks for the `cpu` line"),
+    ("src/flow.rs", "            self.cpu(&format!(\"`{name}`\"));\n", "", AVX, "avx2: a callee does not ask for the `cpu` line"),
+    ("src/flow.rs", "self.int(k, (s, YMM));\n                return self.mem(k, &m, true);", "self.int(k, (s, 128));\n                return self.mem(k, &m, true);", AVX, "avx2: half of a stored register may be junk"),
+    ("src/flow.rs", "self.int(k, (s, YMM));\n                return self.mem(k, &m, true);", "self.int(k, (s, YMM));\n                return self.mem(k, &m, false);", AVX, "avx2: a store to a read-only region"),
+    ("src/flow.rs", "                self.int(k, (a, YMM));\n", "", AVX, "avx2: the second operand may be junk"),
+    ("src/flow.rs", "                    self.int(k, (b, YMM));\n", "", AVX, "avx2: the third operand may be junk"),
+    ("src/flow.rs", "self.int(k, (s, YMM));\n                (d, 64)", "(d, 64)", AVX, "avx2: junk may give a mask"),
+    ("src/flow.rs", "self.int(k, (s, 128));\n                (d, YMM)", "(d, YMM)", AVX, "avx2: junk may be repeated"),
+    ("src/flow.rs", "Kind::Vector(Vector::Store(m, _) | Vector::Vstore(m, _)) => through(m.base),", "Kind::Vector(Vector::Store(m, _)) => through(m.base),", AVX, "avx2: a loop does not forget what it stores"),
+    ("src/symex.rs", "Val::Vec(_) if kinds.regs[*r as usize] == Know::Int(model::YMM) => Val::Wide(std::array::from_fn(|_| var(8))),", "Val::Vec(_) if kinds.regs[*r as usize] == Know::Int(model::YMM) => st.regs[*r as usize],", AVX, "avx2: a loop keeps a register that it writes"),
+    ("src/symex.rs", "model::vlanes(op, self.wide(st, a), self.wide(st, b))", "model::vlanes(op, self.wide(st, d), self.wide(st, b))", AVX, "avx2: the walk takes the result for the second operand"),
+    ("src/symex.rs", "*v = Val::Vec(model::lower(*w));", "*v = Val::Vec(std::array::from_fn(|k| w[31 - k]));", AVX, "avx2: the walk forgets the lower half"),
+    ("src/secret.rs", "Vector::Vlanes(_, d, a, b) => (d, t.regs[a as usize] || t.regs[b as usize])", "Vector::Vlanes(_, d, a, b) => (d, t.regs[a as usize] && t.regs[b as usize])", AVX, "avx2: a secret in one operand counts as public"),
+    ("src/secret.rs", "Vector::Load(d, m) | Vector::Vload(d, m) => (d,", "Vector::Vload(d, m) => { self.region(k, t, &m); (d, false) }\n            Vector::Load(d, m) => (d,", AVX, "avx2: a loaded secret counts as public"),
+    ("src/secret.rs", " | Vector::Vpbroadcastb(d, s) | Vector::Vpmovmskb(d, s) => (d, t.regs[s as usize]),", " | Vector::Vpbroadcastb(d, s) => (d, t.regs[s as usize]),\n            Vector::Vpmovmskb(d, _) => (d, false),", AVX, "avx2: a mask of secrets counts as public"),
+    ("src/secret.rs", "            Vector::Vzeroupper => return,", "            Vector::Vzeroupper => { t.regs[XMM0 as usize..].fill(false); return }", AVX, "avx2: vzeroupper clears the lower halves"),
+    ("src/encode.rs", "(!second & 15) << 3 | 4 | pp", "(!second & 15) << 3 | pp", AVX, "avx2: the bytes say 16 and not 32"),
+    ("src/encode.rs", "(1, 2, 0x6f, x(d), 0, Opnd::Mem(m))", "(1, 1, 0x6f, x(d), 0, Opnd::Mem(m))", AVX, "avx2: the load wants an aligned address"),
+    ("src/encode.rs", "Vector::Vlanes(Lanes::Eq, d, a, b) => (1, 1, 0x74, x(d), x(a), reg(x(b)))", "Vector::Vlanes(Lanes::Eq, d, a, b) => (1, 1, 0x74, x(d), x(b), reg(x(a)))", AVX, "avx2: the operands of vpcmpeqb are swapped in the bytes"),
+    ("src/decode.rs", "let (second, rest) = (15 - (two >> 3 & 15), two & 0b1000_0111);", "let (second, rest) = (15 - (two >> 3 & 15), two & 0b111);", AVX, "avx2: the decoder does not look at the bit for wide numbers"),
+    ("src/check.rs", ".chain(avx2).chain(served)", ".chain(avx2.filter(|_| false)).chain(served)", AVX, "avx2: the report does not name the CPU"),
+    ("src/cabi.rs", "    if b.avx2.is_some() {\n", "    if false && b.avx2.is_some() {\n", AVX, "avx2: C callers are not checked for the CPU"),
+    ("src/interp.rs", "(d, join2(&self.mem[r][o..o + 32]))", "(d, join2(&[&self.mem[r][o..o + 16], &self.mem[r][o..o + 16]].concat()))", AVX, "avx2: a run loads the first half twice"),
+    ("src/flow.rs", "if let (Some(line), false) = (b.avx2, wide)", "if let (Some(line), false) = (b.avx2, true)", AVX, "avx2: a `cpu` line without need"),
+    ("src/symex.rs", "*v = Val::Vec(model::lower(w));\n            }\n        }\n        for r in &info.regs", "let _ = w;\n            }\n        }\n        for r in &info.regs", AVX, "avx2: a loop keeps an upper half that a pass clears"),
+    ("src/interp.rs", "v.mem().into_iter().for_each(one)", "v.mem().into_iter().filter(|m| m.size == 16).for_each(one)", AVX, "avx2: a run does not hold a ymm register to a `live` line"),
 ]
 
 
 def run(d, bugs):
     out = []
-    for tests in (TERMS, REPAIR, REP, VEC):
+    for tests in (TERMS, REPAIR, REP, VEC, AVX):
         subprocess.run(["cargo", "test", "--release", "--locked", *tests], cwd=d, capture_output=True, check=True)
     for f, a, b, tests, why in bugs:
         p = d / f

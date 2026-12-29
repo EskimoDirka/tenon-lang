@@ -17,7 +17,7 @@ These are not equal: Tenon proves the whole contract, the others prove less or n
 
 | File | Use |
 |---|---|
-| `tasks.py` | The 24 tasks, each with a Python model that defines the right answer. `HARDER` lists the four of the second pilot, `FULL` the eight of the full comparison |
+| `tasks.py` | The 38 tasks, each with a Python model that defines the right answer. `HARDER` lists the four of the second pilot, `FULL` the eight of the full comparison, `WIDTH16` and `WIDTH32` those with vector instructions (D111) |
 | `ZERO.md` | Our short guide to Zero, as Tenon has `REFERENCE.md`. Every rule in it was tried on Zero's checker |
 | `ZERO_PROOF.md` | The same for Zero's prover |
 | `zero-exprs.ts` | Reads the statements with Zero's own parser |

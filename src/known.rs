@@ -144,6 +144,11 @@ fn way(e: &Entry, known: &crate::flow::Kinds, st: &State, tx: &mut Text) -> J {
     let mut value = |v: &Val, k: Know| match (v, k) {
         (_, Know::Int(0)) => "unknown".to_string(),
         (Val::Vec(b), _) if b.iter().all(|x| *x == b[0]) => format!("16 bytes {}", tx.go(b[0]).0),
+        (Val::Wide(b), Know::Int(crate::model::YMM)) if b.iter().all(|x| *x == b[0]) => format!("32 bytes {}", tx.go(b[0]).0),
+        (Val::Wide(b), k) => {
+            let n = if k == Know::Int(crate::model::YMM) { 32 } else { 16 };
+            format!("bytes {}", b[..n].iter().map(|x| tx.go(*x).0).collect::<Vec<_>>().join(", "))
+        }
         (Val::Vec(b), _) => format!("bytes {}", b.iter().map(|x| tx.go(*x).0).collect::<Vec<_>>().join(", ")),
         (Val::Int(x), Know::Int(w)) => tx.go(ext(w.min(64) - 1, 0, *x)).0,
         (Val::Int(x), _) => tx.go(*x).0,
@@ -236,11 +241,12 @@ pub fn trace(b: &Block, flow: &Flow, input: &Input) -> (bool, Vec<(&'static str,
     let value = |v: &V| match v {
         V::Int(n) => J::Num(*n),
         V::Vec(n) => hex(&n.to_le_bytes()),
+        V::Wide(a, b) => hex(&[a.to_le_bytes(), b.to_le_bytes()].concat()),
         V::Ptr(r, 0) => s(format!("&{}", rs[*r].name)),
         V::Ptr(r, o) => s(format!("&{} + {}", rs[*r].name, num(*o))),
     };
     let show = |x: &Step| {
-        let mut set: Vec<(String, J)> = x.regs.iter().map(|(r, v)| (reg_name((*r, 64)), value(v))).collect();
+        let mut set: Vec<(String, J)> = x.regs.iter().map(|(r, v)| (reg_name((*r, if let V::Wide(..) = v { crate::model::YMM } else { 64 })), value(v))).collect();
         set.extend(x.flags.iter().map(|f| ("flags".to_string(), s(flags_text(f)))));
         set.extend(x.mem.iter().map(|(r, at, m)| (format!("{} byte {at}", rs[*r].name), hex(m))));
         obj(vec![("line", J::Num(x.line as u64)), ("text", s(&x.text)), ("set", J::Obj(set))])

@@ -195,15 +195,18 @@ impl Walk<'_> {
     }
     fn vector(&mut self, k: &Kinds, t: &mut Taint, v: &Vector) {
         let (to, hot) = match *v {
-            Vector::Load(d, m) => (d, self.region(k, t, &m).is_none_or(|p| t.mem[p])),
-            Vector::Store(m, s) => {
+            Vector::Load(d, m) | Vector::Vload(d, m) => (d, self.region(k, t, &m).is_none_or(|p| t.mem[p])),
+            Vector::Store(m, s) | Vector::Vstore(m, s) => {
                 if let Some(p) = self.region(k, t, &m) {
                     t.mem[p] |= t.regs[s as usize];
                 }
                 return;
             }
-            Vector::Movq(d, s) | Vector::Pmovmskb(d, s) => (d, t.regs[s as usize]),
+            Vector::Movq(d, s) | Vector::Pmovmskb(d, s) | Vector::Vpbroadcastb(d, s) | Vector::Vpmovmskb(d, s) => (d, t.regs[s as usize]),
             Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) => (d, t.regs[d as usize] || t.regs[s as usize]),
+            Vector::Vlanes(_, d, a, b) => (d, t.regs[a as usize] || t.regs[b as usize]),
+            // The lower halves stay as they are. A `ret` comes only after this, so no upper half keeps a secret.
+            Vector::Vzeroupper => return,
         };
         t.regs[to as usize] = hot;
         t.old[to as usize] = false;

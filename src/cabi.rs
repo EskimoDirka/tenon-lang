@@ -95,7 +95,8 @@ pub fn header(blocks: &[Block]) -> String {
          that are mapped, as long as the header says, and not changed by anyone else during\n   \
          the call. A `&mut` region overlaps no other region. A `ptr` argument is NULL or leads to\n   \
          the start of an element of its region. An element of a region with a `live` line is\n   \
-         touched only while that line is true.\n\n   \
+         touched only while that line is true. A block with `cpu avx2` runs only on CPUs that have\n   \
+         AVX2.\n\n   \
          With `#define TENON_CHECK` before this header, each call from C first checks what C can\n   \
          see of this, and stops the program with the line that does not hold. */\n\
          #pragma once\n#include <stdint.h>\n#if defined(TENON_CHECK) && !defined(TENON_FAIL)\n\
@@ -204,6 +205,9 @@ fn checked(b: &Block) -> String {
     // First and last byte, as numbers: C may not compare pointers into different objects.
     let start = |k: usize| format!("(uint64_t)(uintptr_t){}", c_name(&rs[k].name));
     let bytes = |k: usize| format!("{} * {}", len(&rs[k].len), rs[k].elem);
+    if b.avx2.is_some() {
+        need("__builtin_cpu_supports(\"avx2\")".into(), "cpu avx2");
+    }
     for (k, r) in rs.iter().enumerate() {
         let (n, most) = (len(&r.len), (1u64 << 56) / r.elem as u64);
         need(format!("{n} == 0 || ({0} && {n} <= UINT64_C({most}) && {1} <= UINT64_MAX - {2})", c_name(&r.name), start(k), bytes(k)), &format!("{} is a region of this length", r.name));
