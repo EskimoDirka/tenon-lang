@@ -685,7 +685,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 ## D72. The agent test for `rep movsb` and `rep stosb` (written before its runs)
 
 - **Why:** Ron's rule for speed features (D60). Ron set 1.8 million tokens for it on 2026-12-29, and chose this size over the 64 runs of D63.
-- **Runs:** the eight tasks of `FULL`, with the reference and checker of `main` (7ca57dc) and with those of D71, once each with `claude-opus-5-6` and `claude-haiku-5-5`: 32 runs, by `bench/desk.py`. No task asks for a block copy or fill, so this measures harm and not use.
+- **Runs:** the eight tasks of `FULL`, with the reference and checker of `main` after pull request 18 and with those of D71, once each with `claude-opus-5-6` and `claude-haiku-5-5`: 32 runs, by `bench/desk.py`. No task asks for a block copy or fill, so this measures harm and not use.
 - **Passes if** the new version has no more failed runs than the old one, no accepted run is wrong, and for neither model the 95 % interval of the token ratio (`ratio.py`) lies wholly above 1. **If it has more failures** the instructions wait, and Ron hears why.
 - **What so few runs cannot show:** a small rise in tokens. A run is repeated only if the session broke it, and then that is written here.
 - **Result, 2026-12-29 (tested): passed.** All 32 runs right, no accepted run wrong, none repeated. Tokens new/old: 1.01 (0.998 to 1.02) opus, 1.07 (0.96 to 1.20) haiku. 1,764,489 tokens used.
@@ -721,7 +721,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 ## D76. The agent test for vector instructions (written before its runs)
 
 - **Why:** Ron's rule for speed features (D60). Ron set 3.5 million tokens for it on 2026-12-29.
-- **Runs:** the eight tasks of `FULL`, with the reference and checker of `main` (f30a61e) and with those of D75, twice each with `claude-opus-5-6` and `claude-haiku-5-5`: 64 runs, by `bench/desk.py`. No task asks for a vector, so this measures harm and not use.
+- **Runs:** the eight tasks of `FULL`, with the reference and checker of `main` after pull request 20 and with those of D75, twice each with `claude-opus-5-6` and `claude-haiku-5-5`: 64 runs, by `bench/desk.py`. No task asks for a vector, so this measures harm and not use.
 - **Passes if** the new version has at most one failed run more than the old one, no accepted run is wrong, and for both models the tokens grow by less than 10 % with a 95 % interval that stays below 25 % (`ratio.py`). **Otherwise** vectors wait, and Ron hears why.
 - **Order:** the first run of every task, model and version, then the second. The runs stop before 3.5 million tokens, and then what is missing is written here. A run is repeated only if the session broke it.
 - **Also looked at,** because of D72: how often haiku is right at the first attempt. It is reported, and has no limit.
@@ -846,3 +846,10 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Tried and dropped:** also leaving out the whole claim when the byte ran out of steps. 43 s instead of 51 s in that one case, no gain in another, and it could hide an example.
 - **Result** (tested, four cores): 206 s became 46 s. Two other wrong versions still take 48 and 14 s. 20 randomly changed programs whose check takes over 1.5 s give the same report as before, 5 of them with repairs.
 - **Also:** a bare solver name now leads to the first file in `PATH` that this user may run, and a name that leads to none is refused, also when `PATH` is not set (found by the reviews of D83).
+
+## D86. A public repository with a cleaned history
+
+- **What:** Tenon goes public under the MIT and Apache 2.0 licenses, in a new repository, `tenon-lang`. Decided by Ron on 2026-12-29.
+- **Options:** (a) make this repository public; (b) rewrite its history first; (c) copy `main` with a cleaned history into a new one. (c), chosen by Ron: 28 merge commits carried a private email address, and GitHub keeps old pull requests as they were, so (b) would not remove it everywhere.
+- **What differs:** the author address of those merges, and links to private conversations in commit messages. All files are the same in every commit. So signatures and fingerprints, which cover files, stay valid, but commits have other names. Pull request numbers from before the move belong to the old repository.
+- **`tools/check-commits.py` named its first commit by a short name,** which does not exist in the copy. Options: a tag with that name, or both full names in the script. The second: a tag with the short name on the newest commit made the old script check 0 commits instead of 155 (tested), so whoever can push a tag could switch the rule off. Git never takes a full name for a tag. Where neither commit exists, every commit is checked. Test: `tests/check-commits.sh`.

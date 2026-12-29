@@ -7,8 +7,10 @@ usage: check-commits.py BASE [HEAD]     checks every commit in BASE..HEAD
 import subprocess
 import sys
 
-# The rule starts after this commit; milestone 1 was built before it was enforced.
-START = "edfb025"
+# The rule starts after this commit; milestone 1 was built before it was enforced. The second name
+# is the same commit in the public repository, whose history leaves out private details. The names
+# are full, so that no branch or tag can stand for them. Where neither exists, nothing is exempt.
+START = ("edfb0257cd4749188ec6989e21e431e74e1aa08a", "713dc2a4ce74172db730259fbea3991679433b64")
 PROGRAMS = (".tn", ".tn.log")
 # The same as in check-trust.py. Every `tenon.trust` is trusted too: it says whose approvals count.
 HARMLESS = ("bench/", "evidence/", "samples/", "tests/", "programs/", ".gitignore")
@@ -47,7 +49,8 @@ def problems(commit):
 def main():
     base, head = sys.argv[1], (sys.argv[2:] or ["HEAD"])[0]
     bad = 0
-    commits = git("rev-list", "--reverse", head, "--not", base, START).split()
+    start = [s for s in START if git("rev-parse", "--verify", "--quiet", f"{s}^{{commit}}", ok=False)]
+    commits = git("rev-list", "--reverse", head, "--not", base, *start).split()
     for c in commits:
         for p in problems(c):
             bad += 1

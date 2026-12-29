@@ -20,6 +20,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | C callers are not checked: a wrong length or a `need` that does not hold is up to them (D49) | Accepted: the header repeats the contract as a comment |
 | Term rewriting is tested on random terms, not proven (D18) | 7 |
 | The encoder is tested, not proven (D9) | 7 |
+| `tools/check-commits.py` can be made to skip commits by a replace ref or a graft file in the local repository; the reviewer of D86 found it. `tools/check-trust.py` calls git in the same way and was not tried. A clone does not bring either along (tested), so we do not expect it in CI | With the next change of these scripts: run git with `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null` |
 | The commit rule does not see programs inside SPEC.md or tests (D30) | Accepted: they are examples, and nothing depends on them |
 
 ## Limits what Tenon can do
