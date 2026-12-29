@@ -385,15 +385,11 @@ loop @wide
   add rax, 16
   cmp rax, r8
   jbe @wide
+  mov rcx, rax
+  sub rcx, 16
   mov rax, r8
-  movdqu xmm0, xmmword [rdi + rax]
-  movdqu xmm1, xmmword [rdi + rax + 1]
-  pcmpeqb xmm0, xmm2
-  pcmpeqb xmm1, xmm3
-  pmovmskb ecx, xmm0
-  pmovmskb edx, xmm1
-  and ecx, edx
-  jne @found
+  cmp rcx, r8
+  jb @wide
   mov rax, -1
   ret
 @found:
