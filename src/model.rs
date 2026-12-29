@@ -9,8 +9,11 @@ pub const REGS: [&str; 16] = [
     "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
 pub const RAX: u8 = 0;
+pub const RCX: u8 = 1;
 pub const RDX: u8 = 2;
 pub const RSP: u8 = 4;
+pub const RSI: u8 = 6;
+pub const RDI: u8 = 7;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Op {

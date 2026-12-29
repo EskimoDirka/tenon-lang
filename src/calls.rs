@@ -90,6 +90,11 @@ pub fn regs_written(k: &Kind, callees: &Callees) -> Vec<u8> {
         Kind::Ins(x) if x.op == crate::model::Op::Mul => vec![crate::model::RAX, crate::model::RDX],
         Kind::Ins(Ins { op, dst: Opnd::Reg((r, _)), .. }) if op.writes_dst() => vec![*r],
         Kind::Pop(r) => vec![*r],
+        Kind::Rep { copy } => {
+            let mut r = vec![crate::model::RCX, crate::model::RDI];
+            r.extend(copy.then_some(crate::model::RSI));
+            r
+        }
         Kind::Call(n) => {
             let c = &callees[n].b;
             c.clobber.iter().copied().chain(c.outs.iter().map(|o| o.reg.0)).collect()

@@ -8,7 +8,7 @@
 use crate::calls::Callees;
 use crate::contract::Region;
 use crate::flow::{target, Kinds, Know};
-use crate::model::{Op, ALL_FLAGS, RAX, RDX};
+use crate::model::{Op, ALL_FLAGS, RAX, RCX, RDI, RDX, RSI};
 use crate::syntax::*;
 use crate::Diag;
 
@@ -118,12 +118,26 @@ impl Walk<'_> {
         written.into_iter().for_each(|p| t.mem[p] |= any);
         t.flags = any;
     }
+    /// How many bytes, and where, shows in the time. The bytes themselves do not.
+    fn rep(&mut self, k: &Kinds, t: &mut Taint, copy: bool) {
+        let at = |base| Mem { size: 1, base, index: None, disp: 0 };
+        if t.regs[RCX as usize] {
+            self.bad("the number of bytes in rcx depends on a secret".into());
+        }
+        let to = self.region(k, t, &at(RDI));
+        let hot = if copy { self.region(k, t, &at(RSI)).is_none_or(|p| t.mem[p]) } else { t.regs[RAX as usize] };
+        if let Some(p) = to {
+            t.mem[p] |= hot;
+        }
+        t.regs[RCX as usize] = false;
+    }
     fn item(&mut self, k: &Kinds, t: &mut Taint, i: &Kind) {
         match i {
             Kind::Ins(x) => self.ins(k, t, x),
             Kind::Call(n) => self.call(k, t, n),
             Kind::Push(r) => t.stack.push(t.regs[*r as usize]),
             Kind::Pop(r) => t.regs[*r as usize] = t.stack.pop().unwrap_or(true),
+            Kind::Rep { copy } => self.rep(k, t, *copy),
             Kind::Jcc(..) if t.flags => self.bad("this jump depends on a secret".into()),
             Kind::Label(_) | Kind::Loop { .. } | Kind::Jcc(..) | Kind::Jmp(_) | Kind::Ret => {}
         }
