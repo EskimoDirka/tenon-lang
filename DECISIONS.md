@@ -539,6 +539,15 @@ Ron asked for Blood's focused compilation: redo only what an edit touched.
 - **What changed:** a run that kept all `inv` and `dec` lines is not repeated without them; runs and changed programs are tried in fixed pieces on all cores and put together in order; elements of a sequence are computed once for each input.
 - **Result** (tested, four cores): `crc32` 0.7 to 0.8 s, `parse_u64` 0.6 s, `mod_add256` 0.6 to 0.7 s for a whole check.
 
+## D56. The first three real routines
+
+- **Choice:** `parse_u64`, `mod_add256` and `crc32`, in `programs/` with signed logs. They cover the first uses (parsers, crypto), and each needs something that contracts could not say before: a choice, wide numbers, a sequence.
+- **Parsing, options for text that does not fit:** (a) an error; (b) stop at the first digit that would overflow and return how many were taken. (b): one result for every input, and the caller sees the reason by looking at the next byte.
+- **CRC, options:** (a) a table of 256 entries; (b) bit by bit. (b), because a table would have to be a region that the caller fills. It is slow, and we claim no speed.
+- **`mod_add256` uses `cmov`**, so the time does not depend on `a` and `b`, with the assumption of D54.
+- **Contracts** say what, not how: a challenger's program with a different order of work passed, wrong ones did not.
+- **Writing into a ring buffer** is proven in one form of its contract (`tests/programs/ring_write.tn`): the two ends of the buffer in separate lines, each by index into the buffer, and loops that end on `jne`. Eight other forms ran out of budget, so this is luck as much as method.
+
 ## D60. The speed goal: match or beat Rust on small, critical routines
 
 - **Decided by Ron** on 2026-12-29. The order of priorities stays, so speed never weakens soundness, control, agent success or fast feedback. **His rule:** a speed feature goes in only if tests show that it does not make everyday Tenon harder for agents to write.

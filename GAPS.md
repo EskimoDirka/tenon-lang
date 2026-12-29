@@ -30,7 +30,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A callee's `forall` may not be used at a place the caller needs, mostly when they see the bytes in different sizes (D35). A correct program is then refused | 5, if real routines hit it |
 | Nothing is proved about all elements of a sequence by induction, nor about elements more than 8 steps apart (D53) | Accepted: state it as an `inv` |
 | Contracts cannot say "some element", and have no `<<`, division, remainder or wide products (D53). So "the buffers differ" and 256-bit multiplication cannot be specified | When a routine needs one |
-| A block write into a ring buffer that wraps around was not proven in six formulations; the solver ran out of its budget. Reading is proven (D52), but 7 of 30 submissions of D45 still run out | 5: try writing again with D52, on a real routine |
+| Some reads from a ring buffer still run out of budget (7 of 30 submissions of D45), and writing is proven only in one form of the contract, after eight others failed (D56). The proof takes 12 s | 6: find out which forms the solver handles, and say so in REFERENCE.md |
 | A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
 | A move between overlapping ranges was not proven: the solver ran out of its budget in every form, also with one direction only | 5 |
 | A result returned through memory (`at[0]`, `size[0]`) beside a changed buffer was not shown to allow one result | 5: until then, return results in registers |
@@ -56,12 +56,11 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
 | Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 5: the ring buffer and end-index gaps above, which caused most of the refusals |
 | Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 5, if tokens are compared again: exact counts with `bench/run.py` |
-| The tasks leave out what Tenon cannot specify, such as checksums, which favours Tenon (D42, D45) | 5: the checksum routine decides what contracts must be able to say |
 | Every benchmark counted tokens as one total per agent, without input, output or price | 5, if tokens are compared again: use `bench/run.py` where the command line can sign in |
 | Planted wrong contracts were short, and we chose the faults | 5: longer contracts, faults chosen by another agent |
 | Benchmark agents had a shell and the session's tools. Commands were recorded, not blocked (D41, D45) | 5, if agents are measured again: `bench/run.py` gives an agent only the benchmark tools |
 | Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 5: the real routines call each other |
-| Speed was measured on small blocks on one machine (D10, D31) | 5: under 1 second on real routines |
+| A wrong edit of `parse_u64` is answered after 6 to 11 s, mostly spent on looking for repairs (`evidence/milestone5/`). Speed was measured on one machine | 5: a faster search is written and waits for review. Then 2 s |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
 | Zero's prover was tried by agents once per task and model, with a guide by us; we could not prove two of the tasks either (D46) | Accepted for the decision on Zero. Repeat when Zero's prover leaves its experimental state |
 | Tenon's and Zero's references in the full comparison were both written by us, after the pilots showed how much their length matters (D43, D45) | Accepted: both got the same care, and both are in the repository |
@@ -79,6 +78,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Code could not be called from C | `build` (D49). Tests: `c_calls_proven_code`, `what_c_can_call` |
 | A region of 2^64 - 1 bytes counted as possible, so an end index beside `MAX` was refused (D45) | D50. Tests: `regions_have_a_real_size`, `calls_keep_the_limit` |
 | A `forall` up to `MAX` was refused with `E-INTERNAL` (D47) | D50. Test: `long_ranges_are_skipped_not_undefined` |
+| Contracts could not describe checksums, so the benchmark left them out, which favoured Tenon (D42, D45) | `seq` (D53), `programs/crc32.tn`. A new comparison would have to include one |
+| Writing into a ring buffer was never proven (D45) | D56. Test: `writing_a_ring_buffer_is_proven` |
+| `programs/` held no real program (D48) | Three routines, proven by both solvers and called from C (`evidence/milestone5/`) |
 | Copying out of a ring buffer was refused with `E-UNKNOWN` (D45) | D52. Test: `reading_a_ring_buffer_is_proven` |
 | A lost issuer key would have meant starting all logs again (D33) | D51. Test: `a_lost_issuer_can_be_replaced` |
 | `tenon.trust` could be replaced together with a log, and a program could be merged without a log (D27, D33) | `tools/check-trust.py` in CI (D51). Test: `tests/check-trust.sh` |
