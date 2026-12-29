@@ -1,0 +1,140 @@
+block find_byte
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber rcx, r8, r9, xmm0, xmm1, xmm2, flags
+  stack 0
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  xor eax, eax
+  mov r8, rsi
+  sub r8, 32
+  jb @short
+  movzx ecx, dl
+  mov rax, 0x101010101010101
+  imul rcx, rax
+  movq xmm1, rcx
+  punpcklqdq xmm1, xmm1
+  xor eax, eax
+loop @wide
+  inv n >= 32
+  inv rax <= n - 32
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm1
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  jne @found
+  add rax, 32
+  cmp rax, r8
+  jbe @wide
+  mov rax, r8
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm1
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  jne @found
+  mov rax, rsi
+  ret
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+  ret
+@short:
+  test rsi, rsi
+  je @done
+loop @byte
+  inv rax < n
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  cmp byte [rdi + rax], dl
+  je @done
+  add rax, 1
+  cmp rax, rsi
+  jb @byte
+@done:
+  ret
+}
+
+block find_difference
+  in rdi = a: &[u8; n]
+  in rsi = b: &[u8; n]
+  in rdx = n: u64
+  out rax = r: u64
+  clobber rcx, r8, r9, xmm0, xmm1, xmm2, xmm3, flags
+  stack 0
+  give r <= n
+  give forall i in 0..r: a[i] == b[i]
+  give r < n => a[r] != b[r]
+{
+  xor eax, eax
+  mov r8, rdx
+  sub r8, 32
+  jb @short
+loop @wide
+  inv n >= 32
+  inv rax <= n - 32
+  inv forall i in 0..rax: a[i] == b[i]
+  dec n - rax
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm1, xmmword [rsi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  movdqu xmm3, xmmword [rsi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm3
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  xor ecx, -1
+  jne @found
+  add rax, 32
+  cmp rax, r8
+  jbe @wide
+  mov rax, r8
+  movdqu xmm0, xmmword [rdi + rax]
+  movdqu xmm1, xmmword [rsi + rax]
+  movdqu xmm2, xmmword [rdi + rax + 16]
+  movdqu xmm3, xmmword [rsi + rax + 16]
+  pcmpeqb xmm0, xmm1
+  pcmpeqb xmm2, xmm3
+  pmovmskb ecx, xmm0
+  pmovmskb r9d, xmm2
+  shl r9d, 16
+  or ecx, r9d
+  xor ecx, -1
+  jne @found
+  mov rax, rdx
+  ret
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+  ret
+@short:
+  test rdx, rdx
+  je @done
+loop @byte
+  inv rax < n
+  inv forall i in 0..rax: a[i] == b[i]
+  dec n - rax
+  movzx ecx, byte [rdi + rax]
+  cmp cl, byte [rsi + rax]
+  jne @done
+  add rax, 1
+  cmp rax, rdx
+  jb @byte
+@done:
+  ret
+}
