@@ -28,6 +28,8 @@ pub struct Fail {
     pub access: Option<(usize, u64, u8)>,
     /// The broken rule is part of L0.
     pub l0: bool,
+    /// The end of the message about the obligation that this run breaks, if that is certain.
+    pub place: Option<String>,
     /// The rule was broken inside this block, called from `line`. The code is then empty.
     pub callee: Option<(String, Box<Fail>)>,
 }
@@ -46,6 +48,8 @@ pub struct Done {
     pub regs: [V; 16],
     pub outs: Vec<(String, u64)>,
     pub mem: Vec<Vec<u8>>,
+    /// Some contract line was too long to try, here or in a callee, so this run is not a passed test.
+    pub skipped: bool,
 }
 
 pub struct Rng(pub u64);
@@ -73,7 +77,7 @@ fn byte_len(r: &Region, ints: &[(String, u64)]) -> Option<usize> {
 pub fn allowed(b: &Block, rs: &[Region], i: &Input) -> Option<()> {
     let ints = |n: &str| i.ints.iter().find(|x| x.0 == n).map(|x| x.1);
     let w = World { b, regions: rs, ints: &ints, reg: &|_| None, now: &i.mem, entry: &i.mem };
-    b.need.iter().all(|c| w.truth(&c.e) == Some(true)).then_some(())
+    b.need.iter().all(|c| w.truth(&c.e) == Ok(true)).then_some(())
 }
 
 /// Memory for given integers, or none if a region would be too large.
@@ -81,7 +85,17 @@ pub fn fill(rs: &[Region], ints: &[(String, u64)], rng: &mut Rng, style: u64) ->
     rs.iter()
         .map(|r| {
             let n = byte_len(r, ints)?;
-            Some((0..n).map(|_| if style % 2 == 0 { rng.next() % 4 } else { rng.next() % 256 } as u8).collect())
+            let mut m: Vec<u8> = (0..n).map(|_| if style % 2 == 0 { rng.next() % 4 } else { rng.next() % 256 } as u8).collect();
+            // Wide elements are often lengths and positions, so most are small or equal to an input.
+            for e in m.chunks_mut(r.elem as usize).filter(|e| style % 2 == 0 && e.len() > 1) {
+                let v = match rng.next() % 4 {
+                    0 if !ints.is_empty() => ints[rng.next() as usize % ints.len()].1,
+                    3 => continue,
+                    _ => rng.next() % 6,
+                };
+                e.copy_from_slice(&v.to_le_bytes()[..e.len()]);
+            }
+            Some(m)
         })
         .collect()
 }
@@ -222,12 +236,12 @@ fn enter(
     mut trace: Option<&mut Vec<Step>>,
 ) -> Option<Result<Done, Box<Fail>>> {
     let rs = regions(b);
-    let mut m = Machine { regs: start, mem: input.mem.clone(), flags: Flags::default(), stack: vec![] };
+    let mut m = Machine { regs: start, mem: input.mem.clone(), flags: Flags::default(), stack: vec![], skipped: false };
     let mut active: Vec<(usize, u64)> = vec![];
     let mut i = 0;
-    let fail = |m: &Machine, code: &'static str, line, access| {
+    let fail = |m: &Machine, code: &'static str, line, access, place: Option<String>| {
         let l0 = ["E-BOUNDS", "E-CLOBBER"].contains(&code);
-        Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, callee: None })))
+        Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, place, callee: None })))
     };
     while *fuel > 0 {
         *fuel -= 1;
@@ -251,49 +265,55 @@ fn enter(
             },
             Kind::Ins(x) => {
                 if let Err(a) = m.step(x) {
-                    return fail(&m, "E-BOUNDS", line, Some(a));
+                    return fail(&m, "E-BOUNDS", line, Some(a), Some(String::new()));
                 }
             }
             Kind::Loop { .. } if !proofs => m.flags = Flags::default(),
             Kind::Loop { inv, dec, .. } => {
+                let mut skipped = false;
+                let when = if active.iter().any(|a| a.0 == i) { "after a pass through the loop" } else { "when the loop is first reached" };
                 let ints = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
                 let reg = |r: Reg| m.int(r);
                 let w = World { b, regions: &rs, ints: &ints, reg: &reg, now: &m.mem, entry: &input.mem };
                 for c in inv {
                     match w.truth(&c.e) {
-                        Some(true) => {}
-                        Some(false) => return fail(&m, "E-INV", c.line, None),
-                        None => return fail(&m, "C-UNDEF", c.line, None),
+                        Ok(true) => {}
+                        Ok(false) => return fail(&m, "E-INV", c.line, None, Some(when.into())),
+                        Err(NoValue::Undefined) => return fail(&m, "C-UNDEF", c.line, None, None),
+                        Err(NoValue::TooLong) => skipped = true,
                     }
                 }
-                let Some(d) = w.int(&dec.e) else { return fail(&m, "C-UNDEF", dec.line, None) };
+                let Ok(d) = w.int(&dec.e) else { return fail(&m, "C-UNDEF", dec.line, None, None) };
                 match active.iter_mut().find(|a| a.0 == i) {
-                    Some(a) if d >= a.1 => return fail(&m, "E-DEC", dec.line, None),
+                    Some(a) if d >= a.1 => return fail(&m, "E-DEC", dec.line, None, Some(String::new())),
                     Some(a) => a.1 = d,
                     None => active.push((i, d)),
                 }
                 m.flags = Flags::default();
+                m.skipped |= skipped;
             }
             Kind::Ret => {
                 for r in LISTED {
                     let out = b.outs.iter().any(|o| o.reg.0 == r);
                     if !out && !b.clobber.contains(&r) && m.regs[r as usize] != start[r as usize] {
                         let first = b.body.iter().find(|i| regs_written(&i.kind, &flow.callees).contains(&r));
-                        return fail(&m, "E-CLOBBER", first?.line, None);
+                        return fail(&m, "E-CLOBBER", first?.line, None, None);
                     }
                 }
                 let outs: Option<Vec<_>> = b.outs.iter().map(|o| Some((o.name.clone(), m.int(o.reg)?))).collect();
                 let outs = outs?;
                 let ints = |n: &str| input.ints.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
                 let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &m.mem, entry: &input.mem };
+                let mut skipped = m.skipped;
                 for c in &b.give {
                     match w.truth(&c.e) {
-                        Some(true) => {}
-                        Some(false) => return fail(&m, "E-GIVE", c.line, None),
-                        None => return fail(&m, "C-UNDEF", c.line, None),
+                        Ok(true) => {}
+                        Ok(false) => return fail(&m, "E-GIVE", c.line, None, Some(format!(" on line {line}"))),
+                        Err(NoValue::Undefined) => return fail(&m, "C-UNDEF", c.line, None, None),
+                        Err(NoValue::TooLong) => skipped = true,
                     }
                 }
-                return Some(Ok(Done { regs: m.regs, outs, mem: m.mem }));
+                return Some(Ok(Done { regs: m.regs, outs, mem: m.mem, skipped }));
             }
         }
         if let (Some(t), Some((regs, flags, mem))) = (trace.as_mut(), was) {
@@ -330,6 +350,8 @@ pub struct Machine {
     pub mem: Vec<Vec<u8>>,
     pub flags: Flags,
     pub stack: Vec<V>,
+    /// See `Done`.
+    pub skipped: bool,
 }
 type Bad = (usize, u64, u8);
 /// What stands for the bits of an address when code is allowed to hold them but not to use them.
@@ -374,7 +396,7 @@ impl Machine {
     fn call(&mut self, name: &str, flow: &Flow, fuel: &mut usize) -> Option<Result<(), Box<Fail>>> {
         let callee = &flow.callees[name];
         let (c, rs) = (&callee.b, regions(&callee.b));
-        let fail = |l0| Some(Err(Box::new(Fail { code: "E-CALL", line: 0, regs: self.regs, access: None, l0, callee: None })));
+        let fail = |l0| Some(Err(Box::new(Fail { code: "E-CALL", line: 0, regs: self.regs, access: None, l0, place: None, callee: None })));
         let mut ints = vec![];
         let mut at = vec![];
         for x in &c.ins {
@@ -407,11 +429,14 @@ impl Machine {
         }
         let mem: Vec<Vec<u8>> = at.iter().zip(&parts).map(|((p, _), r)| self.mem[*p][r.clone()].to_vec()).collect();
         let input = Input { ints, mem };
+        let mut skipped = false;
         let get = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
         let w = World { b: c, regions: &rs, ints: &get, reg: &|_| None, now: &input.mem, entry: &input.mem };
         for l in &c.need {
-            if w.truth(&l.e) != Some(true) {
-                return fail(!reads_region(c, &l.e));
+            match w.truth(&l.e) {
+                Ok(true) => {}
+                Err(NoValue::TooLong) => skipped = true,
+                _ => return fail(!reads_region(c, &l.e)),
             }
         }
         // The callee sees its own regions, and nothing of our other pointers.
@@ -420,9 +445,9 @@ impl Machine {
         pointers.enumerate().for_each(|(k, x)| start[x.reg.0 as usize] = V::Ptr(k, 0));
         let inner = |f: Box<Fail>| {
             let callee = Some((name.to_string(), f));
-            Some(Err(Box::new(Fail { code: "", line: 0, regs: self.regs, access: None, l0: false, callee })))
+            Some(Err(Box::new(Fail { code: "", line: 0, regs: self.regs, access: None, l0: false, place: None, callee })))
         };
-        let whole = |code| inner(Box::new(Fail { code, line: c.line, regs: self.regs, access: None, l0: false, callee: None }));
+        let whole = |code| inner(Box::new(Fail { code, line: c.line, regs: self.regs, access: None, l0: false, place: None, callee: None }));
         // A body that cannot run, or does not end, is the callee's fault and not ours.
         let Some(its) = &callee.flow else { return whole("E-CALL") };
         let d = match enter(c, its, &input, start, false, fuel, None) {
@@ -430,6 +455,7 @@ impl Machine {
             Some(Err(f)) => return inner(f),
             None => return whole("E-DEC"),
         };
+        self.skipped |= skipped || d.skipped;
         for (k, _) in rs.iter().enumerate().filter(|(_, r)| r.mutable) {
             self.mem[at[k].0][parts[k].clone()].copy_from_slice(&d.mem[k]);
         }

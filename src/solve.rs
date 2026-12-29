@@ -1,10 +1,10 @@
-//! Turns one claim into SMT-LIB text and asks Z3.
+//! Turns one claim into SMT-LIB text and asks Z3, and for `build` also Bitwuzla.
 //!
-//! TRUSTED, with Z3 itself. Only the exact answer `unsat` counts as proof.
+//! TRUSTED, with the solvers themselves. Only the exact answer `unsat` counts as proof.
 use crate::contract::Formula;
 use crate::symex::Fact;
 use crate::term::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -15,6 +15,10 @@ pub const Z3_VERSION: &str = "5.5.0";
 pub const RLIMIT: u64 = 20_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
 const HANG: Duration = Duration::from_secs(60);
+pub const BITWUZLA_VERSION: &str = "0.11.1";
+/// Bitwuzla has no step budget for this kind of question, so it gets limits in
+/// milliseconds and megabytes. They too can only turn an answer into "unknown".
+const SECOND_LIMITS: [&str; 4] = ["--time-limit-per", "30000", "--memory-limit", "4000"];
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Verdict {
@@ -37,6 +41,8 @@ impl Drop for Proc {
 }
 pub struct Solver {
     path: String,
+    /// Bitwuzla, if every answer needs its agreement.
+    second: Option<String>,
     proc: Option<Proc>,
     /// By question and by the values asked for, which an answer carries.
     seen: HashMap<(String, Vec<String>), Verdict>,
@@ -46,32 +52,47 @@ pub struct Solver {
     pub seed: Option<u32>,
 }
 
-fn find_z3() -> String {
-    if let Ok(p) = std::env::var("TENON_Z3") {
+fn find(name: &str, var: &str) -> String {
+    if let Ok(p) = std::env::var(var) {
         return p;
     }
-    let mut spots = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/tools/z3").to_string()];
-    if let Some(d) = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("z3"))) {
+    let mut spots = vec![format!("{}/tools/{name}", env!("CARGO_MANIFEST_DIR"))];
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(name))) {
         spots.insert(0, d.display().to_string());
     }
-    spots.into_iter().find(|p| std::path::Path::new(p).exists()).unwrap_or("z3".into())
+    spots.into_iter().find(|p| std::path::Path::new(p).exists()).unwrap_or(name.into())
+}
+/// Refuse any version but the pinned one, which is word `nth` of what `--version` prints.
+fn pinned(name: &str, path: &str, nth: usize, want: &str) -> Result<(), String> {
+    let out = Command::new(path).arg("--version").output();
+    let out = out.map_err(|e| format!("cannot run {name} at `{path}`: {e}; run tools/get-{}.sh", name.to_lowercase()))?;
+    let v = String::from_utf8_lossy(&out.stdout).to_string();
+    if v.split_whitespace().nth(nth) != Some(want) {
+        return Err(format!("need {name} {want}, found `{}`; run tools/get-{}.sh", v.trim(), name.to_lowercase()));
+    }
+    Ok(())
 }
 
 impl Solver {
     pub fn new() -> Result<Solver, String> {
-        let path = find_z3();
-        let out = Command::new(&path).arg("--version").output();
-        let out = out.map_err(|e| format!("cannot run Z3 at `{path}`: {e}; run tools/get-z3.sh"))?;
-        let v = String::from_utf8_lossy(&out.stdout).to_string();
-        if v.split_whitespace().nth(2) != Some(Z3_VERSION) {
-            return Err(format!("need Z3 {Z3_VERSION}, found `{}`; run tools/get-z3.sh", v.trim()));
-        }
-        Ok(Solver { path, proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed: None })
+        let path = find("z3", "TENON_Z3");
+        pinned("Z3", &path, 2, Z3_VERSION)?;
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed: None })
+    }
+    /// Two solvers that must agree on every answer, for `build`.
+    pub fn both() -> Result<Solver, String> {
+        let path = find("bitwuzla", "TENON_BITWUZLA");
+        pinned("Bitwuzla", &path, 0, BITWUZLA_VERSION)?;
+        Ok(Solver { second: Some(path), ..Solver::new()? })
+    }
+    pub fn names(&self) -> Vec<String> {
+        let second = self.second.iter().map(|_| format!("bitwuzla {BITWUZLA_VERSION}"));
+        [format!("z3 {Z3_VERSION}")].into_iter().chain(second).collect()
     }
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
-        let seed = self.seed;
-        Solver { path: self.path.clone(), proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed }
+        let (seed, second) = (self.seed, self.second.clone());
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed }
     }
 
     /// End the solver process. The next question starts another.
@@ -126,10 +147,12 @@ impl Solver {
 
     /// Can `goals` (a conjunction of terms) all be true?
     pub fn sat(&mut self, asserts: &[T], show: &[T]) -> Verdict {
+        let mut memo = words(asserts, show);
+        let [asserts, show] = [asserts, show].map(|v| v.iter().map(|t| subst(*t, &mut memo)).collect::<Vec<T>>());
         if asserts.iter().any(|a| as_bool(*a) == Some(false)) {
             return Verdict::Proved;
         }
-        let (mut text, names) = smt(asserts, show);
+        let (mut text, names) = smt(&asserts, &show);
         if let Some(n) = self.seed {
             let set = format!("(reset)\n(set-option :smt.random_seed {n})\n(set-option :sat.random_seed {n})\n");
             text = text.replacen("(reset)\n", &set, 1);
@@ -140,7 +163,14 @@ impl Solver {
         }
         let t = Instant::now();
         self.queries += 1;
-        let v = self.ask(&key.0, &key.1);
+        let mut v = self.ask(&key.0, &key.1);
+        if let (Some(b), false) = (&self.second, matches!(v, Verdict::Unknown(_))) {
+            let want = if v == Verdict::Proved { "unsat" } else { "sat" };
+            let got = ask_second(b, &key.0);
+            if got != want {
+                v = Verdict::Unknown(format!("the solvers do not agree: Z3 says {want}, Bitwuzla says {got}"));
+            }
+        }
         self.time += t.elapsed();
         self.seen.insert(key, v.clone());
         v
@@ -220,6 +250,9 @@ impl Solver {
         // describes, so those are followed a few steps.
         let rounds = if facts.iter().any(|f| !f.views.is_empty() && !f.f.vars.is_empty()) { 3 } else { 1 };
         let mut asserts = vec![];
+        // Those that speak of the goal's memory, or come from facts without `forall`.
+        let mut near = vec![];
+        let ours = arrays(g.m);
         for _ in 0..rounds {
             let mut met = vec![];
             for f in &facts {
@@ -235,6 +268,9 @@ impl Solver {
                     let x = f.f.at(&p);
                     if as_bool(x.m) != Some(true) && !asserts.contains(&x.m) {
                         asserts.push(x.m);
+                        if f.f.vars.is_empty() || !ours.is_disjoint(&arrays(x.m)) {
+                            near.push(x.m);
+                        }
                     }
                     if !f.views.is_empty() {
                         met.extend(x.idx);
@@ -248,8 +284,85 @@ impl Solver {
                 }
             }
         }
+        // The others can use up the budget. Fewer facts never prove more.
+        if near.len() < asserts.len() {
+            near.push(not(g.m));
+            if self.sat(&near, &[]) == Verdict::Proved {
+                return Verdict::Proved;
+            }
+        }
         asserts.push(not(g.m));
         self.sat(&asserts, show)
+    }
+}
+
+/// The memory variables in a term.
+fn arrays(t: T) -> HashSet<T> {
+    let (mut todo, mut seen, mut out) = (vec![t], HashSet::new(), HashSet::new());
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            if let N::ArrVar(_) = node(t) {
+                out.insert(t);
+            }
+            todo.extend(kids(node(t)));
+        }
+    }
+    out
+}
+
+/// Memory that the question reads only at fixed places, such as a region of two words,
+/// is no more than a few free numbers. For each byte read there, the same byte of a
+/// 64-bit variable for its word. Other arrays are left out: their bytes can be one and the same.
+fn words(asserts: &[T], show: &[T]) -> HashMap<T, T> {
+    let mut todo: Vec<T> = asserts.iter().chain(show).copied().collect();
+    let mut seen = HashSet::new();
+    let mut fixed: Vec<(T, T, u64)> = vec![];
+    let mut other = HashSet::new();
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match node(t) {
+            N::Sel(a, i) if as_const(i).is_some() && matches!(node(a), N::ArrVar(_)) => {
+                fixed.push((t, a, as_const(i).unwrap()));
+            }
+            // Reached on its own, so by some other use than the one above.
+            N::ArrVar(_) => {
+                other.insert(t);
+            }
+            n => todo.extend(kids(n)),
+        }
+    }
+    let mut word = HashMap::new();
+    let mut out = HashMap::new();
+    for (t, a, i) in fixed.into_iter().filter(|f| !other.contains(&f.1)) {
+        let w = *word.entry((a, i / 8)).or_insert_with(|| var(64));
+        let k = 8 * (i % 8) as u8;
+        out.insert(t, ext(k + 7, k, w));
+    }
+    out
+}
+
+/// The whole answer of Bitwuzla to the question that Z3 got, or what went wrong.
+fn ask_second(path: &str, text: &str) -> String {
+    let Some((_, q)) = text.split_once("(set-logic") else { return "nothing".into() };
+    let run = || -> std::io::Result<String> {
+        let mut c = Command::new(path)
+            .args(SECOND_LIMITS)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // It reads everything before it answers, so this cannot block both sides.
+        let sent = c.stdin.take().unwrap().write_all(format!("(set-logic{q}").as_bytes());
+        let out = c.wait_with_output()?;
+        sent?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    match run() {
+        Ok(a) if a.is_empty() => "nothing".into(),
+        Ok(a) => a,
+        Err(e) => e.to_string(),
     }
 }
 

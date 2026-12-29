@@ -1,6 +1,6 @@
 # Known gaps
 
-Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 to 4. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
+Everything we know Tenon does not do, cannot promise, or has not tested, from milestones 1 to 5. Each gap has the milestone that fixes it, or the reason it is accepted. DECISIONS.md has the detail behind each number (D...).
 
 **Rule:** a change that finds or leaves a gap adds it here in the same pull request. A fix moves its line to "Closed", with the test that shows it. Before a milestone is called done, every gap planned for it is closed or moved, with the reason. Milestone 4 moved what it left open to milestone 5; the reasons are in D48.
 
@@ -9,19 +9,19 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33) | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
-| If the issuer's machine is reset, its key is lost (D33) | 5, first: before a real routine is approved. A way to name a new issuer without starting the logs again |
 | Agents on one machine can read each other's key files (D33) | Accepted, with a rule: one key per machine or session, never per helper agent |
-| `tenon.trust` can be replaced together with a new log. Reports then show a different `issuer`, but no tool compares it (D33) | 5, first: before a real routine is approved. CI compares the issuer and the logs with `main` |
-| Nobody knows who wrote headers that were in a file before its log began (D27) | 5, first: before a real routine is approved. With the comparison above, files on `main` must have a log |
 | Two agents can agree on a bad contract, or share a blind spot (D12) | 5: a different model as challenger, measured on the real routines. Never fully closed |
 | A precise contract can ask for the wrong thing (D11) | 5: task examples as well as challengers, as the benchmark does already (examples and hidden cases). Never fully closed |
 | `loose` may free more than the code needs (D26) | 5: warn when the block still passes with the line removed |
-| One solver decides L2 (D10) | 5, first: before a real routine is approved. `build` asks a second solver. It was planned for before the comparison with Zero and was not done, so L2 there rests on Z3 alone; the hidden cases found no accepted run that was wrong |
 | The instruction model was tested on one CPU type (D14) | 5: run the hardware tests on an AMD machine too |
+| If the issuer's key is stolen, not lost, its holder can sign lines that look older than the new issuer (D51) | Accepted: CI compares each log with `main`, so such a line shows up unless it is in a new log |
+| CI knows who approved a trusted change, but not who wrote each commit; all agents here use one GitHub account (D51) | Accepted: the proposer signs for the whole change |
+| A pull request could remove the CI check that asks for its review (D51) | Accepted, with a rule: whoever merges sees that the job `trust` ran and passed |
+| Both solvers get the same question from us, so a mistake in our translation passes both (D49) | 7. Until then: native runs, planted faults, and the review of trusted code |
+| C callers are not checked: a wrong length or a `need` that does not hold is up to them (D49) | Accepted: the header repeats the contract as a comment |
 | Term rewriting is tested on random terms, not proven (D18) | 7 |
 | The encoder is tested, not proven (D9) | 7 |
 | The commit rule does not see programs inside SPEC.md or tests (D30) | Accepted: they are examples, and nothing depends on them |
-| The commit rule separates commits, not people: one agent can write both (D30) | 5, first: before a real routine is approved. Trusted code needs a signed review by another agent |
 
 ## Limits what Tenon can do
 
@@ -30,16 +30,14 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A callee's `forall` may not be used at a place the caller needs, mostly when they see the bytes in different sizes (D35). A correct program is then refused | 5, if real routines hit it |
 | A contract with a running total or a recurrence is not shown to allow one result: that needs induction | 5, if real routines hit it |
 | Contracts cannot say "some element", sum or fold a buffer, or use XOR, bit operations, division or remainder. So checksums, and "the buffers differ", cannot be specified | 5: decide which to add, from real routines |
-| A block write into a ring buffer that wraps around was not proven in six formulations; the solver ran out of its budget | 5 |
+| A block write into a ring buffer that wraps around was not proven in six formulations; the solver ran out of its budget. Reading is proven (D52), but 7 of 30 submissions of D45 still run out | 5: try writing again with D52, on a real routine |
 | A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
 | A move between overlapping ranges was not proven: the solver ran out of its budget in every form, also with one direction only | 5 |
 | A result returned through memory (`at[0]`, `size[0]`) beside a changed buffer was not shown to allow one result | 5: until then, return results in registers |
 | Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof. With bytes it takes 6 s | 5 |
-| A region may be 2^64 - 1 bytes long in a proof, though no memory is that large. A routine that returns an end index, or `MAX` for "not found", is then refused: 12 refusals in the full comparison (D45) | 5: assume that no region is longer than 2^47 bytes, which every x86-64 caller meets, and list it as an assumption. A change to trusted code, with its own review |
-| Copying out of a ring buffer took 19 refusals with `E-UNKNOWN`; the smaller model failed 2 of 3 (D45) | 5: with the ring buffer gap above |
-| A right contract with `forall i in 0..r` is refused with `E-INTERNAL` when `r` can be `MAX`: the test runner cannot walk through that many values and calls the line undefined (D47). Nothing unsafe gets through | 5: count such a line as not tested, in place of undefined. A change to trusted code, with its own review |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
-| `tenon run` and `tenon list` work on one file; code cannot be called from C yet | 5 |
+| A right but hard block takes 5 to 10 s to check, and a wrong one up to 25 s (D52) | 5: under 1 second on the real routines |
+| `build` depends on the time Bitwuzla takes, because it has no step budget (D49) | Accepted: it can only refuse |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 5, if real routines hit the limit |
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
@@ -71,6 +69,14 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
+| Code could not be called from C | `build` (D49). Tests: `c_calls_proven_code`, `what_c_can_call` |
+| A region of 2^64 - 1 bytes counted as possible, so an end index beside `MAX` was refused (D45) | D50. Tests: `regions_have_a_real_size`, `calls_keep_the_limit` |
+| A `forall` up to `MAX` was refused with `E-INTERNAL` (D47) | D50. Test: `long_ranges_are_skipped_not_undefined` |
+| Copying out of a ring buffer was refused with `E-UNKNOWN` (D45) | D52. Test: `reading_a_ring_buffer_is_proven` |
+| A lost issuer key would have meant starting all logs again (D33) | D51. Test: `a_lost_issuer_can_be_replaced` |
+| `tenon.trust` could be replaced together with a log, and a program could be merged without a log (D27, D33) | `tools/check-trust.py` in CI (D51). Test: `tests/check-trust.sh` |
+| One agent could change trusted code alone (D30) | Signed review (D51), judged by the code from before the change. Tests: `trusted_code_needs_another_agent`, `tests/check-trust.sh` |
 | `forall i in pos..len: buf[i + 1] == old buf[i]` was not shown to allow one result | D44. Test: `shifted_elements_count_as_fixed` |
 | Proven code in another spelling had to be sent again in full (6 of 13 refusals in the second pilot) | `tenon fmt` (D44). Test: `another_spelling_is_rewritten_not_refused` |
 | A loop fact with a subtraction used up the solver's budget beside facts about memory | D44. Test: `numbers_are_decided_without_memory` |

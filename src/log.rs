@@ -17,7 +17,7 @@ pub const BEFORE: &str = "-";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    /// First line of a signed log.
+    /// First line of a signed log. Later in the log: a new issuer takes over, because the old key is lost.
     Trust { issuer: String },
     /// First header of a block. It weakens nothing, but may not be `loose`.
     Add { id: String, header: String },
@@ -63,8 +63,15 @@ pub struct State {
     pub proposals: BTreeMap<u64, Proposal>,
     pub challenges: BTreeMap<u64, Challenge>,
     pub lines: u64,
-    /// Whose certificates count. None in an unsigned log.
+    /// Whose certificates count from here on. None in an unsigned log.
     pub issuer: Option<String>,
+    /// Every issuer so far, the current one last. `tenon.trust` must name them all.
+    pub issuers: Vec<String>,
+    /// Fingerprints that `tenon trusted` may count: proposed by one agent and approved by
+    /// another, with the line of the approval.
+    pub reviewed: Vec<(u64, String)>,
+    /// The log holds more than reviews: a line that only the log of a program can have.
+    pub of_program: bool,
     last: String,
     /// An agent has acted, so the opening lines are over.
     begun: bool,
@@ -119,15 +126,20 @@ impl State {
         if e.why.trim().is_empty() && !matches!(e.act, Act::Add { .. } | Act::Edit { .. } | Act::Trust { .. }) {
             return Err("a reason is required: --why TEXT".into());
         }
-        if e.by == BEFORE && self.begun {
+        if e.by == BEFORE && self.begun && !matches!(e.act, Act::Trust { .. }) {
             return Err("only the opening lines may be anonymous".into());
         }
+        self.of_program |= !matches!(e.act, Act::Trust { .. } | Act::Propose { .. } | Act::Approve { .. } | Act::Reject { .. });
         match &e.act {
             Act::Trust { issuer } => {
-                if self.lines > 0 || e.by != BEFORE {
+                if (self.lines > 0 && self.issuer.is_none()) || e.by != BEFORE {
                     return Err("the issuer is named on the first line or not at all".into());
                 }
+                if self.issuers.contains(issuer) {
+                    return Err("this issuer has been named before".into());
+                }
                 self.issuer = Some(issuer.clone());
+                self.issuers.push(issuer.clone());
             }
             Act::Add { id, header } => {
                 if self.headers.contains_key(id) || is_loose(header) {
@@ -161,6 +173,9 @@ impl State {
                 self.judge(&e.by, &p.id, &p.by)?;
                 self.proposals.remove(of);
                 if matches!(e.act, Act::Approve { .. }) {
+                    if p.header == p.id && p.text == p.id {
+                        self.reviewed.push((n, p.id.clone()));
+                    }
                     self.headers.insert(p.id.clone(), (!p.text.is_empty()).then_some(p.header));
                     self.writers.entry(p.id).or_default().insert(p.by);
                 }

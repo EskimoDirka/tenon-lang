@@ -9,10 +9,15 @@ import sys
 
 # The rule starts after this commit; milestone 1 was built before it was enforced.
 START = "edfb025"
-# Everything listed as trusted in DECISIONS.md, and what decides which code that is.
-# So is every `tenon.trust`, which says whose approvals count.
-TRUSTED = ("src/", "Cargo.toml", "Cargo.lock", "tools/get-z3.sh")
 PROGRAMS = (".tn", ".tn.log")
+# The same as in check-trust.py. Every `tenon.trust` is trusted too: it says whose approvals count.
+HARMLESS = ("bench/", "evidence/", "samples/", "tests/", "programs/", ".gitignore")
+
+
+def is_trusted(f):
+    if f.split("/")[-1] == "tenon.trust":
+        return True
+    return not f.startswith(HARMLESS) and not f.endswith(PROGRAMS) and not (f.endswith(".md") and "/" not in f)
 
 
 def git(*a, ok=True):
@@ -27,13 +32,13 @@ def problems(commit):
     parents = git("rev-list", "--parents", "-n1", commit).split()[1:]
     merge = len(parents) > 1
     before = parents[0] if parents else "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-    files = git("diff", "--name-only", "--no-renames", before, commit).splitlines()
-    trusted = [f for f in files if f.startswith(TRUSTED) or f.split("/")[-1] == "tenon.trust"]
+    files = git("diff", "-z", "--name-only", "--no-renames", before, commit).split("\0")[:-1]
+    trusted = [f for f in files if is_trusted(f)]
     programs = [f for f in files if f.endswith(PROGRAMS)]
     if trusted and programs and not merge:
         yield f"changes trusted code ({trusted[0]}) and Tenon programs ({programs[0]}); split it"
     for f in files:
-        if f.endswith(".tn.log"):
+        if f.endswith((".tn.log", "trusted.log")):
             old = git("show", f"{before}:{f}", ok=False)
             if not git("show", f"{commit}:{f}", ok=False).startswith(old):
                 yield f"{f} lost or changed a line; approval logs only grow"

@@ -59,7 +59,7 @@ fn batch(forms: &[Ins]) -> Batch {
 fn compare(i: &Ins, code: *const u8, regs: [u64; 16], fl: u64, base: Option<(u8, u64)>, mem: &[u8]) {
     let mut real_mem = mem.to_vec();
     let start = real_mem.as_mut_ptr() as u64;
-    let mut m = Machine { regs: regs.map(V::Int), mem: vec![mem.to_vec()], flags: flags(fl), stack: vec![] };
+    let mut m = Machine { regs: regs.map(V::Int), mem: vec![mem.to_vec()], flags: flags(fl), stack: vec![], skipped: false };
     let mut real = Regs { r: regs, flags: 0x202 | fl };
     if let Some((b, off)) = base {
         m.regs[b as usize] = V::Ptr(0, off);

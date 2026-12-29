@@ -147,3 +147,18 @@ fn shortcuts_match_plain_arithmetic() {
         }
     }
 }
+
+/// Memory read only at fixed places is handed to the solver as numbers. Different bytes stay different.
+#[test]
+fn fixed_places_in_memory_stay_apart() {
+    let mut sv = Solver::new().unwrap();
+    let (a, b, j) = (arr_var(), arr_var(), var(64));
+    let at = |m, i| sel(m, b64(i));
+    for (x, y) in [(at(a, 0), at(a, 1)), (at(a, 0), at(a, 7)), (at(a, 0), at(a, 8)), (at(a, 3), at(a, 11)), (at(a, 0), at(b, 0))] {
+        assert!(matches!(sv.sat(&[not(eq(x, y))], &[]), Verdict::Refuted(_)));
+        assert!(matches!(sv.sat(&[not(eq(x, y)), eq(j, b64(0)), not(eq(sel(a, j), at(b, 9)))], &[]), Verdict::Refuted(_)));
+    }
+    // Two reads of one place agree, also when only one of them names it by a number.
+    assert_eq!(sv.sat(&[eq(j, b64(9)), not(eq(sel(a, j), at(a, 9)))], &[]), Verdict::Proved);
+    assert_eq!(sv.sat(&[eq(at(a, 9), bv(8, 1)), ult(bv(8, 1), at(a, 9))], &[]), Verdict::Proved);
+}

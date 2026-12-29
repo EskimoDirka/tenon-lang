@@ -80,10 +80,10 @@ pub fn entry(b: &Block) -> Entry {
     }
     let mem: Vec<T> = rs.iter().map(|_| arr_var()).collect();
     let bytes = rs.iter().map(|r| elem_off(len_term(&r.len, &names), r.elem)).collect();
-    // Regions do not wrap, so a length times its element size fits in 64 bits.
+    // Regions lie in mapped memory, so a length times its element size stays far below 2^64.
     let mut facts: Vec<Fact> = rs
         .iter()
-        .map(|r| Fact::new(Formula::plain(ule(len_term(&r.len, &names), b64(u64::MAX / r.elem as u64)))))
+        .map(|r| Fact::new(Formula::plain(ule(len_term(&r.len, &names), b64(model::MAX_REGION / r.elem as u64)))))
         .collect();
     let mut defined = vec![];
     for c in &b.need {
@@ -379,7 +379,7 @@ impl Exec<'_> {
         for (r, (p, off)) in rs.iter().zip(&at) {
             let n = len_term(&r.len, &names);
             let len = elem_off(n, r.elem);
-            let goal = conj(ule(n, b64(u64::MAX / r.elem as u64)), model::range_fits(*off, len, self.e.bytes[*p]));
+            let goal = conj(ule(n, b64(model::MAX_REGION / r.elem as u64)), model::range_fits(*off, len, self.e.bytes[*p]));
             let m = format!("the bytes that `{name}` takes as `{}` can leave `{}`", r.name, self.e.regions[*p].name);
             self.ob(st, true, bad(m), Formula::plain(goal), &show);
             st.facts.push(Fact::new(Formula::plain(goal)));
