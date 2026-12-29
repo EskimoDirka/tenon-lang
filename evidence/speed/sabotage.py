@@ -2,7 +2,8 @@
 
 Run from anywhere; about two minutes. With words as arguments, only the bugs whose description contains one of them.
 
-Left out because the same thing is checked twice: the `rev` in `repair` (src/main.rs), which `edit` compares again."""
+Left out because the same thing is checked twice: the `rev` in `repair` (src/main.rs), which `edit` compares again.
+Also left out: `sv.halt` in `verdict` (src/check.rs). Tests notice its loss only on a CPU with more cores (D80)."""
 import re
 import shutil
 import subprocess
@@ -17,6 +18,8 @@ REPAIR = ["--test", "changes", "repair"]
 REP = ["--test", "rep"]
 VEC = ["--test", "vectors"]
 SHARE = ["--test", "terms", "answers"]
+SAFE = ["--test", "programs", "--", "every_claim", "unsafe_code"]
+HALT = ["--test", "terms", "halted"]
 COUNT = ["--test", "programs", "questions"]
 BUGS = [
     ("src/solve.rs", "b64(at.len() as u64))", "b64(at.len() as u64 + 1))", TERMS, "one byte after the written run is not asked about"),
@@ -74,7 +77,13 @@ BUGS = [
     ("src/solve.rs", "self.before.get(&key)", "self.before.values().next()", SHARE, "answers: the answer to another question is used"),
     ("src/solve.rs", "before: self.before.clone(), ..self.fresh()", "..self.fresh()", SHARE, "answers: nothing is passed on"),
     ("src/solve.rs", "        if answers {\n", "        if true {\n", SHARE, "answers: what a stopped part answered is kept"),
-    ("src/check.rs", "    solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), true));\n    let first", "    solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), false));\n    let first", COUNT, "answers: the search for repairs asks everything again"),
+    ("src/check.rs", "sv.learn(x.into_inner().unwrap(), safe || k <= PARTS);", "sv.learn(x.into_inner().unwrap(), k > 2 * PARTS);", COUNT, "answers: the search for repairs asks everything again"),
+    ("src/check.rs", "    if !safe {\n", "    if true {\n", SAFE, "halt: claims about results are never looked at"),
+    ("src/check.rs", "let l0 = k <= PARTS;", "let l0 = k < PARTS;", SAFE, "halt: one part never looks at safety"),
+    ("src/check.rs", "            not_safe.store(true, Ordering::Relaxed);\n", "", SAFE, "halt: a failed claim about safety stops nothing"),
+    ("src/check.rs", "if k > 0 && l0 && !(", "if k > 0 && !(", SAFE, "halt: a wrong result counts as unsafe code"),
+    ("src/solve.rs", "return Err(\"no longer needed\".into());", "return Ok(vec![\"unsat\".into()]);", HALT, "halt: a question not asked counts as proved"),
+    ("src/solve.rs", "Timeout) if !halted() && ", "Timeout) if ", HALT, "halt: the word is not heard during a question"),
     ("src/solve.rs", "as_bool(f.f.m) == Some(false)) ||", "as_bool(f.f.m) != Some(true)) ||", VEC, "vectors: a value of bsf counts as impossible too early"),
 ]
 

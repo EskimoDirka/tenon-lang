@@ -14,7 +14,7 @@ use crate::Diag;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const TRUSTED_PARTS: [&str; 8] = [
     "instruction-model",
@@ -205,19 +205,14 @@ struct Part {
     stuck: Option<Diag>,
 }
 impl Part {
-    fn prove<'a>(&mut self, b: &Block, f: &Flow, e: &Entry, seen: &[(Input, Fail)], obs: impl Iterator<Item = (usize, &'a Ob)> + Clone, sv: &mut Solver) {
-        for l0 in [true, false] {
-            for (n, o) in obs.clone().filter(|o| o.1.l0 == l0) {
-                if self.found.iter().any(|(_, _, p)| p.d.line == o.d.line && p.d.code == o.d.code) {
-                    continue;
-                }
-                if let Some(p) = discharge(b, f, e, seen, o, sv, &mut self.relies) {
-                    self.found.push((n, l0, p));
-                }
+    fn prove<'a>(&mut self, b: &Block, f: &Flow, e: &Entry, seen: &[(Input, Fail)], obs: impl Iterator<Item = (usize, &'a Ob)>, sv: &mut Solver) {
+        for (n, o) in obs {
+            self.claims.1 += 1;
+            if self.found.iter().any(|(_, _, p)| p.d.line == o.d.line && p.d.code == o.d.code) {
+                continue;
             }
-            // Code that is not safe gets no further.
-            if !self.found.is_empty() {
-                return;
+            if let Some(p) = discharge(b, f, e, seen, o, sv, &mut self.relies) {
+                self.found.push((n, o.l0, p));
             }
         }
     }
@@ -246,13 +241,24 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
     let flow = flow_of(b, all);
     let ran = flow.as_ref().map_or(vec![], |f| runs(b, f, &inputs.all, true));
     let seen = broken(&inputs.all, &ran);
-    // Part 0 checks the contract, the others share out what the body must prove. The number
-    // of parts is fixed, and each has a solver of its own, so the answers are the same on
-    // every machine. Terms belong to one thread, so each part builds its own.
-    let solvers: Vec<Mutex<Solver>> = (0..=PARTS).map(|_| Mutex::new(sv.fresh())).collect();
-    let mut parts = in_parallel(if flow.is_ok() { PARTS + 1 } else { 1 }, |k| {
+    // Part 0 checks the contract, the next ones whether the body is safe, and the last ones
+    // everything else, each a share of the claims. The number of parts is fixed, and each has a
+    // solver of its own, so the answers are the same on every machine. Terms belong to one
+    // thread, so each part builds its own.
+    let solvers: Vec<Mutex<Solver>> = (0..=2 * PARTS).map(|_| Mutex::new(sv.fresh())).collect();
+    // Code that is not safe gets no further. So one claim about safety that fails ends the last
+    // parts, wherever they are. What they found then depends on their speed and is not used.
+    let not_safe = Arc::new(AtomicBool::new(false));
+    let mut parts = in_parallel(if flow.is_ok() { 2 * PARTS + 1 } else { 1 }, |k| {
         let mut sv = solvers[k].lock().unwrap();
         let mut part = Part::default();
+        let l0 = k <= PARTS;
+        if !l0 {
+            sv.halt = Some(not_safe.clone());
+            if not_safe.load(Ordering::Relaxed) {
+                return part;
+            }
+        }
         let e = symex::entry(b);
         match &flow {
             _ if k == 0 => {
@@ -261,18 +267,27 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
             }
             Ok(f) => match symex::run(b, f, &e) {
                 Ok(obs) => {
-                    let mine = obs.iter().enumerate().skip(k - 1).step_by(PARTS);
-                    part.claims = (obs.len(), mine.clone().count());
+                    part.claims.0 = obs.len();
+                    let mine = obs.iter().enumerate().skip((k - 1) % PARTS).step_by(PARTS).filter(|o| o.1.l0 == l0);
                     part.prove(b, f, &e, &seen, mine, &mut sv)
                 }
                 Err(d) => part.stuck = Some(d),
             },
             Err(_) => unreachable!(),
         }
+        if k > 0 && l0 && !(part.found.is_empty() && part.stuck.is_none()) {
+            not_safe.store(true, Ordering::Relaxed);
+        }
         sv.stop();
         part
     });
-    solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), true));
+    let safe = !not_safe.load(Ordering::Relaxed);
+    if !safe {
+        parts.truncate(PARTS + 1);
+    }
+    for (k, x) in solvers.into_iter().enumerate() {
+        sv.learn(x.into_inner().unwrap(), safe || k <= PARTS);
+    }
     let first = parts.remove(0);
     let contract = first.contract;
     r.contract = Some(contract);
@@ -286,7 +301,9 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
         return (r, ran);
     }
     let sum: usize = parts.iter().map(|p| p.claims.1).sum();
-    if parts.iter().any(|p| p.claims.0 != sum) {
+    // Claims may only be left out behind a claim about safety that failed.
+    let left_out = parts.iter().any(|p| p.claims.0 != sum);
+    if left_out && (safe || parts.iter().all(|p| p.found.is_empty())) {
         internal(b, &mut r, "the parts of the proof do not add up".into());
         return (r, ran);
     }

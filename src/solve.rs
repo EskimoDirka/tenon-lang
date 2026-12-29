@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 pub const Z3_VERSION: &str = "5.5.0";
@@ -18,6 +19,8 @@ const MOVES: usize = 32;
 pub const RLIMIT: u64 = 20_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
 const HANG: Duration = Duration::from_secs(60);
+/// How often a waiting solver looks whether its answer is still needed.
+const LOOK: Duration = Duration::from_millis(20);
 pub const BITWUZLA_VERSION: &str = "0.11.1";
 /// Bitwuzla has no step budget for this kind of question, so it gets limits in
 /// milliseconds and megabytes. They too can only turn an answer into "unknown".
@@ -58,6 +61,9 @@ pub struct Solver {
     pub time: Duration,
     /// Changes the solver's choices, not what counts as a proof. For tests of how steady proofs are.
     pub seed: Option<u32>,
+    /// Once this is true, there are no more answers. Like a time limit, it can only turn an
+    /// answer into "unknown".
+    pub halt: Option<Arc<AtomicBool>>,
 }
 
 fn find(name: &str, var: &str) -> String {
@@ -85,7 +91,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3");
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -100,7 +106,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -149,6 +155,11 @@ impl Solver {
 
     /// Send text, return the lines printed before the marker.
     fn talk(&mut self, text: &str) -> Result<Vec<String>, String> {
+        let halt = self.halt.clone();
+        let halted = || halt.as_ref().is_some_and(|h| h.load(Ordering::Relaxed));
+        if halted() {
+            return Err("no longer needed".into());
+        }
         let p = self.start()?;
         let sent = p.to.write_all(text.as_bytes()).and_then(|_| p.to.write_all(b"(echo \"--\")\n"));
         if sent.and_then(|_| p.to.flush()).is_err() {
@@ -158,9 +169,11 @@ impl Solver {
         let end = Instant::now() + HANG;
         let mut lines = vec![];
         loop {
-            match p.from.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            let left = end.saturating_duration_since(Instant::now());
+            match p.from.recv_timeout(if halt.is_some() { left.min(LOOK) } else { left }) {
                 Ok(l) if l == "--" => return Ok(lines),
                 Ok(l) => lines.push(l),
+                Err(RecvTimeoutError::Timeout) if !halted() && Instant::now() < end => {}
                 Err(_) => {
                     self.proc = None;
                     return Err("the solver stopped or hung".into());

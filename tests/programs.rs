@@ -216,7 +216,7 @@ fn repairs_are_checked() {
 }
 
 /// The numbers of `--stats` include the search for repairs, which proves one repair in full here.
-/// It does not ask again what the check has asked (D79): 107 questions here, and 142 if it did.
+/// It does not ask again what the check has asked (D79): 90 questions in the last case, and 140 if it did.
 #[test]
 fn questions_about_repairs_are_counted() {
     let right = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/parse_u64.tn")).unwrap();
@@ -225,9 +225,42 @@ fn questions_about_repairs_are_counted() {
         check_source(src, &mut sv);
         sv.queries
     };
-    let (all, wrong) = (asked(&right), asked(&right.replacen("  jb @next", "  jbe @next", 1)));
-    assert!(wrong > all, "{wrong} questions, and {all} for the right program");
-    assert!(wrong < 2 * all, "{wrong} questions, and {all} for the right program");
+    let all = asked(&right);
+    for (from, to) in [("  jb @next", "  jbe @next"), ("  cmp rcx, r9\n  ja @done", "  cmp rcx, r9\n  jae @done")] {
+        assert!(right.contains(from));
+        let wrong = asked(&right.replacen(from, to, 1));
+        assert!(wrong > all && wrong < 2 * all, "{from}: {wrong} questions, and {all} for the right program");
+    }
+}
+
+/// Code that is not safe gets no further, in any part of the check. This one asked 167
+/// questions and took 38 s before D80, nearly all for claims about its results.
+#[test]
+fn unsafe_code_is_refused_at_once() {
+    let src = include_str!("programs/bsf_of_zero.tn");
+    let mut sv = Solver::new().unwrap();
+    let c = check_source(src, &mut sv);
+    assert_eq!(codes(&c), [("E-JUNK", 39)], "{}", c.json);
+    assert!(sv.queries < 60, "{} questions", sv.queries);
+    // A question under way is dropped too. The longest ones take 3 s each.
+    assert!(sv.time.as_secs() < 4, "{:?}", sv.time);
+}
+
+/// Whichever claim about safety fails, it is found, alone, and wrong results are not reported beside it.
+#[test]
+fn every_claim_about_safety_comes_first() {
+    let file = |wrong: usize, give: &str| {
+        let read = |k| format!("  movzx eax, byte [rdi + {}]\n", if k == wrong { 40 } else { k + 1 });
+        let head = "block t\n  in rdi = a: &[u8; n]\n  in rsi = n: u64\n  out rax = r: u64\n  clobber none\n  stack 0\n  need n == 32\n";
+        format!("{head}  give r == {give}\n{{\n{}  ret\n}}\n", (0..18).map(read).collect::<String>())
+    };
+    let right = check(&file(99, "a[18]"));
+    assert!(right.ok, "{}", right.json);
+    assert_eq!(codes(&check(&file(99, "a[16]"))), [("E-GIVE", 8)]);
+    for k in 0..18 {
+        let c = check(&file(k, "a[16]"));
+        assert_eq!(codes(&c), [("E-BOUNDS", 10 + k)], "{}", c.json);
+    }
 }
 
 /// Written by an agent in the full comparison (D45) and refused then: the solver ran out of its budget.
