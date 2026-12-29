@@ -3,7 +3,8 @@
 Run from anywhere; about two minutes. With words as arguments, only the bugs whose description contains one of them.
 
 Left out because the same thing is checked twice: the `rev` in `repair` (src/main.rs), which `edit` compares again.
-Also left out: `sv.halt` in `verdict` (src/check.rs). Tests notice its loss only on a CPU with more cores (D80)."""
+Also left out: `sv.halt` in `verdict` (src/check.rs). Tests notice its loss only on a CPU with more cores (D80).
+And: `build` leaves the server alone twice, in src/main.rs and in `served` (src/solve.rs)."""
 import re
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ TERMS = ["--test", "terms"]
 REPAIR = ["--test", "changes", "repair"]
 REP = ["--test", "rep"]
 VEC = ["--test", "vectors"]
+SERVE = ["--test", "serve"]
 SHARE = ["--test", "terms", "answers"]
 SAFE = ["--test", "programs", "--", "every_claim", "unsafe_code"]
 HALT = ["--test", "terms", "halted"]
@@ -84,6 +86,13 @@ BUGS = [
     ("src/check.rs", "if k > 0 && l0 && !(", "if k > 0 && !(", SAFE, "halt: a wrong result counts as unsafe code"),
     ("src/solve.rs", "return Err(\"no longer needed\".into());", "return Ok(vec![\"unsat\".into()]);", HALT, "halt: a question not asked counts as proved"),
     ("src/solve.rs", "Timeout) if !halted() && ", "Timeout) if ", HALT, "halt: the word is not heard during a question"),
+    ("src/serve.rs", " || d.mode() & 0o077 != 0", "", SERVE, "serve: a directory open to all is fine"),
+    ("src/serve.rs", "ref vals @ ..] if vals.len() == 8 * n =>", "ref vals @ ..] if vals.len() % 8 == 0 =>", SERVE, "serve: too few values are an answer"),
+    ("src/serve.rs", "Sha256::digest(std::fs::read(std::env::current_exe()?)?)", "Sha256::digest(b\"\")", SERVE, "serve: another build gives the answers"),
+    ("src/serve.rs", "answers.get(&q).cloned()", "answers.values().next().cloned()", SERVE, "serve: the answer to another question is used"),
+    ("src/serve.rs", "            m.answers.insert(q, v);\n", "", SERVE, "serve: nothing is remembered"),
+    ("src/solve.rs", "crate::serve::answered(&mut first.chain(&mut line), q.1.len()).ok()?", "crate::serve::answered(&mut first.chain(&mut line), q.1.len()).unwrap_or((Verdict::Proved, false))", SERVE, "serve: an unclear answer is a proof"),
+    ("src/check.rs", ".chain(up).chain(served)", ".chain(up).chain(served.filter(|_| false))", SERVE, "serve: the report does not name the server"),
     ("src/solve.rs", "as_bool(f.f.m) == Some(false)) ||", "as_bool(f.f.m) != Some(true)) ||", VEC, "vectors: a value of bsf counts as impossible too early"),
 ]
 

@@ -757,6 +757,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 | Interpreter and input generator, for L1 | `src/interp.rs` |
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
 | Encoder, and the C convention in what `build` writes | `src/encode.rs`, `src/cabi.rs` |
+| Remembered answers, for all commands but `build` | `src/serve.rs` |
 | Solver link, Z3 5.5.0, and for `build` Bitwuzla 0.11.1, which must agree | `src/solve.rs`, `tools/get-z3.sh`, `tools/get-bitwuzla.sh` |
 | What CI enforces | `tools/check-commits.py`, `tools/check-trust.py`, `.github/workflows/` |
 | Native runner, when its results are used as evidence | `src/native.rs` |
@@ -784,3 +785,19 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested, four cores): 37 to 40 s became 0.3 to 0.4 s for the two programs. Correct programs take as long as before (`delete_range` 5.7 s instead of 6.6 s). 78 programs, right and wrong, give the same report as before.
 - **More cores:** with 17 parts at a time, forced on the same CPU, the same refusal takes 0.3 s, and 42 s if running parts are not told to stop. So telling them is needed, although four cores do not show it.
 - **What is left:** wrong results of safe code, 1 to 14 s for hard blocks, and the check of right ones. That is for D64 c.
+
+## D81. `tenon serve`: remembered answers between checks
+
+- **Why:** D64 found that after an edit most questions to the solver are the ones of the check before. This is its option (c).
+- **Options:** (a) a server that runs whole checks; (b) `check --watch`, which checks a file again whenever it changes; (c) a server for single questions, which every command asks by itself.
+- **Choice:** (c). Agents keep their commands and get each answer from the command that they ran. With (b) they would have to wait for output of another process. (c) also speeds up `edit` and `repair`, and nothing about files, logs or keys moves into the server.
+- **It is started by hand,** once. A `check` that leaves a process behind without a word would be hidden machinery.
+- **What may be wrong with it, and what stops that:**
+  - A client cannot store an answer. The server asks its own solver, and sends back what that said.
+  - The key is the whole text of the question and the values asked for, never a hash.
+  - The place where it listens is named after the hash of the program itself, so a new build of Tenon starts with nothing. The pinned Z3 is checked at each start.
+  - The directory must belong to the user and be closed to all others. A program of the same user can still pretend to be the server, as it can also replace `tenon`. That is why the report names `tenon-serve` under `assumed`, and why `build` never asks it.
+  - An answer that is unclear, cut off or late makes the check ask a solver of its own. "Unknown" is remembered only if the steps ran out, which would happen again.
+- **Result** (tested, four cores): the same block again, 0.05 to 0.5 s instead of 0.6 to 9 s. 19 edits, each changing one line of an ordinary block that the server had seen: 14 answered in under 1 s, without a server 3. `delete_range` with a wrong bound took 0.5 s instead of 10 s. The slowest edit still took 5.1 s. Edits of vector code gain little.
+- **Same reports** (tested): 55 checks with and without a server.
+- **Cost:** when safety fails, a question that is under way in the server runs to its end, a few seconds at most, although nobody waits for it. Its answer is remembered. The memory is emptied at 1 GB.

@@ -5,6 +5,7 @@ x86-64 assembly with contracts. The tool checks every instruction and adds none.
 ```text
 tenon fmt FILE                          fix the spelling; run it before check
 tenon check FILE                        done when it prints "ok":true, with every block at L2
+tenon serve                             run it once: proofs are remembered, so checks after an edit are faster
 tenon build FILE OUT                    once it is ok: prove it with two solvers, write OUT.s and OUT.h for C
 tenon run FILE BLOCK --trace n=2 buf=0x0102   step through a block, also one that fails
 tenon known FILE LINE                   what is known just before a line

@@ -17,6 +17,7 @@ pub mod model;
 pub mod mutate;
 pub mod native;
 pub mod secret;
+pub mod serve;
 pub mod solve;
 pub mod symex;
 pub mod syntax;

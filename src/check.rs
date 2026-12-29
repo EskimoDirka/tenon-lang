@@ -981,18 +981,13 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     let (picked, left): (Vec<Block>, Vec<Block>) =
         blocks.iter().cloned().partition(|b| scope.only.is_none_or(|o| o.contains(&b.name.as_str())));
     let solvers: Vec<Mutex<Solver>> = picked.iter().map(|_| Mutex::new(sv.fresh())).collect();
-    let done = in_parallel(picked.len(), |i| {
+    let mut reports = in_parallel(picked.len(), |i| {
         let mut own = solvers[i].lock().unwrap();
         let r = check_block(&picked[i], &all, opts, &mut own);
         own.stop();
-        (r, own.queries, own.time)
+        r
     });
-    let mut reports = vec![];
-    for (r, queries, time) in done {
-        reports.push(r);
-        sv.queries += queries;
-        sv.time += time;
-    }
+    solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), false));
     if !blocks.is_empty() {
         let logged = logged.map(|l| Logged { log: l.log, whole: l.whole && left.is_empty() });
         audit(&picked, &mut reports, logged.as_ref(), &mut errors);
@@ -1049,8 +1044,9 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     let timing = blocks.iter().any(|b| !b.secret.is_empty()).then_some("timing-independent-of-values");
     // The C ABI promises it. Only `rep` looks at it.
     let up = blocks.iter().any(|b| b.body.iter().any(|i| matches!(i.kind, Kind::Rep { .. }))).then_some("direction-flag-clear");
+    let served = sv.is_served().then_some("tenon-serve");
     kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain([headers]).map(s).collect())));
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(served).chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));
     }
