@@ -707,6 +707,15 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
 
 // ---- repairs ----
 
+/// Add what these solvers did to the numbers of `sv`.
+fn count(from: &[Mutex<Solver>], sv: &mut Solver) {
+    for x in from {
+        let x = x.lock().unwrap();
+        sv.queries += x.queries;
+        sv.time += x.time;
+    }
+}
+
 /// Is every claim about this body proved, or with `only`, every claim that `only` had failed
 /// before? For a block whose contract is fine and whose runs went well. The first claim that
 /// fails ends the work.
@@ -729,6 +738,7 @@ fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver, refu
         }
         Some((obs.len(), mine.len()))
     });
+    count(&solvers, sv);
     let sum: usize = done.iter().flatten().map(|c| c.1).sum();
     done.iter().all(|c| c.is_some_and(|c| only.is_some() || c.0 == sum))
 }
@@ -790,6 +800,7 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
     let (used, good) = some(TRIES, &mut ones.iter().map(|(e, n)| (vec![e.clone()], n.clone())));
     let fixes: Vec<Vec<Edit>> = good.into_iter().filter(|x| passes(&x.1, all, None, sv, &refuted)).map(|x| x.0).collect();
     if !fixes.is_empty() {
+        count(&solvers, sv);
         return fixes;
     }
     let mut twos = ones.iter().flat_map(|(e1, n)| {
@@ -797,6 +808,7 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
         later.map(|(e2, m)| (vec![e1.clone(), e2], m))
     });
     let (_, good) = some(TRIES - used, &mut twos);
+    count(&solvers, sv);
     good.into_iter().find(|x| passes(&x.1, all, None, sv, &refuted)).map(|x| x.0).into_iter().collect()
 }
 
