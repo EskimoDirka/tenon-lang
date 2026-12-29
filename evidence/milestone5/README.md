@@ -38,8 +38,8 @@ The challengers saw the headers as they are now. They had one attempt each, with
 | `crc32` | `shr eax, 1` | `shr eax, 2` | 0.20 s |
 | `crc32` | `xor eax, edx` | `add eax, edx` | 0.22 s |
 
-The goal was under 1 second for an edit. It holds for correct edits of all three, and for the wrong ones we tried in two. It does not hold for wrong edits of `parse_u64`: most of that time goes into looking for repairs.
+The goal was under 1 second for an edit. It holds for correct edits of all three, and for the wrong ones we tried in two. For wrong edits of `parse_u64` it does not: most of that time went into looking for repairs. With the faster search of D57, the two take 3.31 s and 2.14 s, and the other rows stay within 0.2 s of the table.
 
 ## Planted faults
 
-`sabotage.py` breaks Tenon on purpose, one line at a time, 52 times. The tests missed 9 of these when they were first planted. They were extended, and notice all now. Reading by a second agent found 12 problems that neither tests nor planted faults had shown. None of them led to a wrong proof of a routine, but five could have let an unreviewed or unproven change pass.
+`sabotage.py` breaks Tenon on purpose, one line at a time, 54 times. The tests missed 9 of these when they were first planted. They were extended, and notice all now. Reading by a second agent found 12 problems that neither tests nor planted faults had shown. None of them led to a wrong proof of a routine, but five could have let an unreviewed or unproven change pass.
