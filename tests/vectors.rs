@@ -435,6 +435,35 @@ fn long_copies() {
     }
 }
 
+/// One written byte that is wrong settles a claim. The bytes read are then not asked about,
+/// but the values of `bsf` are, since the byte may need them.
+#[test]
+fn a_wrong_byte_is_enough() {
+    let (p, t, d, src, r) = (var(64), var(64), arr_var(), arr_var(), var(32));
+    let at = |k: u64| add(p, b64(k));
+    let questions = |wrong: Option<u64>, small: bool| {
+        let mut sv = Solver::new().unwrap();
+        let from = |k: u64| at(if Some(k) == wrong { k + 1 } else { k });
+        let m = (0..32).fold(d, |m, k| store(m, at(k), sel(src, from(k))));
+        // The bytes from `p` to `p + 32` come from `src`. Those read lie elsewhere.
+        let mut now = implies(ult(sub(t, p), b64(32)), eq(sel(m, t), sel(src, t)));
+        let mut facts = vec![Fact { vector: true, ..Fact::new(Formula::plain(ult(p, b64(1000)))) }];
+        if small {
+            now = conj(now, ult(r, bv(32, 32)));
+            facts.push(Fact { small: Some((r, 32)), ..Fact::new(Formula::plain(ult(r, bv(32, 32)))) });
+        }
+        let read: Vec<T> = (0..32).map(|k| at(1000 + k)).collect();
+        let v = sv.prove(&facts, false, &Formula { vars: vec![t], m: now, idx: vec![t] }, &read, &[]);
+        (v == Verdict::Proved, sv.queries)
+    };
+    assert!(questions(None, false).0 && questions(None, true).0);
+    // The wrong byte, and then the whole claim, for an example.
+    assert_eq!(questions(Some(3), false), (false, 2));
+    // Four bytes, the whole claim, and more.
+    let (proved, asked) = questions(Some(3), true);
+    assert!(!proved && asked > 5, "{asked}");
+}
+
 /// What a loop forgets, looked at directly for the same reason.
 #[test]
 fn loops_know_what_they_write() {
