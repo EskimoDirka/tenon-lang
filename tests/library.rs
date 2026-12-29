@@ -1,0 +1,90 @@
+//! `programs/bytes.tn`, the library of fast routines: proven, called from C and from
+//! other blocks, and refused when broken.
+use std::path::Path;
+use std::process::Command;
+use tenon::check::{check_source, Checked};
+use tenon::solve::Solver;
+
+const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/programs/bytes.tn");
+
+fn check(src: &str) -> Checked {
+    check_source(src, &mut Solver::new().unwrap())
+}
+/// One block of the library.
+fn block(name: &str) -> String {
+    let src = std::fs::read_to_string(FILE).unwrap();
+    src.split("\n\n").find(|b| b.starts_with(&format!("block {name}\n"))).unwrap().trim_end().to_owned() + "\n"
+}
+
+/// `build` proves the file with both solvers. C then compares every routine with its own
+/// functions, for each length up to 300 and each offset up to 8, against pages that may not be touched.
+#[test]
+fn c_calls_the_library() {
+    let d = std::env::temp_dir().join(format!("tenon-library-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let run = |c: &mut Command| {
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        o.stdout
+    };
+    run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build", FILE]).arg(d.join("bytes")));
+    let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library.c");
+    let exe = d.join("main");
+    run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(main).arg(d.join("bytes.s")));
+    assert_eq!(run(&mut Command::new(&exe)), b"all right\n");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Copies a text into a longer field and fills the rest with zeros.
+const PAD: &str = "block pad
+  in rdi = dst: &mut [u8; cap]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  in rcx = cap: u64
+  clobber rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, flags
+  stack 16
+  need n <= cap
+  give forall i in 0..n: dst[i] == src[i]
+  give forall i in n..cap: dst[i] == 0
+{
+  push rcx
+  call copy_bytes
+  pop rsi
+  sub rsi, rdx
+  add rdi, rdx
+  xor edx, edx
+  call fill_bytes
+  ret
+}
+";
+#[test]
+fn other_blocks_call_the_library() {
+    let all = |pad: &str| format!("{pad}\n{}\n{}", block("copy_bytes"), block("fill_bytes"));
+    let c = check(&all(PAD));
+    assert!(c.ok, "{}", c.json);
+    for (from, to) in [("  add rdi, rdx\n", ""), ("  need n <= cap\n", ""), ("xor edx, edx", "mov edx, 1")] {
+        assert_eq!(PAD.matches(from).count(), 1);
+        let c = check(&all(&PAD.replace(from, to)));
+        assert!(!c.ok && !c.reports[0].problems.is_empty(), "{from}: {}", c.json);
+    }
+}
+
+#[test]
+fn broken_versions_are_refused() {
+    for (name, from, to, code) in [
+        // The last eight bytes are written first, and the loops rely on that.
+        ("copy_bytes", "  mov qword [rdi + r8], rax\n", "", "E-INV"),
+        ("copy_bytes", "mov rax, qword [rsi + r8]", "mov rax, qword [rsi]", "E-INV"),
+        ("fill_bytes", "[rdi + rcx + 16], rax", "[rdi + rcx + 8], rax", "E-INV"),
+        ("find_byte", "[rdi + r11]", "[rdi + r11 + 1]", "E-BOUNDS"),
+        ("find_byte", "jne @tail", "je @tail", "E-GIVE"),
+        ("find_difference", "  jne @byte\n", "", "E-INV"),
+        ("find_difference", "qword [rsi + rax]\n", "qword [rdi + rax]\n", "E-INV"),
+    ] {
+        let good = block(name);
+        assert_eq!(good.matches(from).count(), 1, "{name}: {from}");
+        let c = check(&good.replace(from, to));
+        let codes: Vec<_> = c.reports[0].problems.iter().map(|p| p.d.code).collect();
+        assert!(!c.ok && codes.contains(&code), "{name}, {to}: {}", c.json);
+    }
+}
