@@ -433,6 +433,10 @@ fn long_copies() {
         let c = check(&good.replace(from, to));
         assert!(!c.ok && c.reports[0].problems.iter().any(|p| p.d.code == "E-INV"), "{to}: {}", c.json);
     }
+    // With one more pass at `n - 64`, the last bytes are written twice when `n` is a multiple of 64.
+    let same = good.replace("need n > 64", "need n >= 64").replace("inv rcx < n - 64", "inv rcx <= n - 64").replace("jb @l", "jbe @l");
+    let c = check(&same);
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
 }
 
 /// One written byte that is wrong settles a claim. The bytes read are then not asked about,
@@ -457,11 +461,11 @@ fn a_wrong_byte_is_enough() {
         (v == Verdict::Proved, sv.queries)
     };
     assert!(questions(None, false).0 && questions(None, true).0);
-    // The wrong byte, and then the whole claim, for an example.
-    assert_eq!(questions(Some(3), false), (false, 2));
+    // The wrong byte, and then the whole claim, for an example. The byte is asked about with few facts first.
+    assert_eq!(questions(Some(3), false), (false, 3));
     // Four bytes, the whole claim, and more.
     let (proved, asked) = questions(Some(3), true);
-    assert!(!proved && asked > 5, "{asked}");
+    assert!(!proved && asked > 6, "{asked}");
 }
 
 /// What a loop forgets, looked at directly for the same reason.

@@ -877,6 +877,20 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **What it changes now:** the README, which said that applications were not meant. The order of the work stays. A choice that would block applications later needs a reason here.
 - **Not decided:** how to get there. One idea is a simpler language on top of Tenon.
 
+## D89. Claims about bytes that were written at two places
+
+- **Why:** the faster library routines need it. Turning a block round writes 8 bytes at each end per pass, and inserting a byte ends with two writes that overlap. The checker split a claim by the written bytes only if they formed one run (D67). Otherwise the solver got the whole claim and ran out of steps, although the claim was true and both solvers can prove it, Z3 with about twice the steps.
+- **Options:** (a) a larger step budget; (b) more hints in the program; (c) split by two runs as well. (a) makes every refusal slower: of the questions that failed, some needed two to three times the budget, and one did not end within 100 s. Five other wordings of the loop did not help (b). So (c), and three smaller changes that it needs.
+- **What changed,** all in `src/solve.rs` and `src/term.rs`:
+  - The written bytes may form two runs. The run with the newest write is asked about first, byte by byte. The next is asked about only where the first did not write, so its question no longer holds the first run's writes. Then come all other places, without any of these writes.
+  - `x - 16 + 1` now counts as `x` plus a constant, so bytes behind and before `x` are seen to lie side by side.
+  - `a - (a - b)` becomes `b`, for the index `n - 1 - (n - 1 - i)`.
+  - Each question about one written byte, or about all other places, is first asked with few facts, only those about the memory that the claim reads, at the places where it reads, with a tenth of the step budget. Then with all facts. A question that runs out of steps with all facts is asked once more with few facts and the whole budget, also if the claim is not split. Neither is always easier: one question of `reverse.tn` took 6 s with few facts, and less than 0.1 s with all.
+- **Why it is sound:** every place is in one of the runs or in neither, and all three cases are asked about. Leaving a write out is right wherever the question already excludes the places of that run. Fewer facts never prove more. The two rewrites hold for all 64-bit numbers.
+- **Result** (tested, four cores): a reversal with 8 bytes per side is proven in about 13 s, also with four other solver seeds. An insertion with 64 bytes per pass takes about 50 s, also with those seeds. The 64-byte copy with `jbe` from D83, refused before, is proven in 1.3 s. All 34 program files of that day get the same report as before, in about the same time.
+- **Refusals:** one wrong 64-byte copy takes 39 s instead of 55 s. Another, with `add rcx, 65`, takes 203 s, before 221 s: that time goes to the search for repairs (`GAPS.md`).
+- **Tests:** `claims_about_two_written_runs`, `a_block_turned_round_is_proven`, `long_copies`. Planted bugs: 10 new or changed ones in `evidence/speed/sabotage.py`, all noticed.
+
 ## D92. Both solvers get one question, so the question itself is tested
 
 - **Why:** `symex.rs` turns a block into questions, and `term.rs` rewrites them on the way. A mistake there passes both solvers (D49). So far random terms and planted faults were all that stood against it.

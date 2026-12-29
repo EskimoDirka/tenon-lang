@@ -734,3 +734,84 @@ fn help_explains_every_code() {
         assert!(tenon::help::help(no).is_none(), "{no}");
     }
 }
+
+/// A block turned round in place, 8 bytes from each end per pass, then single bytes. Each pass
+/// writes at two places, and the claims read at `n - 1 - i`.
+const TURNED: &str = "\
+block reverse_bytes
+  in rdi = buf: &mut [u8; n]
+  in rsi = n: u64
+  clobber rax, rcx, rdx, r8, flags
+  stack 0
+  give forall i in 0..n: buf[i] == old buf[n - 1 - i]
+{
+  xor ecx, ecx
+  mov rdx, rsi
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 16
+  jb @bytes
+loop @word
+  inv rcx <= rdx
+  inv rdx <= n
+  inv rcx == n - rdx
+  inv forall i in 0..rcx: buf[i] == old buf[n - 1 - i]
+  inv forall i in rcx..rdx: buf[i] == old buf[i]
+  inv forall i in rdx..n: buf[i] == old buf[n - 1 - i]
+  inv rdx - rcx >= 16
+  dec rdx
+  sub rdx, 8
+  mov rax, qword [rdi + rcx]
+  mov r8, qword [rdi + rdx]
+  bswap rax
+  bswap r8
+  mov qword [rdi + rcx], r8
+  mov qword [rdi + rdx], rax
+  add rcx, 8
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 16
+  jae @word
+@bytes:
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 2
+  jb @done
+loop @byte
+  inv rcx <= rdx
+  inv rdx <= n
+  inv rcx == n - rdx
+  inv forall i in 0..rcx: buf[i] == old buf[n - 1 - i]
+  inv forall i in rcx..rdx: buf[i] == old buf[i]
+  inv forall i in rdx..n: buf[i] == old buf[n - 1 - i]
+  inv rdx - rcx >= 2
+  dec rdx
+  sub rdx, 1
+  movzx eax, byte [rdi + rcx]
+  movzx r8d, byte [rdi + rdx]
+  mov byte [rdi + rcx], r8b
+  mov byte [rdi + rdx], al
+  add rcx, 1
+  mov rax, rdx
+  sub rax, rcx
+  cmp rax, 2
+  jae @byte
+@done:
+  ret
+}
+";
+#[test]
+fn a_block_turned_round_is_proven() {
+    let c = check_source(TURNED, &mut Solver::new().unwrap());
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+    for (from, to, code) in [
+        ("  bswap r8\n", "", "E-INV"),
+        ("qword [rdi + rcx], r8", "qword [rdi + rcx + 1], r8", "E-INV"),
+        // Two bytes in the middle stay as they were.
+        ("cmp rax, 2\n  jb", "cmp rax, 3\n  jb", "E-GIVE"),
+    ] {
+        assert_eq!(TURNED.matches(from).count(), 1);
+        let c = check_source(&TURNED.replace(from, to), &mut Solver::new().unwrap());
+        assert!(!c.ok && c.reports[0].problems.iter().any(|p| p.d.code == code), "{to}: {}", c.json);
+    }
+}
