@@ -348,7 +348,11 @@ fn wipe_leaves_nothing_behind() {
         ("r8, xmm0", "0", "movdqu xmm0, xmmword [rsi] / mov r8d, 0 / mov rax, rcx / ret"),
         // The deeper slot is still full.
         ("r8, flags", "16", "mov rax, rdx / push rdx / push rdx / pop r8 / pop r8 / xor r8d, r8d / push r8 / pop r8 / ret"),
+        // Only the lowest byte of rbx is overwritten.
+        ("rbx", "8", "mov rax, rdx / mov bl, 0 / push rbx / pop rbx / mov ebx, 0 / ret"),
         // On one of two ways.
+        ("r8, flags", "8", "mov rax, rdx / test rcx, rcx / je @a / push rdx / pop r8 / jmp @b / @a: / push rcx / pop r8 / @b: / xor r8d, r8d / ret"),
+        ("r8, flags", "8", "mov rax, rdx / test rcx, rcx / jne @a / push rdx / pop r8 / jmp @b / @a: / push rcx / pop r8 / @b: / xor r8d, r8d / ret"),
         ("r8, flags", "0", "mov r8, rdx / mov rax, r8 / test rcx, rcx / je @a / mov r8d, 0 / @a: / ret"),
     ] {
         assert!(run(clob, st, body) > 0, "{body}");
@@ -393,6 +397,8 @@ fn callees_may_wipe_and_reveal() {
     for (why, text, good) in [
         ("a wiping caller of a wiping callee", caller("  wipe\n", "") + &callee("  wipe\n", clean), true),
         ("the callee leaves its stack", caller("  wipe\n", "  mov ecx, 0\n  test rcx, rcx\n") + &callee("", clean), false),
+        ("the callee leaves its flags", caller("  wipe\n", "  mov ecx, 0\n  push rcx\n  push rcx\n  pop rcx\n  pop rcx\n") + &callee("", clean), false),
+        ("the same, with all of it cleared", caller("  wipe\n", "  xor ecx, ecx\n  push rcx\n  push rcx\n  pop rcx\n  pop rcx\n") + &callee("", clean), true),
         ("a callee that does not wipe", callee("  wipe\n", ""), false),
         ("a jump on what is not revealed", caller("", jump) + &callee("", ""), false),
         ("a jump on what is revealed", caller("", jump) + &callee("  reveal r\n", ""), true),

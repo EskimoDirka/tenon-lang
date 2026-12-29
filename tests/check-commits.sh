@@ -80,8 +80,10 @@ if "$tool" "$base" >/dev/null 2>&1; then
   exit 1
 fi
 git replace -d "$bad" >/dev/null
-echo "$bad" >.git/info/grafts
-if "$tool" "$base" "$bad" >/dev/null 2>&1; then
+echo 3 >src/a.rs
+git commit -qam "after it"
+echo "$(git rev-parse HEAD) $base" >.git/info/grafts
+if "$tool" "$base" >/dev/null 2>&1; then
   echo "a graft hides a commit"
   exit 1
 fi

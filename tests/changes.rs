@@ -230,6 +230,24 @@ fn loose_is_strong_only_with_approval() {
     assert!(x == 0 && has(&j, "\"level\":\"L2\"") && has(&j, "key-issuer") && has(&j, &d.1.as_ref().unwrap().public()), "{j}");
 }
 
+/// `reveal` gives something up as well, so a new block with it needs another agent too.
+#[test]
+fn reveal_needs_approval() {
+    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/SPEC.md")).unwrap();
+    let src = format!("block same_u64\n{}", spec.split("```tenon\nblock same_u64\n").nth(1).unwrap().split("```").next().unwrap());
+    let d = Dir::signed("reveal", "");
+    let (x, j) = d.tenon("edit same_u64 --as ann --base new --why a-tag-may-be-compared", &src);
+    assert!(x == 1 && has(&j, "\"applied\":false,\"proposal\":2"), "{j}");
+    // Nor may the log be written by hand as if it were an ordinary header.
+    let header = tenon::syntax::print_header(&tenon::syntax::parse(&src).unwrap()[0]);
+    let entry = Entry { by: "ann".into(), why: String::new(), act: Act::Add { id: "same_u64".into(), header } };
+    let ann = d.identity("ann");
+    assert!(State::read(&d.log()).unwrap().append(&entry, Some(&ann)).is_err());
+    assert_eq!(d.tenon("approve 2 --as bob --why ok", "").0, 0);
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 0 && has(&j, "\"level\":\"L2\""), "{j}");
+}
+
 // ---- edits and approvals ----
 
 fn two() -> String {
