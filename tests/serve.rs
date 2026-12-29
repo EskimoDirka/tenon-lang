@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tenon::serve::{answered, question, EASY};
-use tenon::solve::Verdict;
+use tenon::solve::{Solver, Verdict};
 
 const RIGHT: &str = include_str!("../programs/parse_u64.tn");
 
@@ -85,6 +85,37 @@ fn reports_are_the_same_with_a_server() {
     assert!(r.tenon(&["serve", "--stop"]).contains("\"stopped\":true"));
     assert!(r.tenon(&["serve", "--stop"]).contains("\"stopped\":false"));
     assert!(!r.check(RIGHT).1);
+}
+
+/// A solver given by its name alone is the file that `PATH` leads to, not one of this name in
+/// the current directory.
+#[test]
+fn the_solver_can_be_a_bare_name() {
+    let r = Run::new("name");
+    let real = Solver::new().unwrap().path().to_path_buf();
+    let (d, f) = (r.0.with_extension("bin"), r.0.with_extension("tn"));
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    std::os::unix::fs::symlink(&real, d.join("bin/z3")).unwrap();
+    std::fs::write(d.join("z3"), "not a solver").unwrap();
+    std::fs::write(&f, RIGHT).unwrap();
+    let tenon = |z3: &std::ffi::OsStr, path: &Path, args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tenon"));
+        let o = c.args(args).current_dir(&d).env("TENON_RUN", &r.0).env("TENON_Z3", z3).env("PATH", path).output().unwrap();
+        String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).to_string()
+    };
+    let bin = d.join("bin");
+    assert!(tenon(real.as_os_str(), &bin, &["serve"]).contains("\"started\":true"));
+    // The same server for each spelling of the same file.
+    for z3 in ["z3", "bin/z3", "./bin/../bin/z3"] {
+        assert!(tenon(z3.as_ref(), &bin, &["serve"]).contains("\"started\":false"), "{z3}");
+    }
+    assert!(tenon("z3".as_ref(), &bin, &["check", f.to_str().unwrap()]).contains("\"tenon-serve\""));
+    // Not there, and there but not a solver.
+    assert!(tenon("z3".as_ref(), &d.join("none"), &["serve"]).contains("cannot run Z3"));
+    assert!(!tenon("./z3".as_ref(), &bin, &["serve"]).contains("started"));
+    assert!(tenon(real.as_os_str(), &bin, &["serve", "--stop"]).contains("\"stopped\":true"));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_file(&f).unwrap();
 }
 
 /// What `build` writes rests on nothing that was remembered.

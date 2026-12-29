@@ -6,6 +6,7 @@ use crate::symex::Fact;
 use crate::term::*;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -83,9 +84,22 @@ pub struct Solver {
 }
 
 fn find(name: &str, var: &str) -> String {
-    if let Ok(p) = std::env::var(var) {
-        return p;
-    }
+    let p = std::env::var(var).unwrap_or_else(|_| near(name));
+    full(&p).unwrap_or(p)
+}
+/// The full path of the file that would run under this name. The same name can mean
+/// another file later, or in another directory.
+fn full(name: &str) -> Option<String> {
+    let runs = |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0);
+    let at = if name.contains('/') {
+        name.into()
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| Path::new(".").join(d).join(name)).find(runs)?
+    };
+    std::path::absolute(at).ok()?.into_os_string().into_string().ok()
+}
+/// Beside this program or in the repository, else just the name.
+fn near(name: &str) -> String {
     let mut spots = vec![format!("{}/tools/{name}", env!("CARGO_MANIFEST_DIR"))];
     if let Some(d) = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(name))) {
         spots.insert(0, d.display().to_string());
@@ -307,7 +321,8 @@ impl Solver {
     /// Do the facts imply the goal? Facts with `forall` are used only at the
     /// indexes in play, which can miss a proof but never invent one.
     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
-        if self.prove_cases(facts, l0, goal, cands) || self.prove_written(facts, l0, goal, cands) {
+        // By what was written first: after a copy, going by what was read asks about twice as many bytes.
+        if self.prove_written(facts, l0, goal, cands) || self.prove_cases(facts, l0, goal, cands) {
             return Verdict::Proved;
         }
         self.prove_at(facts, l0, goal, cands, show, false)

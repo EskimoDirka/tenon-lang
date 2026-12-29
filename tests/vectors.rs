@@ -411,6 +411,30 @@ fn claims_in_pieces() {
     }
 }
 
+/// A copy with 64 bytes per pass. The questions follow the bytes written, not also those read.
+#[test]
+fn long_copies() {
+    let step = |at: &str| {
+        let line = |k: usize| match k { 0 => format!("[X + {at}]"), _ => format!("[X + {at} + {}]", 16 * k) };
+        let load = (0..4).map(|k| format!("movdqu xmm{k}, xmmword {}", line(k).replace('X', "rsi")));
+        let store = (0..4).map(|k| format!("movdqu xmmword {}, xmm{k}", line(k).replace('X', "rdi")));
+        load.chain(store).collect::<Vec<_>>().join(" / ")
+    };
+    let head = "in rdi = d: &mut [u8; n] / in rsi = s: &[u8; n] / in rdx = n: u64 / clobber rcx, rdx, xmm0, xmm1, xmm2, xmm3, flags / stack 0 / need n > 64 / give forall i in 0..n: d[i] == s[i]";
+    let loops = "xor ecx, ecx / loop @l / inv rdx == n - 64 / inv rcx < n - 64 / inv forall i in 0..rcx: d[i] == s[i] / inv forall i in n - 64..n: d[i] == s[i] / dec n - rcx";
+    let good = block(head, &format!("sub rdx, 64 / {} / {loops} / {} / add rcx, 64 / cmp rcx, rdx / jb @l / ret", step("rdx"), step("rcx")));
+    let mut sv = Solver::new().unwrap();
+    let c = check_source(&good, &mut sv);
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+    // By the bytes read first, it would be 362 instead of 294, and 17 times as long.
+    assert!(sv.queries < 330, "{} questions", sv.queries);
+    for (from, to) in [("xmmword [rdi + rcx + 32], xmm2", "xmmword [rdi + rcx + 32], xmm1"), ("add rcx, 64", "add rcx, 65"), ("[rsi + rdx + 48]", "[rsi + rdx + 47]")] {
+        assert_eq!(good.matches(from).count(), 1);
+        let c = check(&good.replace(from, to));
+        assert!(!c.ok && c.reports[0].problems.iter().any(|p| p.d.code == "E-INV"), "{to}: {}", c.json);
+    }
+}
+
 /// What a loop forgets, looked at directly for the same reason.
 #[test]
 fn loops_know_what_they_write() {
