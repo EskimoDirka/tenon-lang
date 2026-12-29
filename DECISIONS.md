@@ -724,6 +724,17 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **Passes if** the new version has at most one failed run more than the old one, no accepted run is wrong, and for both models the tokens grow by less than 10 % with a 95 % interval that stays below 25 % (`ratio.py`). **Otherwise** vectors wait, and Ron hears why.
 - **Order:** the first run of every task, model and version, then the second. The runs stop before 3.5 million tokens, and then what is missing is written here. A run is repeated only if the session broke it.
 - **Also looked at,** because of D72: how often haiku is right at the first attempt. It is reported, and has no limit.
+- **Result, 2026-12-29 (tested): passed.** 62 runs, 3,487,297 tokens. The last two, haiku on `find_header_end`, were left out to stay below the limit. New version: 31 of 31 right. Old version: 30 of 31, haiku failed `ring_read` once. No accepted run was wrong, and none was repeated.
+- **Tokens new/old:** 0.99 (0.97 to 1.01) opus, 0.92 (0.70 to 1.20) haiku. The haiku number hangs on `ring_read`, where the old version needed many attempts both times. Without it: 1.02 (0.92 to 1.13). So there is no sign of harm, and none of help.
+- **First attempts:** haiku 12 of 15 with the new version, 11 of 15 with the old. The weak first attempts of D72 did not come back.
+- **Not clean:** 7 haiku runs, 2 old and 5 new, made one tool call that was not a benchmark command. We could not read what it was. Nothing was posted in the project by them.
+
+## D77. Slow refusals of wrong vector code (measured, nothing changed)
+
+- **Found by the reviewer:** some wrong edits of a 16-byte comparison take over 30 s to refuse; the right one takes 8 s.
+- **Cause** (tested on the slowest one): the search for repairs. The right block asks the solver 230 questions, the wrong one 1337. Up to 12 repairs are tried, and each asks again about the same bytes.
+- **Tried:** stopping at the first case that is not proven. 33 s became 32 s, or 28 s when a case that ran out of budget also stopped the attempt. Not worth a change in trusted code.
+- **Next:** remembered answers (D64 c), or fewer repairs for blocks whose check is slow. Measure on wrong programs first, as in D57.
 
 ## Trusted base
 
