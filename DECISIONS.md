@@ -690,6 +690,13 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **Result, 2026-12-29 (tested): passed.** All 32 runs right, no accepted run wrong, none repeated. Tokens new/old: 1.01 (0.998 to 1.02) opus, 1.07 (0.96 to 1.20) haiku. 1,764,489 tokens used.
 - **Counts against it:** haiku got 8 of 8 at the first attempt with the old reference and 4 of 8 with the new one. The rule did not cover this. We read it as chance: haiku got 12 of 24 at the first attempt on the same tasks in D45, no run used `rep`, and none of the errors was about it. Sixteen haiku runs cannot settle it, so look at it again in the next agent test.
 
+## D73. The library uses `rep` from 512 bytes on
+
+- **Options:** (a) `rep` for every length; (b) the loops below a limit and `rep` from there; (c) two more blocks for long copies. (b): (a) makes 200 bytes slower, and (c) leaves the choice to the agent that calls.
+- **The limit** is 512 (tested, one Intel CPU, three alignments): the loop is faster at 200 bytes, both are equal at 512, `rep` is faster from 700.
+- **The headers stay.** The blocks put `rdi` and `rsi` back, so no caller changes and no approval was needed. The new path needs no `inv`.
+- **Result** (tested, same machine): 16 KB takes 0.87 to 1.0 of Rust's time, before 3.4 to 5.5. 1000 bytes still take 1.6 to 2.4 times as long as Rust, and 100 bytes 1.0 to 1.9 times.
+
 ## Trusted base
 
 | Part | Where |

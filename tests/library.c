@@ -20,7 +20,8 @@ int main(void) {
   size_t size = sysconf(_SC_PAGESIZE), n = 0, at = 0;
   uint8_t *a = page(size), *b = page(size);
   CHECK(a && b);
-  for (n = 0; n <= 300; n++)
+  /* From 512 on, copies and fills take another path. */
+  for (n = 0; n <= 4078; n += n == 300 ? 205 : n == 520 ? 3550 : 1)
     for (size_t k = 0; k < 18; k++) {
       /* Up to 8 bytes from the start of the page, or from its end. */
       at = k < 9 ? k : size - n - (k - 9);
