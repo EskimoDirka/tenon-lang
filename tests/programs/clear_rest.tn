@@ -1,0 +1,40 @@
+block total
+  in rdi = b: &mut [u64; m]
+  in rsi = m: u64
+  clobber rcx, rdx, flags
+  stack 16
+  need m > 0
+  give b[0] == old b[0]
+  give forall i in 1..m: b[i] == 0
+{
+  push rdi
+  mov rcx, rsi
+  shl rcx, 3
+  add rdi, 8
+  sub rcx, 8
+  call zero
+  pop rdi
+  ret
+}
+
+block zero
+  in rdi = d: &mut [u8; n]
+  in rcx = n: u64
+  clobber rdx, flags
+  stack 0
+  give forall i in 0..n: d[i] == 0
+{
+  xor edx, edx
+  test rcx, rcx
+  je @done
+loop @next
+  inv rdx < n
+  inv forall i in 0..rdx: d[i] == 0
+  dec n - rdx
+  mov byte [rdi + rdx], 0
+  add rdx, 1
+  cmp rdx, rcx
+  jb @next
+@done:
+  ret
+}
