@@ -16,11 +16,17 @@ const C_WORDS: [&str; 45] = [
     "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "true", "typedef", "typeof",
     "union", "unsigned", "void", "volatile", "while", "errno",
 ];
+/// Functions that a C compiler calls on its own. A block of this name would take their
+/// place in the whole C program, under a contract that the compiler does not know.
+const C_CALLS: [&str; 6] = ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"];
 
 /// The C declaration of a block, or why C cannot call it.
 pub fn prototype(b: &Block) -> Result<String, String> {
     if C_WORDS.contains(&b.name.as_str()) {
         return Err(format!("`{}` is a word of C", b.name));
+    }
+    if C_CALLS.contains(&b.name.as_str()) {
+        return Err(format!("C compilers call `{}` on their own and expect their library's", b.name));
     }
     let used: Vec<u8> = b.ins.iter().map(|x| x.reg.0).collect();
     let order = ARGS.get(..used.len()).filter(|a| a.iter().all(|r| used.contains(r)));

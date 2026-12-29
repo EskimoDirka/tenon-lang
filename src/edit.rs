@@ -407,6 +407,10 @@ pub fn trusted(at: &Path, change: Option<(bool, &str, Who, &str)>) -> Result<Vec
     let mut t = String::new();
     io(f.read_to_string(&mut t), at)?;
     let mut log = State::read(&t)?;
+    // An `add` line needs no second agent, so a program's log says nothing about a review.
+    if log.of_program {
+        return no("E-LOG", "this is the log of a program; a log of reviews holds only proposals and decisions");
+    }
     let mut pending = String::new();
     let mut note = |log: &mut State, who: Who, why: &str, act: Act| {
         let (by, key) = match who {
@@ -437,7 +441,8 @@ pub fn trusted(at: &Path, change: Option<(bool, &str, Who, &str)>) -> Result<Vec
     }
     io(f.write_all(pending.as_bytes()).and_then(|_| f.sync_all()), at)?;
     let open = log.proposals.values().map(|p| obj(vec![("print", s(&p.id)), ("by", s(&p.by)), ("why", s(&p.why))]));
-    Ok(vec![("approved", J::Arr(log.ids().map(s).collect())), ("open", J::Arr(open.collect()))])
+    let approved = log.reviewed.iter().map(|(n, p)| obj(vec![("print", s(p)), ("line", J::Num(*n))]));
+    Ok(vec![("approved", J::Arr(approved.collect())), ("open", J::Arr(open.collect()))])
 }
 
 /// Everything that waits for a decision.

@@ -109,6 +109,16 @@ fn nothing_is_written_without_proof() {
         assert_eq!(o.status.code(), Some(1), "{n}");
         assert!(!d.0.join("x.s").exists() && !d.0.join("x.h").exists(), "{n}");
     }
+    // Nor does an earlier build stay.
+    let copy = std::fs::read_to_string(Path::new(ROOT).join("samples/copy.tn")).unwrap();
+    let exists = || ["x.s", "x.h"].map(|n| d.0.join(n).exists());
+    for bad in [copy.replace("add rcx, 1", "add rcx, 2"), "garbage".into()] {
+        assert!(bad != copy);
+        assert_eq!(build(&d.put("p.tn", &copy), &out, None).status.code(), Some(0));
+        assert_eq!(exists(), [true; 2]);
+        assert_eq!(build(&d.put("p.tn", &bad), &out, None).status.code(), Some(1));
+        assert_eq!(exists(), [false; 2]);
+    }
     let o = build(&Path::new(ROOT).join("samples/copy.tn"), &d.0.join("no/such/x"), None);
     assert_eq!(o.status.code(), Some(2));
 }
@@ -161,6 +171,7 @@ fn what_c_can_call() {
         ("f", format!("clobber rbx / {end}"), "rbx back"),
         ("f", format!("clobber r15 / {end}"), "r15 back"),
         ("while", format!("clobber none / {end}"), "a word of C"),
+        ("memcpy", format!("clobber none / {end}"), "on their own"),
     ] {
         let got = one(name, &head).unwrap_err();
         assert!(got.contains(why), "{head}: {got}");

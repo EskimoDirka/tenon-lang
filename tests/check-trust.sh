@@ -26,7 +26,7 @@ key bob issuer
 key eve other
 
 mkdir src programs
-echo '["trusted", log]' >src/main.rs
+echo 1 >src/main.rs
 cp "$tmp/keys/issuer.pub" programs/tenon.trust
 sed 's/block copy/block keep/' "$root/samples/copy.tn" | "$tenon" edit programs/old.tn keep --id "$tmp/keys/ann" --base new >/dev/null
 git add .
@@ -38,7 +38,7 @@ try() { # expected status, description
   git add -A
   git commit -q --allow-empty -m "$2"
   got=0
-  "$tool" check "$base" HEAD "$tenon" "$tenon" >"$tmp/out" || got=$?
+  "$tool" check "$base" HEAD "$tenon" >"$tmp/out" || got=$?
   if [ "$got" != "$1" ]; then
     echo "wrong verdict for: $2"
     cat "$tmp/out"
@@ -97,4 +97,48 @@ X
 try 1 "a log started again"
 mkdir -p tools && echo x >tools/get-z3.sh
 try 1 "another way to fetch the solver"
+mkdir -p programs/sub && echo garbage >programs/sub/x.tn
+echo '{"do":"trust","by":"-"}' >programs/sub/x.tn.log
+try 1 "a program in a folder below, which nobody builds"
+echo x >programs/x.txt
+try 1 "something that is no program"
+# The reviewer of this check found the rest (pull request 13).
+for f in build.rs .cargo/config.toml .gitattributes rust-toolchain.toml src2/x.md; do
+  mkdir -p "$(dirname "$f")" && echo x >"$f"
+  try 1 "a file that a build may read: $f"
+done
+for f in evidence/x.py tests/x.rs README.md; do
+  mkdir -p "$(dirname "$f")" && echo x >"$f"
+  try 0 "a file that no build of the program reads: $f"
+done
+while p=$(change); do case $p in [a-f]*) break ;; esac; done
+sed "s/block copy/block $p/" "$root/samples/copy.tn" | "$tenon" edit programs/trusted "$p" --id "$tmp/keys/ann" --base new >/dev/null
+rm programs/trusted
+try 1 "the fingerprint added as a program, without a second agent"
+p=$(change)
+review propose "$p" --id "$tmp/keys/ann"
+review approve "$p" --id "$tmp/keys/bob"
+git add -A && git commit -qm "version 2"
+two=$(git rev-parse HEAD)
+echo 3 >src/main.rs && git add -A && git commit -qm "version 3"
+p=$("$tool" print)
+review propose "$p" --id "$tmp/keys/bob"
+review approve "$p" --id "$tmp/keys/ann"
+git add -A && git commit -qm "version 3, approved"
+old=$base
+base=$(git rev-parse HEAD)
+git checkout -q "$two" src
+try 1 "back to an older version that was approved once"
+git checkout -q "$two" src
+review propose "$("$tool" print "$two")" --id "$tmp/keys/ann"
+review approve "$("$tool" print "$two")" --id "$tmp/keys/bob"
+try 0 "back to it, approved again"
+git reset -q --hard "$old"
+echo moved >README.md && git add -A && git commit -qm "the base moves on"
+base=$(git rev-parse HEAD)
+git reset -q --hard "$old"
+echo 4 >>src/main.rs && git add -A && git commit -qm change
+review propose "$("$tool" print)" --id "$tmp/keys/ann"
+review approve "$("$tool" print)" --id "$tmp/keys/bob"
+try 1 "approved, but made before the base moved on"
 echo "check-trust: $cases cases passed"

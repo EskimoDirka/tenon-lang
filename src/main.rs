@@ -369,6 +369,14 @@ fn check(file: &str, args: &[&str]) {
 
 /// Only code that both solvers prove leaves Tenon.
 fn build(file: &str, out: &str) {
+    // A refused build must not leave the code of an earlier one for C to link.
+    let names = [format!("{out}.s"), format!("{out}.h")];
+    for name in &names {
+        match std::fs::remove_file(name) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => die(&format!("cannot replace `{name}`: {e}")),
+            _ => {}
+        }
+    }
     let (src, log) = load(file);
     let mut sv = Solver::both().unwrap_or_else(|e| die(&e));
     let c = check_file(&src, &log, None, &Opts::default(), &mut sv);
@@ -376,8 +384,8 @@ fn build(file: &str, out: &str) {
     if c.ok {
         let all: Vec<&Block> = c.blocks.iter().collect();
         let text = cabi::assembly(&c.blocks, &encode::place(&all));
-        for (name, text) in [(format!("{out}.s"), text), (format!("{out}.h"), cabi::header(&c.blocks))] {
-            std::fs::write(&name, text).unwrap_or_else(|e| die(&format!("cannot write `{name}`: {e}")));
+        for (name, text) in names.iter().zip([text, cabi::header(&c.blocks)]) {
+            std::fs::write(name, text).unwrap_or_else(|e| die(&format!("cannot write `{name}`: {e}")));
         }
         let one = |b: &Block| match cabi::prototype(b) {
             Ok(p) => obj(vec![("id", s(&b.name)), ("c", s(p))]),

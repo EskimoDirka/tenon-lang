@@ -44,7 +44,13 @@ BUGS = [
     ("tools/check-trust.py", "if fingerprint(base) != fingerprint(head):", "if False:", None, "trusted code may change without review"),
     ("tools/check-trust.py", "and show(base, f) != show(head, f):", "and False:", None, "the issuer may change without Ron"),
     ("tools/check-trust.py", "if log[0][\"do\"] != \"trust\":", "if False:", None, "a program may have an unsigned log"),
-    ("tools/check-trust.py", "fingerprint(head) in json", "json", None, "any approval will do"),
+    ("tools/check-trust.py", "a[\"print\"] == want and", "", None, "any approval will do"),
+    ("tools/check-trust.py", " and a[\"line\"] > old", "", None, "an old approval counts again"),
+    ("tools/check-trust.py", '"--is-ancestor", base, head', '"--is-ancestor", base, base', None, "the base may have moved on"),
+    ("tools/check-trust.py", 'HARMLESS = ("bench/",', 'HARMLESS = ("bench/", ".cargo/",', None, "a build setting is not trusted"),
+    ("tools/check-trust.py", '"/" in f[9:] or ', "", None, "programs may hide in a folder below"),
+    ("src/main.rs", "match std::fs::remove_file(name) {", "match std::fs::metadata(name).map(|_| ()) {", ["--test", "build"], "a refused build leaves old code"),
+    ("src/edit.rs", "if log.of_program {", "if false {", KEYS, "a program's log counts as a log of reviews"),
 ]
 
 
@@ -77,6 +83,9 @@ if __name__ == "__main__":
         d = WORK / str(k)
         shutil.rmtree(d, ignore_errors=True)
         shutil.copytree(SRC, d, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+        # A test keeps the path of the program it runs. Build the tests anew, or they run the unbroken one.
+        for t in [*(d / "tests").glob("*.rs"), d / "src/lib.rs"]:
+            t.touch()
         dirs.append(d)
     with ThreadPoolExecutor(n) as ex:
         res = sum(ex.map(run, dirs, [BUGS[k::n] for k in range(n)]), [])

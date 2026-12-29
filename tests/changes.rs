@@ -581,6 +581,12 @@ fn trusted_code_needs_another_agent() {
     // Who wrote one change may review the next.
     assert_eq!(run(&["propose", "bb22", "--id", "bob.key", "--why", "x"]).0, 0);
     assert_eq!(run(&["approve", "bb22", "--id", "ann.key", "--why", "x"]).0, 0);
+    // A program's log needs no second agent for a new block, so it is no log of reviews.
+    let (code, out) = d.tenon("edit copy --as ann --base new", &sample("copy"));
+    assert_eq!(code, 0, "{out}");
+    let name = format!("{}.log", d.file().file_name().unwrap().to_str().unwrap());
+    let o = Command::new(env!("CARGO_BIN_EXE_tenon")).args(["trusted", &name]).current_dir(&d.0).output().unwrap();
+    assert!(o.status.code() == Some(1) && String::from_utf8(o.stdout).unwrap().contains("log of a program"));
     let log = d.0.join("trusted.log");
     let good = std::fs::read_to_string(&log).unwrap();
     std::fs::write(&log, good.replace("aa11", "cc33")).unwrap();

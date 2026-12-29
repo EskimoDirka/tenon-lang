@@ -13,6 +13,10 @@ jobs:
       - run: tools/get-z3.sh
       - run: tools/get-bitwuzla.sh
       - run: cargo test --locked --no-fail-fast
+      - run: cargo build --locked --release
+      - run: tests/check-trust.sh target/release/tenon
+      - name: every real program is proven by both solvers
+        run: for f in programs/*.tn; do [ ! -e "$f" ] || target/release/tenon build "$f" "/tmp/$(basename "$f")" || exit 1; done
   commits:
     runs-on: ubuntu-latest
     steps:
@@ -24,23 +28,3 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-  trust:
-    runs-on: ubuntu-latest
-    env:
-      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: tools/get-z3.sh
-      - run: tools/get-bitwuzla.sh
-      - run: cargo build --locked --release
-      - run: tests/check-trust.sh target/release/tenon
-      - name: every real program is proven by both solvers
-        run: for f in programs/*.tn; do [ ! -e "$f" ] || target/release/tenon build "$f" "/tmp/$(basename "$f")" || exit 1; done
-      - name: build the program that judges the review from the state before this change
-        run: |
-          git worktree add ../base "$BASE"
-          cargo build --locked --release --manifest-path ../base/Cargo.toml --target-dir ../base/target
-      - run: tools/check-trust.py check "$BASE" "$HEAD" target/release/tenon ../base/target/release/tenon

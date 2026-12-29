@@ -1,0 +1,27 @@
+# Judges a change with the files of the branch it wants to change (DECISIONS D51).
+# `pull_request_target` takes this workflow from there too. Nothing that the pull
+# request brings is run here: it is only read, with git.
+name: trust
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+permissions:
+  contents: read
+jobs:
+  trust:
+    runs-on: ubuntu-latest
+    env:
+      HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.ref }}
+          fetch-depth: 0
+      - run: git fetch origin "$HEAD"
+      - run: |
+          # Only the state before this rule existed has no judge. Removing it needs a review.
+          if [ ! -e tools/check-trust.py ]; then echo "::warning::no judge before this change"; exit 0; fi
+          cargo build --locked --release
+          tools/check-commits.py "$(git rev-parse HEAD)" "$HEAD"
+          tools/check-trust.py check "$(git rev-parse HEAD)" "$HEAD" target/release/tenon
