@@ -870,3 +870,9 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested): `arena_alloc`, `pool_init`, `pool_alloc` and `pool_free` are L2 with both solvers, in under 2 s for the file. A C program takes and returns 200,000 blocks and compares each with its own record.
 - **Everyday Tenon stays as it was:** the short reference gets one sentence, and the rest is `tenon help pointers`, as with vectors.
 - **Speed** (tested, one Intel CPU, the best of 15 runs of 100,000 calls, two repeats): the arena 1.1 to 1.5 ns per call, Rust 1.1 to 1.3. The pool 3.1 to 4.2 ns for taking and giving back, the same code in Rust 2.3 to 2.9, Rust's `Box` 13 to 15.
+
+## D88. Whole applications are part of the goal
+
+- **Decided by Ron** on 2026-12-29: Tenon is meant for whole applications in the end. Small, critical routines, called through C, come first.
+- **What it changes now:** the README, which said that applications were not meant. The order of the work stays. A choice that would block applications later needs a reason here.
+- **Not decided:** how to get there. One idea is a simpler language on top of Tenon.
