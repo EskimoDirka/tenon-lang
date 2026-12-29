@@ -41,7 +41,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
 | No vector instructions, so no competitive bulk copy or crypto speed (D8) | Brought forward by Ron: first 16-byte, then 32-byte ones, for searches, once a test shows that everyday Tenon stays as easy (D63, D70) |
-| Copies and fills of 1000 bytes and more take 2 to 5 times as long as in Rust (D69) | Next: `rep movsb` and `rep stosb`, after the agent test of D63 (D70) |
+| Copies and fills of 1000 bytes and more take 2 to 5 times as long as in Rust (D69) | `rep movsb` and `rep stosb` are in the language (D71). Next: use them in the library |
 | Comparing 16 or more bytes on each pass runs out of budget, so `find_difference` takes 8 (D69) | With the vector instructions, which need the same |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |

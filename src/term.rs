@@ -49,6 +49,10 @@ pub enum N {
     /// Old array, first byte, byte count, new array: the new one inside the
     /// range and the old one outside. `sel` always resolves it, so the solver never sees it.
     Splice(T, T, T, T),
+    /// Memory whose byte `i` is byte `i + k` of another. Only inside `Splice`, as is `Fill`.
+    Moved(T, T),
+    /// Memory with the same byte everywhere.
+    Fill(T),
     Sel(T, T),
 }
 
@@ -408,6 +412,8 @@ pub fn sel(m: T, i: T) -> T {
         N::Store(_, j, v) if i == j => v,
         N::Store(a, j, _) if apart(i, j) => sel(a, i),
         N::Store(a, j, v) if spliced(a) => ite(eq(i, j), v, sel(a, i)),
+        N::Moved(a, k) => sel(a, add(i, k)),
+        N::Fill(v) => v,
         N::Splice(old, lo, len, new) => ite(ult(sub(i, lo), len), sel(new, i), sel(old, i)),
         _ => mk(N::Sel(m, i)),
     }
@@ -429,6 +435,18 @@ fn apart(i: T, j: T) -> bool {
 pub fn splice(old: T, lo: T, len: T, new: T) -> T {
     assert!(width(lo) == 64 && width(len) == 64);
     mk(N::Splice(old, lo, len, new))
+}
+pub fn moved(m: T, k: T) -> T {
+    assert!(width(k) == 64);
+    if as_const(k) == Some(0) {
+        m
+    } else {
+        mk(N::Moved(m, k))
+    }
+}
+pub fn filled(v: T) -> T {
+    assert!(width(v) == 8);
+    mk(N::Fill(v))
 }
 pub fn store(m: T, i: T, v: T) -> T {
     assert!(width(i) == 64 && width(v) == 8);
@@ -452,7 +470,8 @@ pub fn kids(n: N) -> Vec<T> {
         N::Add(a, b) | N::Sub(a, b) | N::Mul(a, b) | N::And(a, b) | N::Xor(a, b) => vec![a, b],
         N::MulOk(a, b) | N::Eq(a, b) | N::Ult(a, b) | N::Conj(a, b) => vec![a, b],
         N::Disj(a, b) | N::Cat(a, b) | N::Sel(a, b) | N::Lshr(a, b) => vec![a, b],
-        N::Seq(_, i) => vec![i],
+        N::Moved(a, b) => vec![a, b],
+        N::Seq(_, i) | N::Fill(i) => vec![i],
     }
 }
 
@@ -488,6 +507,8 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
         N::Ite(..) => ite(k[0], k[1], k[2]),
         N::Store(..) => store(k[0], k[1], k[2]),
         N::Splice(..) => splice(k[0], k[1], k[2], k[3]),
+        N::Moved(..) => moved(k[0], k[1]),
+        N::Fill(_) => filled(k[0]),
         N::Sel(..) => sel(k[0], k[1]),
     };
     memo.insert(t, r);

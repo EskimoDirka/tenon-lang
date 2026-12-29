@@ -1041,8 +1041,10 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     };
     // That an instruction takes as long for one number as for another is up to the CPU.
     let timing = blocks.iter().any(|b| !b.secret.is_empty()).then_some("timing-independent-of-values");
+    // The C ABI promises it. Only `rep` looks at it.
+    let up = blocks.iter().any(|b| b.body.iter().any(|i| matches!(i.kind, Kind::Rep { .. }))).then_some("direction-flag-clear");
     kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain([headers]).map(s).collect())));
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));
     }

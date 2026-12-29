@@ -3,7 +3,7 @@
 //! TRUSTED.
 use crate::calls::{regs_written, Callees};
 use crate::contract::{regions, regs_in, Region};
-use crate::model::{Op, RAX, RDX, RSP};
+use crate::model::{Op, RAX, RCX, RDI, RDX, RSI, RSP};
 use crate::syntax::*;
 use crate::Diag;
 use std::collections::BTreeSet;
@@ -259,6 +259,18 @@ impl Step<'_> {
         }
         k.flags = 0;
     }
+    /// The registers are fixed: rdi to write to, rsi to read from or al to fill with, rcx to count.
+    fn rep(&mut self, k: &mut Kinds, copy: bool) {
+        let at = |base| Mem { size: 1, base, index: None, disp: 0 };
+        self.mem(k, &at(RDI), true);
+        if copy {
+            self.mem(k, &at(RSI), false);
+        } else {
+            self.int(k, (RAX, 8));
+        }
+        self.int(k, (RCX, 64));
+        k.regs[RCX as usize] = Know::Int(64);
+    }
     /// Anything but a jump or `ret`.
     fn item(&mut self, k: &mut Kinds, i: &Kind) {
         match i {
@@ -270,6 +282,7 @@ impl Step<'_> {
                 Some(v) => k.regs[*r as usize] = v,
                 None => self.bad("E-STACK", "nothing has been pushed here".into()),
             },
+            Kind::Rep { copy } => self.rep(k, *copy),
             Kind::Loop { .. } => k.flags = 0,
             Kind::Label(_) | Kind::Jcc(..) | Kind::Jmp(_) | Kind::Ret => {}
         }
@@ -409,6 +422,7 @@ fn writes(b: &Block, callees: &Callees, at: &[Kinds], h: usize, end: usize) -> L
                 let mutable = |x: &&Bind| matches!(x.ty, Ty::Region { mutable: true, .. });
                 callees[n].b.ins.iter().filter(mutable).for_each(|x| through(x.reg.0));
             }
+            Kind::Rep { .. } => through(RDI),
             Kind::Push(_) => {
                 info.slots.insert(at[i].stack.len());
             }

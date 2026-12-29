@@ -131,6 +131,8 @@ pub enum Kind {
     Jmp(String),
     Push(u8),
     Pop(u8),
+    /// `rep movsb` when true, `rep stosb` when false.
+    Rep { copy: bool },
     Call(String),
     Ret,
     Label(String),
@@ -656,6 +658,15 @@ impl Line {
                 }
                 return Ok(if m == "push" { Kind::Push(r.0) } else { Kind::Pop(r.0) });
             }
+            "rep" => {
+                let copy = match self.toks.get(1) {
+                    Some(Tok::Word(w)) if w == "movsb" => true,
+                    Some(Tok::Word(w)) if w == "stosb" => false,
+                    _ => return bad("`rep` stands only before `movsb` or `stosb`".into()),
+                };
+                self.at = 2;
+                return Ok(Kind::Rep { copy });
+            }
             _ => {}
         }
         if let Some(c) = CONDS.iter().find(|c| m.strip_prefix('j') == Some(c.0)) {
@@ -1024,6 +1035,7 @@ pub fn print_kind(k: &Kind) -> String {
         Kind::Jmp(l) => format!("jmp @{l}"),
         Kind::Push(r) => format!("push {}", REGS[*r as usize]),
         Kind::Pop(r) => format!("pop {}", REGS[*r as usize]),
+        Kind::Rep { copy } => format!("rep {}", if *copy { "movsb" } else { "stosb" }),
         Kind::Call(n) => format!("call {n}"),
         Kind::Ret => "ret".into(),
         Kind::Label(n) => format!("@{n}:"),

@@ -1,0 +1,46 @@
+block copy_all
+  in rdi = dst: &mut [u8; n]
+  in rsi = src: &[u8; n]
+  in rdx = n: u64
+  clobber rcx, rsi, rdi
+  stack 0
+  give forall i in 0..n: dst[i] == src[i]
+{
+  mov rcx, rdx
+  rep movsb
+  ret
+}
+
+block fill_all
+  in rdi = dst: &mut [u8; n]
+  in rsi = n: u64
+  in dl = v: u8
+  clobber rax, rcx, rdi
+  stack 0
+  give forall i in 0..n: dst[i] == v
+{
+  mov rcx, rsi
+  mov al, dl
+  rep stosb
+  ret
+}
+
+block insert_byte
+  in rdi = d: &mut [u8; cap]
+  in rsi = s: &[u8; n]
+  in rdx = n: u64
+  in rcx = cap: u64
+  in r8b = v: u8
+  clobber rcx, rsi, rdi, flags
+  stack 0
+  need n < cap
+  give d[0] == v
+  give forall i in 0..n: d[i + 1] == s[i]
+  give forall i in n + 1..cap: d[i] == old d[i]
+{
+  mov byte [rdi], r8b
+  add rdi, 1
+  mov rcx, rdx
+  rep movsb
+  ret
+}

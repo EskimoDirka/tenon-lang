@@ -149,6 +149,15 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                 }
             }
             Kind::Jmp(_) | Kind::Call(_) => put(i, vec![]),
+            Kind::Rep { copy } => {
+                put(i, vec![]);
+                put(i, vec![Kind::Rep { copy: !copy }]);
+                // One byte too few or too many.
+                for op in [Op::Sub, Op::Add] {
+                    let count = Ins { op, dst: Opnd::Reg((crate::model::RCX, 64)), src: Opnd::Imm(1) };
+                    put(i, vec![Kind::Ins(count), it.kind.clone()]);
+                }
+            }
             // Dropping one `push` or `pop` never keeps the stack balanced; saving the wrong register can.
             Kind::Push(r) | Kind::Pop(r) => {
                 let other = if *r == 3 { 5 } else { 3 };

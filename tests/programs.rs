@@ -670,7 +670,7 @@ fn short_reference() {
         .filter(|l| l.starts_with("| `"))
         .flat_map(|l| l.split('|').nth(1).unwrap().split('`').skip(1).step_by(2))
         .collect();
-    assert_eq!(names.len(), 41);
+    assert_eq!(names.len(), 43);
     for n in names {
         assert!(short.contains(&format!("`{n}`")), "{n}");
     }

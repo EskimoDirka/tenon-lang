@@ -246,6 +246,7 @@ impl Exec<'_> {
                 Kind::Push(r) => st.stack.push(st.regs[*r as usize]),
                 Kind::Pop(r) => st.regs[*r as usize] = st.stack.pop().expect("flow analysis let an empty stack be popped"),
                 Kind::Call(n) => self.call(&mut st, n, line),
+                Kind::Rep { copy } => self.rep(&mut st, *copy, line),
                 Kind::Loop { .. } => {
                     if !self.head(i, &mut st)? {
                         return Ok(());
@@ -353,6 +354,37 @@ impl Exec<'_> {
         let n = self.labels.len();
         self.labels.insert(v, format!("load{n}"));
         v
+    }
+
+    /// `rep movsb` and `rep stosb`: all `rcx` bytes at once. What is read may not overlap
+    /// what is written, else the CPU copies bytes that it has just written.
+    fn rep(&mut self, st: &mut State, copy: bool, line: usize) {
+        let count = (model::RCX, 64);
+        let n = self.int(st, count);
+        let mut part = |x: &mut Self, r: u8| {
+            let Val::Ptr(p, off) = st.regs[r as usize] else { panic!("flow analysis let a number be an address") };
+            let goal = Formula::plain(model::range_fits(off, n, x.e.bytes[p]));
+            let text = format!("the rcx bytes from {} can leave `{}`", reg_name((r, 64)), x.e.regions[p].name);
+            x.ob(st, true, Diag::new("E-BOUNDS", line, text), goal.clone(), &[count]);
+            st.facts.push(Fact::new(goal));
+            st.regs[r as usize] = Val::Ptr(p, add(off, n));
+            (p, off)
+        };
+        let (to, at) = part(self, model::RDI);
+        let new = if copy {
+            let (from, src) = part(self, model::RSI);
+            if from == to {
+                let goal = Formula::plain(model::apart((at, n), (src, n)));
+                let text = "the bytes that are read and written can overlap";
+                self.ob(st, true, Diag::new("E-BOUNDS", line, text), goal.clone(), &[count]);
+                st.facts.push(Fact::new(goal));
+            }
+            moved(st.mem[from], sub(src, at))
+        } else {
+            filled(self.int(st, (model::RAX, 8)))
+        };
+        st.mem[to] = splice(st.mem[to], at, n, new);
+        st.regs[model::RCX as usize] = Val::Int(b64(0));
     }
 
     /// Require what the callee's header asks for, forget what it may change,

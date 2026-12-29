@@ -117,6 +117,8 @@ impl Text {
                 let (m, lo, n, new) = (self.go(m).0, self.go(lo).0, self.go(n).0, self.go(new).0);
                 (format!("{m} with {n} bytes at {lo} from {new}"), true)
             }
+            N::Moved(m, k) => (format!("{} from {}", self.go(m).0, self.go(k).0), true),
+            N::Fill(v) => (format!("copies of {}", self.go(v).0), true),
             N::Sel(m, i) => (format!("{}[{}]", self.sub(m), self.go(i).0), false),
         }
     }

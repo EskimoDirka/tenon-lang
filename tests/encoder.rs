@@ -136,6 +136,8 @@ fn encodings_stay_fixed() {
         ("push rbp", "55"),
         ("pop r12", "415c"),
         ("neg dil", "40f6df"),
+        ("rep movsb", "f3a4"),
+        ("rep stosb", "f3aa"),
     ] {
         assert_eq!(one(t), want, "{t}");
     }

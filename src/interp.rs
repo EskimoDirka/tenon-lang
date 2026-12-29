@@ -269,6 +269,11 @@ fn enter(
             }
             Kind::Push(r) => m.stack.push(m.regs[*r as usize]),
             Kind::Pop(r) => m.regs[*r as usize] = m.stack.pop()?,
+            Kind::Rep { copy } => {
+                if m.rep(*copy).is_none() {
+                    return fail(&m, "E-BOUNDS", line, None, Some(String::new()));
+                }
+            }
             Kind::Call(n) => match m.call(n, flow, fuel)? {
                 Ok(()) => {}
                 Err(f) => return Some(Err(Box::new(Fail { line, regs: m.regs, ..*f }))),
@@ -477,6 +482,32 @@ impl Machine {
         }
         self.flags = Flags::default();
         Some(Ok(()))
+    }
+
+    /// `rep movsb` or `rep stosb`. None if it leaves a region, or if what it reads and writes overlaps.
+    pub fn rep(&mut self, copy: bool) -> Option<()> {
+        let n = self.num((model::RCX, 64));
+        let part = |r: u8| {
+            let V::Ptr(p, off) = self.regs[r as usize] else { panic!("flow analysis let a number be an address") };
+            let end = off.checked_add(n).filter(|e| *e <= self.mem[p].len() as u64);
+            Some((p, if n == 0 { 0..0 } else { off as usize..end? as usize }, V::Ptr(p, off.wrapping_add(n))))
+        };
+        let (to, at, after) = part(model::RDI)?;
+        let bytes = if copy {
+            let (from, src, after) = part(model::RSI)?;
+            if from == to && src.start.max(at.start) < src.end.min(at.end) {
+                return None;
+            }
+            let bytes = self.mem[from][src].to_vec();
+            self.regs[model::RSI as usize] = after;
+            bytes
+        } else {
+            vec![self.num((model::RAX, 8)) as u8; at.len()]
+        };
+        self.mem[to][at].copy_from_slice(&bytes);
+        self.regs[model::RDI as usize] = after;
+        self.regs[model::RCX as usize] = V::Int(0);
+        Some(())
     }
 
     pub fn step(&mut self, x: &Ins) -> Result<(), Bad> {

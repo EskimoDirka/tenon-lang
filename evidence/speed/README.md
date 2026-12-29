@@ -62,6 +62,17 @@ A prototype could prove it, and D67 built it into the checker. It proves a `fora
 
 On top of milestone 5's parallel questions (D52), the finished version takes 0.6 s for 8 bytes, 1.2 s for 16 and 1.2 s for 32. Without it, that checker takes 0.9 s and 1.9 s and refuses 32. `sabotage.py` plants bugs in it.
 
+## Does `rep` make everyday Tenon harder to write?
+
+32 agent runs, one per task, model and version (D72; rows in `rep-agents.jsonl`, where `tenon-rep` is the new version). `python3 bench/ratio.py tenon-rep tenon evidence/speed/rep-agents.jsonl`:
+
+| Model | Right, old / new | At the first attempt, old / new | Tokens, new / old |
+|---|---|---|---|
+| `claude-opus-5-6` | 8 of 8 / 8 of 8 | 8 / 8 | 1.01 (0.998 to 1.02) |
+| `claude-haiku-5-5` | 8 of 8 / 8 of 8 | 8 / 4 | 1.07 (0.96 to 1.20) |
+
+No task asks for a copy, and no run used `rep`. In the full comparison haiku got 12 of 24 at the first attempt on these tasks. The command record of `parse_u16` with opus and the new version also holds one test call of ours, made before the runs.
+
 ## Time to check an edit
 
 `python3 evidence/speed/scale.py`: one small block in a file of similar blocks.

@@ -117,7 +117,7 @@ Callers guarantee that a region is mapped, does not wrap around the address spac
 
 ## 4. Instructions
 
-These 41 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
+These 43 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
 
 | Instruction | Forms | Flags afterwards |
 |---|---|---|
@@ -136,6 +136,7 @@ These 41 are all there are; anything else is `E-INSTR`. Destination first. At mo
 | `shl` `shr` `sar` | r, constant 1..width-1 | cf zf sf; of unknown |
 | `rol` `ror` | r, constant 1..width-1 | cf; zf sf unchanged; of unknown |
 | `cmove` `cmovne` `cmovb` `cmovae` | r64,r64 | unchanged |
+| `rep movsb` `rep stosb` | none; registers are fixed, see below | unchanged |
 | `jmp` `je` `jne` `jb` `jae` `jbe` `ja` `jl` `jge` `jle` `jg` | label | unchanged |
 | `call` | block name | unknown |
 | `ret` | none | unchanged |
@@ -144,7 +145,8 @@ These 41 are all there are; anything else is `E-INSTR`. Destination first. At mo
 - The flags are unknown on entry, so set them before the first `adc` or `sbb`.
 - Constants are sign-extended from 32 bits, except `mov r64, i`, which takes any 64-bit value. Write a constant as an unsigned number of the operand's width; in 32- and 64-bit forms, write the last 32768 values as -32768 to -1.
 - Each line encodes to exactly one instruction with one fixed encoding: the shortest form in the encoder table. Jump sizes are chosen shortest-first by a fixed rule and shown in the listing.
-- There is no `div`, no string instruction, no float or vector instruction, no macro.
+- `rep movsb` copies `rcx` bytes from `[rsi]` to `[rdi]`. `rep stosb` sets `rcx` bytes at `[rdi]` to `al`. Afterwards `rdi`, and for the copy `rsi`, have moved up by that many bytes, and `rcx` is 0; list all three in `clobber`. All the bytes must lie in the regions, and the bytes read may not overlap the bytes written, else `E-BOUNDS`. With `rcx` = 0 nothing is touched. No `inv` is needed: afterwards each byte written is known. They are the fastest way to copy or fill from about 1000 bytes on. They need the direction flag clear, as the C ABI promises, and the report then lists `direction-flag-clear` under `assumed`.
+- There is no `div`, no other string instruction, no float or vector instruction, no macro.
 
 ## 5. Control flow
 
