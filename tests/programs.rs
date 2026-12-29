@@ -160,6 +160,32 @@ fn numbers_are_decided_without_memory() {
     assert!(c.ok, "{}", c.json);
 }
 
+/// One wrong jump or bound. The right one is offered, and nothing that does not pass.
+#[test]
+fn repairs_are_checked() {
+    let parse = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/parse_u64.tn")).unwrap();
+    for (src, a, b) in [
+        (sample("copy"), "  jb @next", "  jbe @next"),
+        (sample("copy"), "  inv rcx < n", "  inv rcx <= n"),
+        (sample("find_byte"), "  jb @next", "  jne @next"),
+        (parse.clone(), "  ja @done\n  jb @add", "  jae @done\n  jb @add"),
+        (parse, "  jb @next", "  jbe @next"),
+    ] {
+        let wrong = src.replacen(a, b, 1);
+        let c = check(&wrong);
+        let fixes: Vec<_> = c.reports[0].problems.iter().flat_map(|p| p.repairs.clone()).collect();
+        assert!(c.ok || !fixes.is_empty(), "{b}: {}", c.json);
+        for f in fixes {
+            let mut lines: Vec<String> = wrong.lines().map(String::from).collect();
+            for (l, from, to) in &f {
+                assert!(lines[l - 1].contains(from.as_str()));
+                lines[l - 1] = lines[l - 1].replace(from.as_str(), to);
+            }
+            assert!(check(&(lines.join("\n") + "\n")).ok, "{f:?}");
+        }
+    }
+}
+
 /// Written by an agent in the full comparison (D45) and refused then: the solver ran out of its budget.
 #[test]
 fn reading_a_ring_buffer_is_proven() {

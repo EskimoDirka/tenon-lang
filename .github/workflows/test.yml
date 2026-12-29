@@ -8,11 +8,29 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
       - run: tools/get-z3.sh
       - run: tools/get-bitwuzla.sh
-      - run: cargo test --locked --no-fail-fast
+      # The largest file alone, the others in turn. Listed by `ls`, so that no new file is forgotten.
+      - run: |
+          case $PART in
+            0) set -- --lib --bins --test programs ;;
+            *) set -- $(ls tests/*.rs | grep -v /programs.rs | awk "NR % 2 == $PART - 1" | sed 's|tests/\(.*\).rs|--test \1|') ;;
+          esac
+          echo "$@"
+          cargo test --locked --no-fail-fast "$@"
+        env:
+          PART: ${{ matrix.part }}
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/get-z3.sh
       - run: cargo build --locked --release
       - run: tests/check-trust.sh target/release/tenon
   # A job of its own, because the tests need no review and could replace the program that proves.

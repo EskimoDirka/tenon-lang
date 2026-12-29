@@ -7,6 +7,7 @@ use crate::term::*;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
@@ -39,17 +40,22 @@ impl Drop for Proc {
         let _ = self.child.wait();
     }
 }
+pub type Question = (String, Vec<String>);
 pub struct Solver {
     path: String,
     /// Bitwuzla, if every answer needs its agreement.
     second: Option<String>,
     proc: Option<Proc>,
     /// By question and by the values asked for, which an answer carries.
-    seen: HashMap<(String, Vec<String>), Verdict>,
+    seen: HashMap<Question, Verdict>,
+    /// Questions of other solvers that had a counterexample. Not asked again: there is no proof.
+    pub refuted: Arc<HashSet<Question>>,
     pub queries: usize,
     pub time: Duration,
     /// Changes the solver's choices, not what counts as a proof. For tests of how steady proofs are.
     pub seed: Option<u32>,
+    /// Steps per question, at most `RLIMIT`.
+    pub budget: u64,
 }
 
 fn find(name: &str, var: &str) -> String {
@@ -77,7 +83,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3");
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed: None })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, budget: RLIMIT })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -91,8 +97,13 @@ impl Solver {
     }
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
-        let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), queries: 0, time: Duration::ZERO, seed }
+        let (seed, second, budget) = (self.seed, self.second.clone(), self.budget);
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), refuted: Arc::default(), queries: 0, time: Duration::ZERO, seed, budget }
+    }
+
+    /// The questions so far that had a counterexample.
+    pub fn refutations(&self) -> Vec<Question> {
+        self.seen.iter().filter(|x| matches!(x.1, Verdict::Refuted(_))).map(|x| x.0.clone()).collect()
     }
 
     /// End the solver process. The next question starts another.
@@ -161,9 +172,13 @@ impl Solver {
         if let Some(v) = self.seen.get(&key) {
             return v.clone();
         }
+        if self.refuted.contains(&key) {
+            return Verdict::Unknown("refuted before".into());
+        }
         let t = Instant::now();
         self.queries += 1;
-        let mut v = self.ask(&key.0, &key.1);
+        let limit = format!(":rlimit {})", self.budget);
+        let mut v = self.ask(&key.0.replacen(&format!(":rlimit {RLIMIT})"), &limit, 1), &key.1);
         if let (Some(b), false) = (&self.second, matches!(v, Verdict::Unknown(_))) {
             let want = if v == Verdict::Proved { "unsat" } else { "sat" };
             let got = ask_second(b, &key.0);
