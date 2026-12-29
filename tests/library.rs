@@ -84,6 +84,13 @@ fn broken_versions_are_refused() {
         ("find_byte", "[rdi + r11]", "[rdi + r11 + 1]", "E-BOUNDS"),
         ("find_byte", "jne @tail", "je @tail", "E-GIVE"),
         ("find_difference", "  jne @byte\n", "", "E-INV"),
+        // The steps of 32 bytes.
+        ("find_byte", "  sub r8, 32\n", "  sub r8, 31\n", "E-BOUNDS"),
+        ("find_byte", "  add rax, 32\n", "  add rax, 33\n", "E-INV"),
+        ("find_byte", "  punpcklqdq xmm1, xmm1\n", "", "E-INV"),
+        ("find_byte", "  bsf ecx, ecx\n", "", "E-GIVE"),
+        ("find_difference", "  mov rax, r8\n", "", "E-BOUNDS"),
+        ("find_difference", "  add rax, rcx\n", "", "E-GIVE"),
         ("find_difference", "qword [rsi + rax]\n", "qword [rdi + rax]\n", "E-INV"),
     ] {
         let good = block(name);

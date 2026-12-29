@@ -736,6 +736,15 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **Tried:** stopping at the first case that is not proven. 33 s became 32 s, or 28 s when a case that ran out of budget also stopped the attempt. Not worth a change in trusted code.
 - **Next:** remembered answers (D64 c), or fewer repairs for blocks whose check is slow. Measure on wrong programs first, as in D57.
 
+## D78. The library searches and compares 32 bytes per pass
+
+- **What:** `find_byte` and `find_difference` use the vectors of D75 from 32 bytes on. Shorter inputs take the old path of 8 bytes per pass.
+- **Options for short inputs:** (a) vectors and then single bytes, as in the test programs; (b) keep the old path below 32. (b): at 8 bytes (a) is about as slow as an ordinary Rust loop, and (b) takes 0.35 to 0.64 of its time.
+- **The headers change:** `clobber` now lists the xmm registers and, for `find_difference`, `r9`. So another agent had to approve them, and a caller that keeps something in those registers is refused until it saves or moves it. The `give` lines are the same.
+- **Result** (tested, one Intel CPU, three alignments, two Rust builds), time divided by that of the best Rust function, `memchr` or `==`: at most 1.06 up to 100 bytes, 1.9 to 2.3 at 1000 bytes, 2.5 to 3.1 at 16 KB. Against an ordinary Rust loop: 0.13 or less from 100 bytes on.
+- **Goal of D60 for these two:** reached up to 100 bytes. Longer inputs need 32-byte registers.
+- **Cost:** a check of one of them takes about 8 s, before 2 to 5 s.
+
 ## Trusted base
 
 | Part | Where |
