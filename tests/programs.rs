@@ -178,6 +178,20 @@ fn reading_a_ring_buffer_is_proven() {
     assert!(p.d.msg.ends_with("after a pass through the loop"), "{}", p.d.msg);
 }
 
+/// The other direction. Six earlier forms of this contract ran out of the solver's budget.
+#[test]
+fn writing_a_ring_buffer_is_proven() {
+    let good = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/ring_write.tn")).unwrap();
+    let c = check(&good);
+    assert!(c.ok, "{}", c.json);
+    // Goes on past the end of the buffer.
+    let c = check(&good.replacen("@wrap:\n  xor eax, eax\n", "@wrap:\n", 1));
+    assert!(c.reports[0].level == Level::None && codes(&c)[0].0 == "E-INV", "{}", c.json);
+    // Leaves out one of the stores.
+    let c = check(&good.replacen("  mov byte [rdi + rax], r10b\n", "", 1));
+    assert!(!c.ok && c.reports[0].tests.as_ref().unwrap().failed.is_some(), "{}", c.json);
+}
+
 /// No region is longer than 2^56 bytes, so an end index is never `MAX`. A length in the
 /// caller's hands is still not trusted: a block cannot claim a region longer than that.
 #[test]
