@@ -16,12 +16,13 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-pub const TRUSTED_PARTS: [&str; 7] = [
+pub const TRUSTED_PARTS: [&str; 8] = [
     "instruction-model",
     "encoder",
     "checker",
     "solver",
     "caller-regions-valid",
+    "regions-at-most-2^56-bytes",
     "no-concurrent-writes",
     "stack-available",
 ];
@@ -67,6 +68,8 @@ pub struct Tests {
     pub passed: usize,
     /// Runs stopped at the step limit. Never a pass.
     pub unfinished: usize,
+    /// Runs on which some contract line covered too many numbers to try. Never a pass.
+    pub skipped: usize,
     /// Line of the broken rule, and the input.
     pub failed: Option<(usize, Input)>,
 }
@@ -134,9 +137,10 @@ fn internal(b: &Block, r: &mut Report, m: String) {
 /// L1, then the mutation check. Both only run the block on the instruction model.
 fn run_tests(b: &Block, all: &[Block], i: &Inputs, o: &Opts, r: &mut Report) {
     let Ok(flow) = flow_of(b, all) else { return };
-    let mut t = Tests { seed: o.seed, passed: 0, unfinished: 0, failed: None };
+    let mut t = Tests { seed: o.seed, passed: 0, unfinished: 0, skipped: 0, failed: None };
     for x in &i.all {
         match interp::run_with(b, &flow, x, false) {
+            Some(Ok(d)) if d.skipped => t.skipped += 1,
             Some(Ok(_)) => t.passed += 1,
             // A callee that breaks its own header says nothing about this block.
             Some(Err(f)) if f.callee.is_some() => t.unfinished += 1,
@@ -180,6 +184,40 @@ fn run_tests(b: &Block, all: &[Block], i: &Inputs, o: &Opts, r: &mut Report) {
     }
 }
 
+/// How many ways the proofs of one block are shared out.
+const PARTS: usize = 8;
+
+/// What one thread finds out about a block.
+#[derive(Default)]
+struct Part {
+    contract: &'static str,
+    /// Number of the obligation, whether it belongs to L0, and what is wrong.
+    found: Vec<(usize, bool, Problem)>,
+    relies: bool,
+    /// How many claims there are, and how many of them this part answers for.
+    claims: (usize, usize),
+    /// The body could not be walked at all.
+    stuck: Option<Diag>,
+}
+impl Part {
+    fn prove<'a>(&mut self, b: &Block, f: &Flow, e: &Entry, seen: &[(Input, Fail)], obs: impl Iterator<Item = (usize, &'a Ob)> + Clone, sv: &mut Solver) {
+        for l0 in [true, false] {
+            for (n, o) in obs.clone().filter(|o| o.1.l0 == l0) {
+                if self.found.iter().any(|(_, _, p)| p.d.line == o.d.line && p.d.code == o.d.code) {
+                    continue;
+                }
+                if let Some(p) = discharge(b, f, e, seen, o, sv, &mut self.relies) {
+                    self.found.push((n, l0, p));
+                }
+            }
+            // Code that is not safe gets no further.
+            if !self.found.is_empty() {
+                return;
+            }
+        }
+    }
+}
+
 fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report {
     let mut r = Report {
         id: b.name.clone(),
@@ -200,32 +238,68 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report
         r.problems.push(d.into());
         return r;
     }
-    let e = symex::entry(b);
-    let (contract, found) = contract_checks(b, &e, &inputs.small, sv);
+    let flow = flow_of(b, all);
+    let seen = flow.as_ref().map_or(vec![], |f| broken(b, f, &inputs.all));
+    // Part 0 checks the contract, the others share out what the body must prove. The number
+    // of parts is fixed, and each has a solver of its own, so the answers are the same on
+    // every machine. Terms belong to one thread, so each part builds its own.
+    let solvers: Vec<Mutex<Solver>> = (0..=PARTS).map(|_| Mutex::new(sv.fresh())).collect();
+    let done = in_parallel(if flow.is_ok() { PARTS + 1 } else { 1 }, |k| {
+        let mut sv = solvers[k].lock().unwrap();
+        let mut part = Part::default();
+        let e = symex::entry(b);
+        match &flow {
+            _ if k == 0 => {
+                let (c, found) = contract_checks(b, &e, &inputs.small, &mut sv);
+                (part.contract, part.found) = (c, found.into_iter().map(|p| (0, true, p)).collect());
+            }
+            Ok(f) => match symex::run(b, f, &e) {
+                Ok(obs) => {
+                    let mine = obs.iter().enumerate().skip(k - 1).step_by(PARTS);
+                    part.claims = (obs.len(), mine.clone().count());
+                    part.prove(b, f, &e, &seen, mine, &mut sv)
+                }
+                Err(d) => part.stuck = Some(d),
+            },
+            Err(_) => unreachable!(),
+        }
+        sv.stop();
+        (part, sv.queries, sv.time)
+    });
+    let mut parts = vec![];
+    for (p, queries, time) in done {
+        sv.queries += queries;
+        sv.time += time;
+        parts.push(p);
+    }
+    let first = parts.remove(0);
+    let contract = first.contract;
     r.contract = Some(contract);
-    r.problems = found;
-    let flow = match flow_of(b, all) {
+    r.problems = first.found.into_iter().map(|f| f.2).collect();
+    let flow = match flow {
         Ok(f) => f,
         Err(ds) => {
             r.problems.splice(0..0, ds.into_iter().map(Problem::from));
             return r;
         }
     };
-    let obs = match symex::run(b, &flow, &e) {
-        Ok(o) => o,
-        Err(d) => {
-            r.problems.insert(0, d.into());
-            return r;
-        }
-    };
-    let mut body = vec![];
+    if let Some(d) = parts.iter_mut().find_map(|p| p.stuck.take()) {
+        r.problems.insert(0, d.into());
+        return r;
+    }
+    let sum: usize = parts.iter().map(|p| p.claims.1).sum();
+    if parts.iter().any(|p| p.claims.0 != sum) {
+        internal(b, &mut r, "the parts of the proof do not add up".into());
+        return r;
+    }
+    r.relies = parts.iter().any(|p| p.relies);
+    let mut found: Vec<(usize, bool, Problem)> = parts.into_iter().flat_map(|p| p.found).collect();
+    found.sort_by_key(|f| f.0);
+    let mut body: Vec<Problem> = vec![];
     for l0 in [true, false] {
-        for o in obs.iter().filter(|o| o.l0 == l0) {
-            if body.iter().any(|p: &Problem| p.d.line == o.d.line && p.d.code == o.d.code) {
-                continue;
-            }
-            if let Some(p) = discharge(b, &flow, &e, &inputs.all, o, sv, &mut r.relies) {
-                body.push(p);
+        for (_, _, p) in found.iter().filter(|f| f.1 == l0) {
+            if !body.iter().any(|q| p.d.line == q.d.line && p.d.code == q.d.code) {
+                body.push(p.clone());
             }
         }
         // An L2 claim means nothing about code that is not safe.
@@ -273,6 +347,9 @@ fn tests_json(r: &Report, t: &Tests, blocks: &[Block]) -> J {
     if t.unfinished > 0 {
         kv.push(("unfinished", J::Num(t.unfinished as u64)));
     }
+    if t.skipped > 0 {
+        kv.push(("skipped", J::Num(t.skipped as u64)));
+    }
     if let Some((line, i)) = &t.failed {
         let rs = blocks.iter().find(|b| b.name == r.id).map(regions).unwrap_or_default();
         let mut f = vec![];
@@ -296,42 +373,49 @@ fn mem_json(rs: &[Region], mem: &[Vec<u8>]) -> J {
     J::Obj(rs.iter().zip(mem).map(|(r, m)| (r.name.clone(), hex(m))).collect())
 }
 
-fn discharge(b: &Block, flow: &Flow, e: &Entry, small: &[Input], o: &Ob, sv: &mut Solver, relies: &mut bool) -> Option<Problem> {
+fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, sv: &mut Solver, relies: &mut bool) -> Option<Problem> {
     let ints = int_names(b);
     let mut show: Vec<T> = ints.iter().map(|n| e.names[*n]).collect();
     show.extend(o.show.iter().map(|x| x.1));
     if let Some(a) = &o.access {
         show.extend([a.off, e.bytes[a.region]]);
     }
+    let same = || seen.iter().filter(|x| (x.1.code, x.1.line) == (o.d.code, o.d.line));
+    let here = |x: &&(Input, Fail)| x.1.place.as_ref().is_some_and(|p| o.d.msg.ends_with(p.as_str()));
+    let ran = same().find(here).or_else(|| same().next());
+    // A claim that a run has shown to be false needs no solver.
+    let sure = ran.as_ref().is_some_and(here);
     // Safety should not hang on a promise that may turn out false, so first try without.
-    let promised = o.l0 && o.facts.iter().any(|f| f.promised && !f.mem);
+    let promised = !sure && o.l0 && o.facts.iter().any(|f| f.promised && !f.mem);
     if promised {
         let own: Vec<Fact> = o.facts.iter().filter(|f| !f.promised).cloned().collect();
         if sv.prove(&own, true, &o.goal, &o.cands, &[]) == Verdict::Proved {
             return None;
         }
     }
-    let vals = match sv.prove_numbers(&o.facts, o.l0, &o.goal, &o.cands, &show) {
-        Verdict::Proved => {
-            *relies |= promised;
-            return None;
-        }
-        Verdict::Refuted(v) => Some(v),
-        Verdict::Unknown(why) => {
-            // Running it may still show that the claim is false.
-            if real_run(b, flow, small, None, &o.d).is_none() {
+    let mut vals = None;
+    if !sure {
+        match sv.prove_numbers(&o.facts, o.l0, &o.goal, &o.cands, &show) {
+            Verdict::Proved => {
+                *relies |= promised;
+                return None;
+            }
+            Verdict::Refuted(v) => vals = Some(v),
+            // A run has shown that the claim is false on some path, if not on this one.
+            Verdict::Unknown(_) if ran.is_some() => {}
+            Verdict::Unknown(why) => {
                 let m = format!("could not decide {} ({}): {why}", o.d.code, o.d.msg);
                 return Some(Diag::new("E-UNKNOWN", o.d.line, m).into());
             }
-            None
         }
-    };
+    }
     let mut p = Problem::from(o.d.clone());
     let model: Option<Vec<(String, u64)>> =
         vals.as_ref().map(|v| ints.iter().zip(v).map(|(n, v)| (n.to_string(), *v)).collect());
+    let ran = ran.cloned().or_else(|| run_model(b, flow, model.as_ref()?, &o.d));
     let mut put = |k: &str, v: J| p.more.push((k.into(), v));
     let region = |k: usize| s(e.regions[k].name.clone());
-    if let Some((i, f)) = real_run(b, flow, small, model.as_deref(), &o.d) {
+    if let Some((i, f)) = ran {
         if let Some((k, off, size)) = f.access {
             put("region", region(k));
             put("offset", J::Num(off));
@@ -367,21 +451,27 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, small: &[Input], o: &Ob, sv: &mu
     Some(p)
 }
 
-/// The smallest input whose run breaks this very rule on this very line.
-fn real_run(b: &Block, flow: &Flow, small: &[Input], model: Option<&[(String, u64)]>, d: &Diag) -> Option<(Input, Fail)> {
-    let hit = |i: &Input| match interp::run(b, flow, i) {
-        Some(Err(f)) if f.code == d.code && f.line == d.line => Some((i.clone(), *f)),
-        _ => None,
-    };
-    small.iter().find_map(hit).or_else(|| {
-        let rs = regions(b);
-        let mem = interp::fill(&rs, model?, &mut interp::Rng(2), 0)?;
-        let i = Input { ints: model?.to_vec(), mem };
-        if !interp::cheap(&i) {
-            return None;
+/// The claims that runs show to be false, each with the smallest input that does. A run stops at the first.
+fn broken(b: &Block, flow: &Flow, inputs: &[Input]) -> Vec<(Input, Fail)> {
+    let mut out: Vec<(Input, Fail)> = vec![];
+    for i in inputs {
+        if let Some(Err(f)) = interp::run(b, flow, i) {
+            if !out.iter().any(|x| (x.1.code, x.1.line, &x.1.place) == (f.code, f.line, &f.place)) {
+                out.push((i.clone(), *f));
+            }
         }
-        interp::allowed(b, &rs, &i).and_then(|_| hit(&i))
-    })
+    }
+    out
+}
+/// Does the solver's input really break this rule, with some contents of the memory?
+fn run_model(b: &Block, flow: &Flow, model: &[(String, u64)], d: &Diag) -> Option<(Input, Fail)> {
+    let rs = regions(b);
+    let mem = interp::fill(&rs, model, &mut interp::Rng(2), 0)?;
+    let i = Input { ints: model.to_vec(), mem };
+    if !interp::cheap(&i) || interp::allowed(b, &rs, &i).is_none() {
+        return None;
+    }
+    broken(b, flow, &[i]).into_iter().find(|x| (x.1.code, x.1.line) == (d.code, d.line))
 }
 
 // ---- contract checks, SPEC section 7 ----
@@ -563,7 +653,7 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
         let outs: Vec<(String, u64)> = b.outs.iter().map(|o| (o.name.clone(), v.next().unwrap())).collect();
         let get = |n: &str| input.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
         let w = World { b, regions: &e.regions, ints: &get, reg: &|_| None, now: &now, entry: &entry };
-        if !b.give.iter().all(|c| w.truth(&c.e) == Some(true)) {
+        if !b.give.iter().all(|c| w.truth(&c.e) == Ok(true)) {
             return None;
         }
         let kv = e.regions.iter().zip(&now).filter(|x| x.0.mutable).map(|(r, m)| (r.name.clone(), hex(m)));
@@ -876,6 +966,7 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
         (_, None) => "agent-names",
         _ => "key-issuer",
     };
+    kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
     kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));

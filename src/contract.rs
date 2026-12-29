@@ -476,35 +476,47 @@ pub struct World<'a> {
     pub now: &'a [Vec<u8>],
     pub entry: &'a [Vec<u8>],
 }
-/// `None` means the expression is undefined here.
+/// Why a line has no value on some input.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum NoValue {
+    /// It overflows or reads outside a region: a fault of the contract.
+    Undefined,
+    /// A `forall` covers too many numbers to try. Nothing is wrong with it, but nothing was tested.
+    TooLong,
+}
+use NoValue::*;
+/// A longer `forall` is tried on its first `FIRST` numbers only. It may turn out false, never true.
+const LONGEST: u64 = 1 << 20;
+const FIRST: u64 = 1 << 12;
+
 impl World<'_> {
-    pub fn truth(&self, e: &Expr) -> Option<bool> {
+    pub fn truth(&self, e: &Expr) -> Result<bool, NoValue> {
         self.ev(e, &mut vec![], false).map(|v| v != 0)
     }
-    pub fn int(&self, e: &Expr) -> Option<u64> {
+    pub fn int(&self, e: &Expr) -> Result<u64, NoValue> {
         self.ev(e, &mut vec![], false)
     }
-    fn ev(&self, e: &Expr, env: &mut Vec<(String, u64)>, in_def: bool) -> Option<u64> {
-        Some(match e {
+    fn ev(&self, e: &Expr, env: &mut Vec<(String, u64)>, in_def: bool) -> Result<u64, NoValue> {
+        Ok(match e {
             Expr::Num(n) => *n,
             Expr::Max => u64::MAX,
-            Expr::Reg(r) => (self.reg)(*r)?,
+            Expr::Reg(r) => (self.reg)(*r).ok_or(Undefined)?,
             Expr::Name(n) => {
                 if let Some(x) = env.iter().find(|x| x.0 == *n) {
                     x.1
                 } else if let Some(d) = self.b.defs.iter().find(|d| d.0 == *n) {
                     self.ev(&d.1.e, env, true)?
                 } else {
-                    (self.ints)(n)?
+                    (self.ints)(n).ok_or(Undefined)?
                 }
             }
             Expr::Elem { old, region, ix } => {
                 let i = self.ev(ix, env, in_def)?;
-                let k = self.regions.iter().position(|r| r.name == *region)?;
+                let k = self.regions.iter().position(|r| r.name == *region).ok_or(Undefined)?;
                 let m = if *old || in_def { &self.entry[k] } else { &self.now[k] };
                 let n = self.regions[k].elem as usize;
-                let at = usize::try_from(i).ok()?.checked_mul(n)?;
-                let bytes = m.get(at..at.checked_add(n)?)?;
+                let at = usize::try_from(i).ok().and_then(|i| i.checked_mul(n)).ok_or(Undefined)?;
+                let bytes = at.checked_add(n).and_then(|end| m.get(at..end)).ok_or(Undefined)?;
                 bytes.iter().rev().fold(0, |v, b| v << 8 | *b as u64)
             }
             Expr::Not(a) => (self.ev(a, env, in_def)? == 0) as u64,
@@ -517,24 +529,25 @@ impl World<'_> {
             }
             Expr::Forall { var, lo, hi, body } => {
                 let (lo, hi) = (self.ev(lo, env, in_def)?, self.ev(hi, env, in_def)?);
-                if hi.saturating_sub(lo) > 1 << 20 {
-                    return None;
-                }
-                for i in lo..hi {
+                let long = hi.saturating_sub(lo) > LONGEST;
+                for i in lo..if long { lo + FIRST } else { hi } {
                     env.push((var.clone(), i));
                     let r = self.ev(body, env, in_def);
                     env.pop();
                     if r? == 0 {
-                        return Some(0);
+                        return Ok(0);
                     }
+                }
+                if long {
+                    return Err(TooLong);
                 }
                 1
             }
             Expr::Bin(o, a, c) => {
                 let a = self.ev(a, env, in_def)?;
                 match (o, a != 0) {
-                    (BinOp::And, false) => return Some(0),
-                    (BinOp::Or, true) => return Some(1),
+                    (BinOp::And, false) => return Ok(0),
+                    (BinOp::Or, true) => return Ok(1),
                     _ => {}
                 }
                 let c = self.ev(c, env, in_def)?;
@@ -546,9 +559,9 @@ impl World<'_> {
                     BinOp::Le => (a <= c) as u64,
                     BinOp::Gt => (a > c) as u64,
                     BinOp::Ge => (a >= c) as u64,
-                    BinOp::Add => a.checked_add(c)?,
-                    BinOp::Sub => a.checked_sub(c)?,
-                    BinOp::Mul => a.checked_mul(c)?,
+                    BinOp::Add => a.checked_add(c).ok_or(Undefined)?,
+                    BinOp::Sub => a.checked_sub(c).ok_or(Undefined)?,
+                    BinOp::Mul => a.checked_mul(c).ok_or(Undefined)?,
                 }
             }
         })
@@ -577,7 +590,7 @@ pub fn compare(b: &Block, rs: &[Region], ints: &[(String, u64)], entry: &[Vec<u8
         b.loose.iter().filter(|l| l.name == name).any(|l| match (&l.range, at) {
             (None, _) => true,
             (Some((lo, hi)), Some(i)) => match (w.int(lo), w.int(hi)) {
-                (Some(lo), Some(hi)) => lo <= i as u64 && (i as u64) < hi,
+                (Ok(lo), Ok(hi)) => lo <= i as u64 && (i as u64) < hi,
                 _ => false,
             },
             _ => false,

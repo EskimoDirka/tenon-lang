@@ -127,8 +127,8 @@ pub fn confirm(b: &Block, all: &[Block], input: &[&str], a: &Attack, sv: &mut So
             }
             let ints = |n: &str| i.ints.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
             let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &mem, entry: &i.mem };
-            Ok(match b.give.iter().find(|c| w.truth(&c.e) != Some(true)) {
-                Some(c) => Err(format!("the contract refuses this result: `give {}` is false", print_expr(&c.e))),
+            Ok(match b.give.iter().find(|c| w.truth(&c.e) != Ok(true)) {
+                Some(c) => Err(format!("the contract refuses this result: `give {}` is false or cannot be tried on it", print_expr(&c.e))),
                 None => Ok(claim("accepted-result", vec![("result", result_json(&rs, &outs, &mem))])),
             })
         }

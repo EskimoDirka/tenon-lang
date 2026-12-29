@@ -140,23 +140,104 @@ fn shifted_elements_count_as_fixed() {
 /// Whether `len - k` wraps does not depend on memory, so facts about memory may not use up the budget.
 #[test]
 fn numbers_are_still_checked_beside_memory() {
-    let head = "block f\n  in rdi = d: &mut [u8; n]\n  in rsi = n: u64\n  clobber none\n  stack 0\n  give forall i in 0..n: d[i] == old d[i]\n";
-    for (line, want) in [("n + 1 > n", Some("C-UNDEF")), ("n <= MAX - 1 => n + 1 > n", None)] {
+    let head = "block f\n  in rdi = d: &mut [u8; n]\n  in rsi = n: u64\n  in rcx = m: u64\n  clobber none\n  stack 0\n  give forall i in 0..n: d[i] == old d[i]\n";
+    // `n` counts bytes in memory, so `n + 1` never overflows. `m` is any number.
+    for (line, want) in [("m + 1 > m", Some("C-UNDEF")), ("m <= MAX - 1 => m + 1 > m", None), ("n + 1 > n", None)] {
         let c = check(&format!("{head}  give {line}\n{{\n  ret\n}}\n"));
         assert_eq!(codes(&c).last().map(|x| x.0), want, "{line}: {}", c.json);
         // The question is asked without and with memory facts. The answer must still carry its values.
         assert!(want.is_none() || !c.json.to_string().contains(r#""in":{}"#), "{}", c.json);
     }
     // The same for a claim at a loop head. This once stopped the checker.
-    let body = "{\n  xor eax, eax\n  test rsi, rsi\n  je @end\nloop @l\n  inv rax < n\n  inv forall i in 0..n: d[i] == old d[i]\n  inv rax + n >= n\n  dec n - rax\n  add rax, 1\n  cmp rax, rsi\n  jb @l\n@end:\n  ret\n}\n";
+    let body = "{\n  xor eax, eax\n  test rsi, rsi\n  je @end\nloop @l\n  inv rax < n\n  inv forall i in 0..n: d[i] == old d[i]\n  inv rax + m >= m\n  dec n - rax\n  add rax, 1\n  cmp rax, rsi\n  jb @l\n@end:\n  ret\n}\n";
     let c = check(&(head.replace("clobber none", "clobber rax, flags") + body));
-    assert!(codes(&c).iter().any(|x| x.0 == "C-UNDEF" && x.1 == 14), "{}", c.json);
+    assert!(codes(&c).iter().any(|x| x.0 == "C-UNDEF" && x.1 == 15), "{}", c.json);
 }
 
 #[test]
 fn numbers_are_decided_without_memory() {
     let c = check(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/close_gap.tn")).unwrap());
     assert!(c.ok, "{}", c.json);
+}
+
+/// Written by an agent in the full comparison (D45) and refused then: the solver ran out of its budget.
+#[test]
+fn reading_a_ring_buffer_is_proven() {
+    let good = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/ring_read.tn")).unwrap();
+    let c = check(&good);
+    assert!(c.ok, "{}", c.json);
+    // Copies one byte too many when the head is just past the end.
+    let c = check(&good.replacen("  cmp r9, rcx\n  jae @bad\n", "  cmp r9, rcx\n  ja @bad\n", 1));
+    assert!(c.reports[0].level == Level::None && codes(&c) == [("E-INV", 41)], "{}", c.json);
+    // One store left out. The tests must reach the case where the buffer is usable, or they show nothing.
+    let c = check(&good.replacen("  mov byte [rdi + rax], r11b\n", "", 1));
+    let r = &c.reports[0];
+    assert!(!c.ok && r.tests.as_ref().unwrap().failed.is_some(), "{}", c.json);
+    // The message says where a run broke the rule, not only that it did.
+    let p = r.problems.iter().find(|p| (p.d.code, p.d.line) == ("E-INV", 45)).unwrap();
+    assert!(p.d.msg.ends_with("after a pass through the loop"), "{}", p.d.msg);
+}
+
+/// No region is longer than 2^56 bytes, so an end index is never `MAX`. A length in the
+/// caller's hands is still not trusted: a block cannot claim a region longer than that.
+#[test]
+fn regions_have_a_real_size() {
+    let end = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/find_or_max.tn")).unwrap();
+    let c = check(&end);
+    assert!(c.ok, "{}", c.json);
+    assert!(c.json.to_string().contains("regions-at-most-2^56-bytes"));
+    let give = |head: &str, g: &str| codes(&check(&block(&format!("{head} / clobber none / stack 0 / give {g}"), "ret"))).first().map(|x| x.0);
+    let bytes = "in rdi = s: &[u8; n] / in rsi = n: u64";
+    assert_eq!(give(bytes, "n <= 0x100000000000000"), None);
+    assert_eq!(give(bytes, "n < 0x100000000000000"), Some("E-GIVE"));
+    // The limit is in bytes, not elements.
+    let wide = "in rdi = s: &[u64; n] / in rsi = n: u64";
+    assert_eq!(give(wide, "n <= 0x20000000000000"), None);
+    assert_eq!(give(wide, "n < 0x20000000000000"), Some("E-GIVE"));
+    // A number that is no length has no limit.
+    assert_eq!(give("in rsi = n: u64", "n <= 0x100000000000000"), Some("E-GIVE"));
+    assert_eq!(give(&format!("{bytes} / need n > 0x100000000000000"), "n > 0"), Some("C-VACUOUS"));
+}
+
+/// The caller must show that what it passes on keeps the limit, as its callee relies on it.
+#[test]
+fn calls_keep_the_limit() {
+    let callee = "block g\n  in rdi = s: &[u8; n]\n  in rsi = n: u64\n  clobber none\n  stack 0\n  give n <= 0x100000000000000\n{\n  ret\n}\n";
+    let caller = |need: &str| format!("block f\n  in rdi = s: &[u8; 0]\n  in rsi = n: u64\n  clobber none\n  stack 8\n{need}  give n <= 0x100000000000000\n{{\n  call g\n  ret\n}}\n\n{callee}");
+    // An empty region of the caller may stand for no other length.
+    let c = check(&caller(""));
+    assert!(!c.ok && codes(&c).iter().any(|x| x.0 == "E-CALL"), "{}", c.json);
+    let c = check(&caller("  need n == 0\n"));
+    assert!(c.ok, "{}", c.json);
+}
+
+/// A `forall` over more numbers than the tests can walk through is left to the proof.
+#[test]
+fn long_ranges_are_skipped_not_undefined() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/find_or_max.tn")).unwrap();
+    let src = src.replace("give r != MAX => forall i in 0..r: buf[i]", "give forall i in 0..r: i < n => buf[i]");
+    let c = check(&src);
+    assert!(c.ok, "{}", c.json);
+    let t = c.reports[0].tests.as_ref().unwrap();
+    assert!(t.skipped > 0 && t.passed >= 10 && t.failed.is_none());
+    // A wrong one is still caught where the first numbers show it, and never passes.
+    let c = check(&src.replace("i < n => buf[i] != want", "i < n => buf[i] == want"));
+    assert!(codes(&c).iter().any(|x| x.0 == "E-GIVE") && !c.json.to_string().contains("E-INTERNAL"), "{}", c.json);
+}
+
+/// The claims of a block are shared out over several solvers. None may get lost on the way.
+#[test]
+fn every_claim_is_checked() {
+    let head = "block t\n  in rdi = x: u64\n  out rax = r: u64\n  clobber none\n  stack 0\n";
+    let file = |wrong: usize| {
+        let give = |k| if k == wrong { "  give r != x\n" } else { "  give r == x\n" };
+        format!("{head}{}{{\n  mov rax, rdi\n  ret\n}}\n", (0..18).map(give).collect::<String>())
+    };
+    assert!(check(&file(99)).ok);
+    for k in 0..18 {
+        let c = check(&file(k));
+        assert_eq!(codes(&c).iter().filter(|x| x.0 == "E-GIVE").collect::<Vec<_>>(), [&("E-GIVE", 6 + k)], "{}", c.json);
+    }
 }
 
 #[test]
@@ -273,10 +354,10 @@ fn rejected_cases() {
         // contracts
         ("contradictory needs", h("clobber none / stack 0 / need n < 3 / need n > 5 / give 0 == 0"), "ret", "C-VACUOUS"),
         ("contradictory memory needs", h("clobber none / stack 0 / need n > 0 / need forall i in 0..n: s[i] == 1 / need s[0] == 2 / give 0 == 0"), "ret", "C-VACUOUS"),
-        ("overflow in give", h("clobber none / stack 0 / give n + 1 > n / give forall i in 0..n: d[i] == old d[i]"), "ret", "C-UNDEF"),
+        ("overflow in give", h("in rcx = m: u64 / clobber none / stack 0 / give m + 1 > m / give forall i in 0..n: d[i] == old d[i]"), "ret", "C-UNDEF"),
         ("index out of range in give", h("clobber none / stack 0 / give d[0] == old d[0]"), "ret", "C-UNDEF"),
         ("range one too long", h("clobber none / stack 0 / need n < 9 / give forall i in 0..n + 1: d[i] == old d[i]"), "ret", "C-UNDEF"),
-        ("overflow in need", h("clobber none / stack 0 / need n * 2 > 4 / give forall i in 0..n: d[i] == old d[i]"), "ret", "C-UNDEF"),
+        ("overflow in need", h("in rcx = m: u64 / clobber none / stack 0 / need m * 2 > 4 / give forall i in 0..n: d[i] == old d[i]"), "ret", "C-UNDEF"),
         ("undefined inv", "in rdx = n: u64 / clobber rdx, flags / stack 0 / give 0 == 0".into(), "loop @l / inv rdx + 1 > 0 / dec rdx / test rdx, rdx / jb @l / mov edx, 0 / ret", "C-UNDEF"),
         ("output left open", "in rdi = x: u64 / out rax = r: u64 / clobber none / stack 0 / give r <= x".into(), "mov rax, rdi / ret", "C-WEAK"),
         ("region left open", h("clobber none / stack 0 / give 0 == 0"), "ret", "C-WEAK"),

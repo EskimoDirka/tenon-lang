@@ -116,20 +116,27 @@ pub fn real_path(program: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-/// The issuer for programs in this folder: the nearest `tenon.trust` here or above.
-pub fn issuer_for(program: &Path) -> Result<Option<String>, String> {
+/// The issuers for programs in this folder, from the nearest `tenon.trust` here or above.
+/// The last line is the current one. Those before it have lost their keys: what they
+/// certified still counts in the lines of a log that came before their successor.
+pub fn issuers_for(program: &Path) -> Result<Vec<String>, String> {
     let full = real_path(program).map_err(|e| e.to_string())?;
     for d in full.ancestors().skip(1) {
         let f = d.join(TRUST_FILE);
         match std::fs::read_to_string(&f) {
             Ok(t) => {
-                let k = t.strip_suffix('\n').unwrap_or(&t);
-                let good = unhex(k).and_then(|b| VerifyingKey::from_bytes(&b).ok()).is_some_and(|k| !k.is_weak());
-                return if good { Ok(Some(k.into())) } else { Err(format!("`{}` is not one public key", f.display())) };
+                let keys: Vec<String> = t.strip_suffix('\n').unwrap_or(&t).split('\n').map(String::from).collect();
+                let good = |k: &String| unhex(k).and_then(|b| VerifyingKey::from_bytes(&b).ok()).is_some_and(|k| !k.is_weak());
+                let once = (1..keys.len()).all(|i| !keys[..i].contains(&keys[i]));
+                return if once && keys.iter().all(good) {
+                    Ok(keys)
+                } else {
+                    Err(format!("`{}` is not a list of public keys, one on each line", f.display()))
+                };
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", f.display())),
         }
     }
-    Ok(None)
+    Ok(vec![])
 }

@@ -11,7 +11,7 @@ import sys
 START = "edfb025"
 # Everything listed as trusted in DECISIONS.md, and what decides which code that is.
 # So is every `tenon.trust`, which says whose approvals count.
-TRUSTED = ("src/", "Cargo.toml", "Cargo.lock", "tools/get-z3.sh")
+TRUSTED = ("src/", "Cargo.toml", "Cargo.lock", "tools/get-", "tools/check-", ".github/")
 PROGRAMS = (".tn", ".tn.log")
 
 
@@ -33,7 +33,7 @@ def problems(commit):
     if trusted and programs and not merge:
         yield f"changes trusted code ({trusted[0]}) and Tenon programs ({programs[0]}); split it"
     for f in files:
-        if f.endswith(".tn.log"):
+        if f.endswith((".tn.log", "trusted.log")):
             old = git("show", f"{before}:{f}", ok=False)
             if not git("show", f"{commit}:{f}", ok=False).startswith(old):
                 yield f"{f} lost or changed a line; approval logs only grow"

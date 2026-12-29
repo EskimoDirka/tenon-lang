@@ -266,6 +266,11 @@ pub fn write_reg(old: T, v: T) -> T {
     }
 }
 
+/// No region has more bytes than this. x86-64 has at most 57 address bits, and the
+/// two halves of its address space do not touch, so mapped memory without a gap is
+/// never longer.
+pub const MAX_REGION: u64 = 1 << 56;
+
 /// Offset added to the base register's own offset.
 pub fn address(base_off: T, index: Option<(T, u8)>, disp: u32) -> T {
     let o = match index {

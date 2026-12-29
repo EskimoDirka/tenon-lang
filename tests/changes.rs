@@ -499,6 +499,94 @@ fn a_second_name_does_not_help() {
     assert!(has(&d.tenon("check", "").1, "E-LOG"));
 }
 
+/// The issuer's key is lost: a new one takes over, and what was signed before still counts.
+#[test]
+fn a_lost_issuer_can_be_replaced() {
+    let mut d = Dir::signed("lost", &two());
+    let trust = d.0.join(TRUST_FILE);
+    let weak = sample("copy").replace("  give forall", "  need n > 0\n  give forall");
+    let base = d.rev("copy");
+    d.tenon(&format!("edit copy --as cat --base {base} --why x"), &weak);
+    let first = d.1.take().unwrap();
+    let old_bob = d.0.join("bob.key");
+    let mut k = Identity::new().unwrap();
+    (k.name, k.cert) = ("bob".into(), first.certify("bob", &k.public()).unwrap());
+    k.save(&old_bob, false).unwrap();
+    let before = d.log();
+
+    let second = Identity::new().unwrap();
+    std::fs::write(&trust, format!("{}\n{}\n", first.public(), second.public())).unwrap();
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 1 && has(&j, "key renew"), "{j}");
+    let file = d.file();
+    let renew = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_tenon")).args(["key", "renew"]).arg(&file).output().unwrap();
+        o.status.code().unwrap()
+    };
+    assert_eq!((renew(), renew()), (0, 0));
+    let after = d.log();
+    assert!(after.starts_with(&before));
+    assert_eq!(after.lines().count(), before.lines().count() + 1);
+    // A certificate from the lost key no longer lets anyone write.
+    let (x, j) = d.tenon("approve 4 --id bob.key --why y", "");
+    assert!(x == 1 && has(&j, "certified"), "{j}");
+    std::fs::remove_file(&old_bob).unwrap();
+    d.1 = Some(second);
+    // cat has a new key under the old name, so cat still cannot approve cat's own change.
+    std::fs::remove_file(d.0.join("cat.key")).unwrap();
+    let (x, j) = d.tenon("approve 4 --as cat --why y", "");
+    assert!(x == 1 && has(&j, "another agent"), "{j}");
+    assert_eq!(d.tenon("approve 4 --as bob --why y", "").0, 0);
+    assert_eq!(d.tenon("check", "").0, 0);
+
+    // The log may not name an issuer that `tenon.trust` leaves out, or in another order.
+    let [a, b] = [first.public(), d.1.as_ref().unwrap().public()];
+    let evil = Identity::new().unwrap().public();
+    for bad in [b.clone(), a.clone(), format!("{b}\n{a}"), format!("{evil}\n{b}"), format!("{a}\n{b}\n{b}"), format!("{a}\n\n{b}")] {
+        std::fs::write(&trust, bad.clone() + "\n").unwrap();
+        let (x, j) = d.tenon("check", "");
+        assert!(x == 1 && has(&j, "E-LOG"), "{bad}: {j}");
+    }
+    // Nor can the log move on to a third one from there.
+    std::fs::write(&trust, format!("{b}\n{a}\n{evil}\n")).unwrap();
+    assert_eq!(renew(), 1);
+    std::fs::write(&trust, format!("{a}\n{b}\n{evil}\n")).unwrap();
+    assert_eq!(renew(), 0);
+    // An unsigned log cannot be taken over later on.
+    let mut log = State::default();
+    let add = |id: &str| Entry { by: "ann".into(), why: String::new(), act: Act::Add { id: id.into(), header: "h".into() } };
+    log.append(&add("f"), None).unwrap();
+    assert!(log.append(&Entry { by: "-".into(), why: String::new(), act: Act::Trust { issuer: a } }, None).is_err());
+}
+
+/// Reviews of trusted code: another agent approves exactly the fingerprint that was proposed.
+#[test]
+fn trusted_code_needs_another_agent() {
+    let d = Dir::signed("trusted", "");
+    let run = |args: &[&str]| {
+        for n in ["ann", "bob"] {
+            d.identity(n);
+        }
+        let o = Command::new(env!("CARGO_BIN_EXE_tenon")).args(["trusted", "trusted.log"]).args(args).current_dir(&d.0).output().unwrap();
+        (o.status.code().unwrap(), json::parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap())
+    };
+    let is_approved = |p: &str| run(&[]).1.get("approved").unwrap().to_string().contains(p);
+    assert_eq!(run(&[]).0, 1, "no log yet");
+    assert_eq!(run(&["propose", "aa11", "--id", "ann.key", "--why", "x"]).0, 0);
+    assert!(!is_approved("aa11"));
+    assert_eq!(run(&["approve", "aa11", "--id", "ann.key", "--why", "x"]).0, 1, "one's own change");
+    assert_eq!(run(&["approve", "bb22", "--id", "bob.key", "--why", "x"]).0, 1, "never proposed");
+    assert_eq!(run(&["approve", "aa11", "--id", "bob.key", "--why", "read it all"]).0, 0);
+    assert!(is_approved("aa11"));
+    // Who wrote one change may review the next.
+    assert_eq!(run(&["propose", "bb22", "--id", "bob.key", "--why", "x"]).0, 0);
+    assert_eq!(run(&["approve", "bb22", "--id", "ann.key", "--why", "x"]).0, 0);
+    let log = d.0.join("trusted.log");
+    let good = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, good.replace("aa11", "cc33")).unwrap();
+    assert_eq!(run(&[]).0, 1, "changed log");
+}
+
 /// A new file reached through a linked folder has the same issuer as once it exists.
 #[test]
 fn linked_folders_have_one_issuer() {
@@ -520,9 +608,10 @@ fn linked_folders_have_one_issuer() {
 #[test]
 fn programs_have_an_issuer() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let issuer = tenon::keys::issuer_for(&root.join("programs/new.tn")).unwrap();
+    let issuer = tenon::keys::issuers_for(&root.join("programs/new.tn")).unwrap();
     let file = std::fs::read_to_string(root.join("programs").join(TRUST_FILE)).unwrap();
-    assert_eq!(issuer, Some(file.trim_end().to_string()));
+    assert_eq!(issuer, file.lines().collect::<Vec<_>>());
+    assert!(!issuer.is_empty());
     let d = Dir::new("programs", "");
     std::fs::write(d.0.join(TRUST_FILE), file).unwrap();
     let (x, j) = d.tenon("edit copy --as ann --base new --why x", &sample("copy"));

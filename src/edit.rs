@@ -44,13 +44,16 @@ pub enum Who<'a> {
     Key(&'a Identity),
 }
 
-/// The log must be of the kind that `tenon.trust` asks for.
-fn same_issuer(file: &Path, log: &State) -> Result<Option<String>, Refusal> {
-    let want = keys::issuer_for(file).or_else(|m| no("E-LOG", m))?;
-    if log.lines > 0 && log.issuer != want {
+/// The log may only name issuers that `tenon.trust` names, in the same order.
+/// Returns the one that the log must name next, if it lacks the current one.
+fn new_issuer(file: &Path, log: &State) -> Result<Option<String>, Refusal> {
+    let known = keys::issuers_for(file).or_else(|m| no("E-LOG", m))?;
+    let mut rest = known.iter();
+    let in_order = log.issuers.iter().all(|i| rest.any(|k| k == i));
+    if log.lines > 0 && (!in_order || log.issuers.is_empty() != known.is_empty()) {
         return no("E-LOG", "the approval log and `tenon.trust` do not name the same issuer; one of them was replaced");
     }
-    Ok(want)
+    Ok(known.last().filter(|k| log.issuer.as_ref() != Some(*k)).cloned())
 }
 pub fn log_path(file: &Path) -> PathBuf {
     let mut p = file.as_os_str().to_owned();
@@ -75,7 +78,9 @@ pub fn snapshot(file: &Path) -> Result<(String, Option<State>), Refusal> {
             // A refused first change can leave an empty log behind.
             let log = if t.is_empty() { None } else { Some(State::read(&t)?) };
             if let Some(l) = &log {
-                same_issuer(file, l)?;
+                if new_issuer(file, l)?.is_some() {
+                    return no("E-LOG", "`tenon.trust` names a new issuer; run `tenon key renew FILE`");
+                }
             }
             Ok((src, log))
         }
@@ -113,7 +118,7 @@ impl Open {
         let mut t = String::new();
         io(log_file.read_to_string(&mut t), &at)?;
         let log = State::read(&t)?;
-        let issuer = same_issuer(&file, &log)?;
+        let issuer = new_issuer(&file, &log)?;
         let blocks = match std::fs::read_to_string(&file) {
             Ok(src) => {
                 let b = parse(&src).map_err(|d| Diag { msg: format!("in the file: {}", d.msg), ..d })?;
@@ -126,11 +131,12 @@ impl Open {
             Err(e) => return io(Err(e), &file),
         };
         let mut o = Open { file, log_file, blocks, log, pending: String::new() };
+        let fresh = o.log.lines == 0;
+        if let Some(issuer) = issuer {
+            o.note(Who::Name(BEFORE), "", Act::Trust { issuer })?;
+        }
         // The first change to a file records the headers it already had.
-        if o.log.lines == 0 {
-            if let Some(issuer) = issuer {
-                o.note(Who::Name(BEFORE), "", Act::Trust { issuer })?;
-            }
+        if fresh {
             for b in o.blocks.clone().iter().filter(|b| b.loose.is_empty()) {
                 o.note(Who::Name(BEFORE), "", Act::Add { id: b.name.clone(), header: print_header(b) })?;
             }
@@ -379,6 +385,59 @@ pub fn dismiss(file: &Path, n: u64, by: Who, why: &str) -> Result<(), Refusal> {
     let mut o = Open::new(file)?;
     o.note(by, why, Act::Dismiss { of: n })?;
     o.save_log()
+}
+
+/// Let the log of a file name the current issuer of `tenon.trust`. Nothing else changes.
+pub fn renew(file: &Path) -> Result<Vec<(&'static str, J)>, Refusal> {
+    let mut o = Open::new(file)?;
+    if o.log.lines == 0 {
+        return no("E-LOG", "there is no `tenon.trust` for this file");
+    }
+    o.save_log()?;
+    Ok(vec![("issuer", o.log.issuer.as_ref().map_or(J::Null, s))])
+}
+
+/// Reviews of the trusted code. The log works like that of a program, with the
+/// fingerprint of all trusted files in place of a block: one agent proposes
+/// it, and another approves it. `tools/check-trust.py` makes the fingerprint.
+pub fn trusted(at: &Path, change: Option<(bool, &str, Who, &str)>) -> Result<Vec<(&'static str, J)>, Refusal> {
+    let at = &io(keys::real_path(at), at)?;
+    let mut f = io(OpenOptions::new().read(true).append(true).create(change.is_some()).open(at), at)?;
+    lock(&f, libc::LOCK_EX, at)?;
+    let mut t = String::new();
+    io(f.read_to_string(&mut t), at)?;
+    let mut log = State::read(&t)?;
+    let mut pending = String::new();
+    let mut note = |log: &mut State, who: Who, why: &str, act: Act| {
+        let (by, key) = match who {
+            Who::Name(n) => (n, None),
+            Who::Key(k) => (k.name.as_str(), Some(k)),
+        };
+        pending += &log.append(&Entry { by: by.into(), why: why.into(), act }, key).or_else(|m| no("E-APPROVAL", m))?;
+        Ok::<(), Refusal>(())
+    };
+    match (new_issuer(at, &log)?, change) {
+        (None, _) if log.issuer.is_none() => return no("E-LOG", "reviews need a `tenon.trust` in this folder or above"),
+        (Some(issuer), Some(_)) => note(&mut log, Who::Name(BEFORE), "", Act::Trust { issuer })?,
+        (Some(_), None) => return no("E-LOG", "`tenon.trust` names an issuer that this log does not"),
+        _ => {}
+    }
+    match change {
+        Some((false, print, who, why)) => {
+            let [id, header, text] = [(); 3].map(|_| print.to_string());
+            note(&mut log, who, why, Act::Propose { id, base: "new".into(), header, text })?;
+        }
+        Some((true, print, who, why)) => {
+            let Some(of) = log.proposals.iter().find(|p| p.1.id == print).map(|p| *p.0) else {
+                return no("E-APPROVAL", "nobody has proposed this fingerprint; the code may have changed since");
+            };
+            note(&mut log, who, why, Act::Approve { of })?;
+        }
+        None => {}
+    }
+    io(f.write_all(pending.as_bytes()).and_then(|_| f.sync_all()), at)?;
+    let open = log.proposals.values().map(|p| obj(vec![("print", s(&p.id)), ("by", s(&p.by)), ("why", s(&p.why))]));
+    Ok(vec![("approved", J::Arr(log.ids().map(s).collect())), ("open", J::Arr(open.collect()))])
 }
 
 /// Everything that waits for a decision.

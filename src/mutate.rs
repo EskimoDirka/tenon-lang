@@ -212,7 +212,8 @@ pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Op
         let ok = flow::analyze(&m.b, &flow.callees).is_ok_and(|f| {
             base.iter().enumerate().all(|(k, (i, was))| {
                 let Some(Ok(d)) = interp::run_with(&m.b, &f, i, false) else { return false };
-                let df = diff(i, was, &d.outs, &d.mem);
+                // A contract line that could not be tried has not noticed anything, nor missed it.
+                let df = if d.skipped { Diff::Same } else { diff(i, was, &d.outs, &d.mem) };
                 if df != Diff::Same && worst.0 != Diff::Fixed && df != worst.0 {
                     worst = (df, Some((k, d)));
                 }
@@ -227,10 +228,14 @@ pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Op
 
     for (i, was) in &base {
         let mut attempt = |outs: &[(String, u64)], mem: &[Vec<u8>]| {
-            sc.result += 1;
             let get = |n: &str| i.ints.iter().chain(outs).find(|x| x.0 == n).map(|x| x.1);
             let w = World { b, regions: &rs, ints: &get, reg: &|_| None, now: mem, entry: &i.mem };
-            let ok = b.give.iter().all(|c| w.truth(&c.e) == Some(true));
+            let seen: Vec<_> = b.give.iter().map(|c| w.truth(&c.e)).collect();
+            let ok = seen.iter().all(|t| *t == Ok(true));
+            if !ok && seen.iter().all(|t| matches!(t, Ok(true) | Err(NoValue::TooLong))) {
+                return;
+            }
+            sc.result += 1;
             sc.note(ok.then(|| diff(i, was, outs, mem)), || example(i, was, outs, mem, None));
         };
         for (k, o) in b.outs.iter().enumerate() {

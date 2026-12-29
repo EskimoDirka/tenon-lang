@@ -234,18 +234,26 @@ pub struct Placed {
 /// the calls are met, with nothing in between.
 pub fn link(b: &Block, callees: &Callees) -> Vec<Placed> {
     let mut blocks = vec![b];
-    let mut out: Vec<Placed> = vec![];
-    let mut at = 0;
-    while let Some(b) = blocks.get(out.len()).copied() {
-        let items = assemble(b);
-        let size = items.iter().map(|x| x.len()).sum::<usize>();
-        out.push(Placed { id: b.name.clone(), at, items });
-        at += size;
+    let mut k = 0;
+    while let Some(b) = blocks.get(k).copied() {
         for c in crate::calls::called(b) {
             if !blocks.iter().any(|x| x.name == c) {
                 blocks.push(&callees[c].b);
             }
         }
+        k += 1;
+    }
+    place(&blocks)
+}
+/// These blocks one after the other. They must include every block that they call.
+pub fn place(blocks: &[&Block]) -> Vec<Placed> {
+    let mut out: Vec<Placed> = vec![];
+    let mut at = 0;
+    for b in blocks {
+        let items = assemble(b);
+        let size = items.iter().map(|x| x.len()).sum::<usize>();
+        out.push(Placed { id: b.name.clone(), at, items });
+        at += size;
     }
     let start = |n: &str| out.iter().find(|p| p.id == n).unwrap().at;
     let mut fixes = vec![];

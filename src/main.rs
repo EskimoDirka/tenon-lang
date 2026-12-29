@@ -14,11 +14,12 @@ use tenon::log::State;
 use tenon::native::{self, Outcome};
 use tenon::solve::Solver;
 use tenon::syntax::*;
-use tenon::{encode, help, known};
+use tenon::{cabi, encode, help, known};
 
 const USAGE: &str = "usage:
   tenon help [SECTION|CODE]                  the short reference, a section of SPEC.md, or an error code
   tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
+  tenon build FILE OUT                       prove every block with two solvers, then write OUT.s and OUT.h for C
   tenon fmt FILE                             give the file its canonical spelling
   tenon run FILE BLOCK [NAME=VALUE...]       run a checked block on this CPU
   tenon run FILE BLOCK --trace [NAME=VALUE...]   step through any block on the model, checked or not
@@ -33,6 +34,8 @@ const USAGE: &str = "usage:
   tenon key new KEYFILE                      make a key; prints its public part
   tenon key issue ISSUERFILE NAME PUBLIC     certify that NAME has this key
   tenon key accept KEYFILE NAME CERT ISSUER  store the certificate
+  tenon key renew FILE                       let the log of FILE name the new issuer in tenon.trust
+  tenon trusted LOG [propose|approve PRINT --id KEYFILE --why TEXT]   reviews of Tenon's own trusted code
 WHO is --id KEYFILE, or --as NAME where there is no tenon.trust
 values: n=3 for integers, src=0x616263 or src=text:abc for region bytes;
 a &mut region that is not given starts as zeros
@@ -48,6 +51,7 @@ fn main() {
     let a: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
     match a[..] {
         ["check", file, ..] => check(file, &a[2..]),
+        ["build", file, out] => build(file, out),
         ["run", file, block, ..] if a[3..].contains(&"--trace") => {
             let values: Vec<&str> = a[3..].iter().copied().filter(|x| *x != "--trace").collect();
             trace(file, block, &values)
@@ -95,7 +99,23 @@ fn main() {
             }
             finish(edit::decide(file, n, what == "approve", by, why))
         }
+        ["key", "renew", file] => match edit::renew(Path::new(file)) {
+            Ok(kv) => answer(true, kv),
+            Err(r) => refuse(r),
+        },
         ["key", ..] => key(&a[1..]),
+        ["trusted", log] => match edit::trusted(Path::new(log), None) {
+            Ok(kv) => answer(true, kv),
+            Err(r) => refuse(r),
+        },
+        ["trusted", log, what @ ("propose" | "approve"), print, ..] => {
+            let o = options(&a[4..], &["--id", "--why"]);
+            let Some(key) = o.key() else { die("`--id` is required") };
+            match edit::trusted(Path::new(log), Some((what == "approve", print, Who::Key(&key), o.need("--why")))) {
+                Ok(kv) => answer(true, kv),
+                Err(r) => refuse(r),
+            }
+        }
         ["challenge", file, block, ..] => challenge(file, block, &a[3..]),
         _ => {
             eprintln!("{USAGE}");
@@ -178,7 +198,7 @@ fn key(args: &[&str]) {
             k.save(Path::new(file), true).unwrap_or_else(|e| fail(format!("{file}: {e}")));
             answer(true, vec![("name", s(*name))])
         }
-        _ => die("use: tenon key new KEYFILE | issue ISSUERFILE NAME PUBLIC | accept KEYFILE NAME CERT ISSUER"),
+        _ => die("use: tenon key new KEYFILE | issue ISSUERFILE NAME PUBLIC | accept KEYFILE NAME CERT ISSUER | renew FILE"),
     }
 }
 
@@ -342,6 +362,30 @@ fn check(file: &str, args: &[&str]) {
             ("total_ms", J::Num(t.elapsed().as_millis() as u64)),
         ];
         kv.push(("stats".into(), obj(st)));
+    }
+    println!("{j}");
+    exit(!c.ok as i32)
+}
+
+/// Only code that both solvers prove leaves Tenon.
+fn build(file: &str, out: &str) {
+    let (src, log) = load(file);
+    let mut sv = Solver::both().unwrap_or_else(|e| die(&e));
+    let c = check_file(&src, &log, None, &Opts::default(), &mut sv);
+    let mut j = c.json;
+    if c.ok {
+        let all: Vec<&Block> = c.blocks.iter().collect();
+        let text = cabi::assembly(&c.blocks, &encode::place(&all));
+        for (name, text) in [(format!("{out}.s"), text), (format!("{out}.h"), cabi::header(&c.blocks))] {
+            std::fs::write(&name, text).unwrap_or_else(|e| die(&format!("cannot write `{name}`: {e}")));
+        }
+        let one = |b: &Block| match cabi::prototype(b) {
+            Ok(p) => obj(vec![("id", s(&b.name)), ("c", s(p))]),
+            Err(m) => obj(vec![("id", s(&b.name)), ("c", J::Null), ("why", s(m))]),
+        };
+        if let J::Obj(kv) = &mut j {
+            kv.push(("exports".into(), J::Arr(c.blocks.iter().map(one).collect())));
+        }
     }
     println!("{j}");
     exit(!c.ok as i32)

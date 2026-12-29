@@ -1,4 +1,5 @@
-//! Tenon milestone 4. The trusted parts are listed in DECISIONS.md.
+//! Tenon milestone 5. The trusted parts are listed in DECISIONS.md.
+pub mod cabi;
 pub mod calls;
 pub mod challenge;
 pub mod check;
