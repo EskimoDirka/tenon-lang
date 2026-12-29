@@ -816,6 +816,7 @@ fn edits(b: &Block) -> Vec<(Edit, Block)> {
 /// One or two edits after which the whole block passes. Headers are never touched.
 fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solver) -> Vec<Vec<Edit>> {
     const TRIES: usize = 12;
+    const GROUP: usize = 4;
     let body_codes = ["E-BOUNDS", "E-NULL", "E-INV", "E-DEC", "E-GIVE", "E-CALL"];
     if r.contract != Some("strong") || !r.problems.iter().all(|p| body_codes.contains(&p.d.code)) {
         return vec![];
@@ -840,8 +841,20 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
         let later = edits(n).into_iter().filter(|(e2, _)| e2.0 > e1.0);
         later.map(|(e2, m)| (vec![e1.clone(), e2], m))
     });
-    let (_, good) = some(TRIES - used, &mut twos, sv);
-    good.into_iter().find(|x| passes(&x.1, all, None, sv)).map(|x| x.0).into_iter().collect()
+    // Only the first pair that passes is reported, so the later ones are not tried once it is found.
+    // The groups have the same size on every machine, and so the report is the same.
+    let mut left = TRIES - used;
+    while left > 0 {
+        let (n, good) = some(left.min(GROUP), &mut twos, sv);
+        if let Some(x) = good.into_iter().find(|x| passes(&x.1, all, None, sv)) {
+            return vec![x.0];
+        }
+        if n < GROUP {
+            break;
+        }
+        left -= n;
+    }
+    vec![]
 }
 
 // ---- whole files ----
