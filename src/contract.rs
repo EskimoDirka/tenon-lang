@@ -385,6 +385,21 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
             return bad(*line, format!("`{n}` is already secret"));
         }
     }
+    for (i, (n, line)) in b.reveal.iter().enumerate() {
+        let out = b.outs.iter().any(|o| o.name == *n);
+        if !out && !b.ins.iter().any(|x| x.name == *n && matches!(x.ty, Ty::Region { mutable: true, .. })) {
+            return bad(*line, format!("`{n}` must be an `out` name or a `&mut` region"));
+        }
+        if b.reveal[..i].iter().any(|x| x.0 == *n) {
+            return bad(*line, format!("`{n}` is already revealed"));
+        }
+    }
+    if let Some(line) = b.reveal.first().map(|x| x.1).or(b.wipe).filter(|_| b.secret.is_empty()) {
+        return bad(line, "this line means nothing without a `secret` line".into());
+    }
+    if let (Some(line), Some(o)) = (b.wipe, b.outs.iter().find(|o| o.reg.1 != 64)) {
+        return bad(line, format!("with `wipe`, `{}` must be a u64: nothing would say what the rest of its register holds", o.name));
+    }
     for i in &b.body {
         if let Kind::Loop { inv, dec, .. } = &i.kind {
             lines(&mut rs, Place::Inv, inv.iter().collect(), Sort::Bool)?;

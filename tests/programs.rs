@@ -517,6 +517,9 @@ fn rejected_cases() {
         ("loose range past the end", h("clobber none / stack 0 / need n < 9 / give 0 == 0 / loose d[0..n + 1]"), "ret", "C-UNDEF"),
         ("loose range overflows", h("clobber none / stack 0 / give 0 == 0 / loose d[n - 1..n]"), "ret", "C-UNDEF"),
         ("more freedom than declared", h("clobber none / stack 0 / need n > 1 / give 0 == 0 / loose d[1..n]"), "ret", "C-WEAK"),
+        ("loose on what is fixed", h("clobber none / stack 0 / need n == 0 / give 0 == 0 / loose d"), "ret", "C-LOOSE"),
+        ("one of two loose lines frees nothing", "in rdi = d: &mut [u8; 4] / out rax = r: u64 / clobber none / stack 0 / give r == 5 / loose r / loose d[0..4]".into(), "mov eax, 5 / ret", "C-LOOSE"),
+        ("one of two loose ranges lies in the other", "in rdi = d: &mut [u8; 4] / out rax = r: u64 / clobber none / stack 0 / give r == 5 / loose d[0..4] / loose d[1..2]".into(), "mov eax, 5 / ret", "C-LOOSE"),
         ("one output loose, the other forgotten", "in rdi = x: u64 / out rax = r: u64 / out rcx = q: u64 / clobber none / stack 0 / give r <= x / loose r".into(), "mov rax, rdi / mov rcx, rdi / ret", "C-WEAK"),
     ];
     let mut wrong = vec![];
@@ -670,6 +673,7 @@ fn spec_examples() {
     let programs: Vec<&str> = spec.split("```tenon\n").skip(1).map(|p| p.split("```").next().unwrap()).collect();
     let want = [
         ("copy", None),
+        ("same_u64", Some("E-APPROVAL")), // `reveal`, as nobody has approved it here
         ("find_byte", None),
         ("read_msg", None),
         ("copy_over", Some("E-BOUNDS")),
@@ -689,7 +693,7 @@ fn spec_examples() {
     }
     // The error report shown is the real one, apart from the fingerprints and line breaks.
     let shown = spec.split("```json\n").nth(1).unwrap().split("```").next().unwrap();
-    let r = &check(programs[3]);
+    let r = &check(programs[4]);
     let real = r.json.to_string().replace(&r.reports[0].crev, "<16 hex>").replace(&r.reports[0].rev, "<16 hex>");
     assert_eq!(shown.lines().map(str::trim).collect::<String>(), real);
 }

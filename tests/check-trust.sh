@@ -154,6 +154,33 @@ review propose "$("$tool" print "$two")" --id "$tmp/keys/ann"
 review approve "$("$tool" print "$two")" --id "$tmp/keys/bob"
 try 0 "back to it, approved again"
 git reset -q --hard "$old"
+cp programs/tenon.trust "$tmp/first.trust"
+# Ron has allowed a new issuer. Whoever has the old one's key can still certify, but nothing new counts.
+cat "$tmp/keys/other.pub" >>programs/tenon.trust
+git add -A && git commit -qm "another issuer, allowed"
+base=$(git rev-parse HEAD)
+"$tenon" edit programs/new.tn copy --id "$tmp/keys/eve" --base new <"$root/samples/copy.tn" >/dev/null
+try 0 "a new log under the new issuer"
+cp programs/tenon.trust "$tmp/both.trust" && cp "$tmp/first.trust" programs/tenon.trust
+"$tenon" edit programs/new.tn copy --id "$tmp/keys/ann" --base new <"$root/samples/copy.tn" >/dev/null
+cp "$tmp/both.trust" programs/tenon.trust
+try 1 "a new log under the old issuer"
+cp "$tmp/first.trust" programs/tenon.trust
+"$tenon" edit programs/old.tn copy --id "$tmp/keys/bob" --base new <"$root/samples/copy.tn" >/dev/null
+cp "$tmp/both.trust" programs/tenon.trust
+try 1 "a new line under the old issuer"
+# One key under two names, which `tenon key issue` would refuse.
+rm -f "$tmp/keys/other.issued"
+for n in twin twin2; do
+  sed 's/"name":"[^"]*","cert":"[^"]*"/"name":"","cert":""/' "$tmp/keys/ann" >"$tmp/keys/$n"
+  chmod 600 "$tmp/keys/$n"
+  c=$("$tenon" key issue "$tmp/keys/other" "$n" "$(grep -o '"key":"[^"]*","cert' programs/old.tn.log | head -1 | cut -d'"' -f4)" | field cert)
+  "$tenon" key accept "$tmp/keys/$n" "$n" "$c" "$(cat "$tmp/keys/other.pub")" >/dev/null
+  rm "$tmp/keys/other.issued"
+  "$tenon" edit "programs/$n.tn" copy --id "$tmp/keys/$n" --base new <"$root/samples/copy.tn" >/dev/null
+done
+try 1 "one key signs under two names in two logs"
+git reset -q --hard "$old"
 echo moved >README.md && git add -A && git commit -qm "the base moves on"
 base=$(git rev-parse HEAD)
 git reset -q --hard "$old"

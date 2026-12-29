@@ -318,9 +318,9 @@ fn rejected_programs() {
 /// A caller cannot rely on what a callee may change, and can on what it may not.
 #[test]
 fn calls() {
-    let callee = "\nblock wipe\n  clobber rax, xmm2, flags\n  stack 0\n  give 0 == 0\n{\n  xor eax, eax\n  movq xmm2, rax\n  ret\n}\n";
+    let callee = "\nblock clear_two\n  clobber rax, xmm2, flags\n  stack 0\n  give 0 == 0\n{\n  xor eax, eax\n  movq xmm2, rax\n  ret\n}\n";
     let head = "in rdi = d: &mut [u8; 16] / in rsi = s: &[u8; 16] / clobber rax, xmmA, xmm2, flags / stack 8 / give forall i in 0..16: d[i] == s[i]";
-    let body = "movdqu xmmA, xmmword [rsi] / call wipe / movdqu xmmword [rdi], xmmA / ret";
+    let body = "movdqu xmmA, xmmword [rsi] / call clear_two / movdqu xmmword [rdi], xmmA / ret";
     let c = check(&(block(&head.replace("xmmA", "xmm1"), &body.replace("xmmA", "xmm1")) + callee));
     assert!(c.ok, "{}", c.json);
     let c = check(&(block(&head.replace("xmmA, ", ""), &body.replace("xmmA", "xmm2")) + callee));

@@ -142,7 +142,7 @@ impl Open {
         }
         // The first change to a file records the headers it already had.
         if fresh {
-            for b in o.blocks.clone().iter().filter(|b| b.loose.is_empty()) {
+            for b in o.blocks.clone().iter().filter(|b| gives_up(b).is_none()) {
                 o.note(Who::Name(BEFORE), "", Act::Add { id: b.name.clone(), header: print_header(b) })?;
             }
         }

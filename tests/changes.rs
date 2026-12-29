@@ -230,6 +230,24 @@ fn loose_is_strong_only_with_approval() {
     assert!(x == 0 && has(&j, "\"level\":\"L2\"") && has(&j, "key-issuer") && has(&j, &d.1.as_ref().unwrap().public()), "{j}");
 }
 
+/// `reveal` gives something up as well, so a new block with it needs another agent too.
+#[test]
+fn reveal_needs_approval() {
+    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/SPEC.md")).unwrap();
+    let src = format!("block same_u64\n{}", spec.split("```tenon\nblock same_u64\n").nth(1).unwrap().split("```").next().unwrap());
+    let d = Dir::signed("reveal", "");
+    let (x, j) = d.tenon("edit same_u64 --as ann --base new --why a-tag-may-be-compared", &src);
+    assert!(x == 1 && has(&j, "\"applied\":false,\"proposal\":2"), "{j}");
+    // Nor may the log be written by hand as if it were an ordinary header.
+    let header = tenon::syntax::print_header(&tenon::syntax::parse(&src).unwrap()[0]);
+    let entry = Entry { by: "ann".into(), why: String::new(), act: Act::Add { id: "same_u64".into(), header } };
+    let ann = d.identity("ann");
+    assert!(State::read(&d.log()).unwrap().append(&entry, Some(&ann)).is_err());
+    assert_eq!(d.tenon("approve 2 --as bob --why ok", "").0, 0);
+    let (x, j) = d.tenon("check", "");
+    assert!(x == 0 && has(&j, "\"level\":\"L2\""), "{j}");
+}
+
 // ---- edits and approvals ----
 
 fn two() -> String {
@@ -455,6 +473,80 @@ fn changed_logs_are_refused() {
 }
 
 /// One agent, two names: every way we know to approve its own weaker contract.
+/// One key has one name, and one name has one key for as long as the issuer stays.
+#[test]
+fn one_key_has_one_name() {
+    let d = Dir::signed("names", &two());
+    let weak = sample("copy").replace("  give forall", "  need n > 0\n  give forall");
+    let base = d.rev("copy");
+    // cat has signed one line. The proposal that is still open is number 6.
+    let propose = |n: u64| {
+        let (_, j) = d.tenon(&format!("edit copy --as mal --base {base} --why x"), &weak);
+        assert!(has(&j, &format!("\"proposal\":{n}")), "{j}");
+    };
+    propose(4);
+    assert_eq!(d.tenon("reject 4 --as cat --why no", "").0, 0);
+    propose(6);
+    let before = d.log();
+    let issuer = d.1.as_ref().unwrap();
+    // The issuer was careless twice: mal's key also got the name bob, and cat a second key.
+    let mal = d.identity("mal");
+    let mut twin = d.identity("mal");
+    (twin.name, twin.cert) = ("bob".into(), issuer.certify("bob", &mal.public()).unwrap());
+    let mut second = Identity::new().unwrap();
+    (second.name, second.cert) = ("cat".into(), issuer.certify("cat", &second.public()).unwrap());
+    for (k, line, act, want) in [
+        (&twin, "approve 6 --id twin.key --why fine", Act::Approve { of: 6 }, "mal"),
+        (&second, "reject 6 --id second.key --why hm", Act::Reject { of: 6 }, "another key"),
+    ] {
+        k.save(&d.0.join(line.split(' ').find(|x| x.ends_with(".key")).unwrap()), false).unwrap();
+        let (x, j) = d.tenon(line, "");
+        assert!(x == 1 && has(&j, want), "{j}");
+        assert_eq!(d.log(), before);
+        // Nor may somebody write the same line by hand.
+        let ok = State::read(&before).unwrap();
+        let entry = Entry { by: k.name.clone(), why: "fine".into(), act };
+        assert!(ok.clone().append(&entry, Some(k)).is_err());
+        let bob = d.identity("bob");
+        let line = ok.clone().append(&Entry { by: "bob".into(), ..entry.clone() }, Some(&bob)).unwrap();
+        let body = line.split(",\"key\"").next().unwrap().replace("\"by\":\"bob\"", &format!("\"by\":\"{}\"", k.name)) + "}";
+        let forged = format!("{},\"key\":\"{}\",\"cert\":\"{}\",\"sig\":\"{}\"}}\n", body.strip_suffix('}').unwrap(), k.public(), k.cert, k.sign_line(&body));
+        let e = State::read(&(before.clone() + &forged)).err().unwrap();
+        assert!(e.msg.contains(want), "{}", e.msg);
+    }
+    assert_eq!(d.tenon("approve 6 --as bob --why fine", "").0, 0);
+}
+
+/// A key that others on the machine can read is no secret, and the issuer remembers its names.
+#[test]
+fn keys_are_private_and_names_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("private", "");
+    let run = |a: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_tenon")).args(a.split(' ')).current_dir(&d.0).output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap())
+    };
+    for k in ["issuer", "a", "b"] {
+        assert_eq!(run(&format!("key new {k}")).0, 0);
+    }
+    let public = |k: &str| Identity::load(&d.0.join(k)).unwrap().public();
+    let (a, b) = (public("a"), public("b"));
+    let first = run(&format!("key issue issuer ann {a}"));
+    assert_eq!(first.0, 0, "{}", first.1);
+    // The same again gives the same certificate. A second name or key does not.
+    assert_eq!(run(&format!("key issue issuer ann {a}")), first);
+    for bad in [format!("ann {b}"), format!("bob {a}")] {
+        let (x, t) = run(&format!("key issue issuer {bad}"));
+        assert!(x != 0 && !t.contains("\"cert\":\""), "{t}");
+    }
+    assert_eq!(run(&format!("key issue issuer bob {b}")).0, 0);
+    for mode in [0o640, 0o604, 0o660] {
+        std::fs::set_permissions(d.0.join("issuer"), std::fs::Permissions::from_mode(mode)).unwrap();
+        let (x, t) = run(&format!("key issue issuer ann {a}"));
+        assert!(x != 0 && !t.contains("\"cert\":\""), "{t}");
+    }
+}
+
 #[test]
 fn a_second_name_does_not_help() {
     let weak = sample("copy").replace("  give forall", "  need n > 0\n  give forall");

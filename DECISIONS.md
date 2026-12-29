@@ -919,6 +919,29 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Tested against itself:** `evidence/gaps/sabotage.py` plants 17 mistakes in both files. The first round missed four. For three no program copied between different places with `rep`, looked at the count after it, or moved a pointer down. A test was added for these. The fourth showed that the test of rewriting skipped results it had seen from other operands.
 - **Planted bugs that no longer fit:** 8 of the 240 matched no line any more, or more than one. They are matched again, and `tests/planted.py` runs with the ordinary tests. The price: whoever changes such a line of the checker also has to adjust the planted bug.
 
+## D93. Smaller promises that nothing checked before
+
+- **One key, one name.** Options: (a) trust the issuer; (b) let the tool check what it can see. (b): within a log a key signs under one name, and a name has one key under one issuer. `tenon key issue` keeps a list and refuses a second of either. CI looks across all logs.
+- **Old issuers.** A stolen old issuer key could still certify lines in a new log. CI now asks that every new line is certified by the last issuer in `tenon.trust`. Old lines stay valid.
+- **Key files** that other users may read are refused, as `ssh` does.
+- **git** in the two CI scripts ignores replace refs and graft files, which could show another history than the one that is merged.
+- **Reading back.** Options for the encoder: (a) more tests; (b) a second encoder; (c) a decoder in the tool, sharing no code or table with the encoder, that compares the bytes with the program each time. (c): it covers the very bytes that are shipped, and it can only refuse. It accepts one spelling of each instruction, the one Tenon writes. In its first version it accepted unneeded prefix bytes, which the test with changed bits showed.
+- **Tested:** all forms of `tests/encoder.rs`, every single changed bit in one of seven of them and in a linked image, and 3 million random byte strings, compared with iced.
+
+## D94. A `loose` line has to free something
+
+- **What:** if the contract is still strong without a `loose` line, that line is `C-LOOSE`.
+- **Options:** (a) a warning; (b) an error. (b): an unneeded line hides a later change that would need it, and one program should have one form. It only refuses where the solver has proven that the line is not needed; without an answer nothing is said.
+
+## D95. `wipe` and `reveal`
+
+- **Why:** an attacking agent found secrets left in registers after `mod_add256` (D54), and a tag comparison whose result decides a jump could not be written.
+- **`wipe`,** options: (a) insert clearing code; (b) check that the code clears. (b): Tenon has no hidden instructions. It is opt-in, because most callers do not need it and clearing costs time.
+- **Stack slots** count as used by whatever was pushed last. A pushed register that is not an input counts as secret, since the caller may keep one there, and so does everything that a callee without `wipe` pushed.
+- **What a reviewer broke.** The first version was refused in review with nine accepted programs that kept a secret: after a call it took flags, `clobber` registers and stack space as cleaned that the callee need not have touched, it did not see the caller's own registers when they were moved, nor the unused part of a register with a narrow result, and `reveal` of a part of a region made all of it public. Now everything that this block did not set itself counts as secret, results are `u64`, and a region is public only where both headers give the same fixed length. Each of the nine is in `callees_may_wipe_and_reveal`.
+- **`reveal`,** options: (a) an instruction that makes a register public inside a block; (b) a header line for a result. (b): it is in the contract, so another agent has to approve it, and it is the callers who rely on it. The price is a call.
+- **Intel's list** (its page of instructions with data independent timing, read on 2026-12-29) has every instruction that Tenon lets touch a secret. `rep movsb` is on it, with a time that depends on the count, which Tenon keeps public. `rep stosb` is too, but Intel's document 932747 of November 2026 says that it will be removed, so filling with a secret byte is refused now.
+
 ## D96. An allocator for blocks of any size
 
 - **Options:** (a) lists of free blocks with sizes written into the heap, as in `malloc`; (b) a separate map with one byte for each 16 bytes of the heap; (c) blocks split in halves (buddy system).

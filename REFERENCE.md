@@ -52,7 +52,7 @@ loop @next
 | `need EXPR` | true on entry; the caller proves it |
 | `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | a sequence for `inv` and `give`: what a loop computes. STEP may use `k`, `s[k]` and memory on entry, and must be defined whatever number `s[k]` is |
 | `give EXPR` | true at every `ret`; you prove it. At least one |
-| `secret NAME` | last: this input may not decide a jump or an address, else `E-SECRET` |
+| `secret NAME` | last: this input may not decide a jump or an address, else `E-SECRET`. Two lines can follow it, `reveal` and `wipe`: `tenon help 7` |
 
 **The contract must fix one result for each input:** every `out` and every element of every `&mut` region, in every case. State also what stays the same: `give forall i in n..cap: d[i] == old d[i]`. Else `C-WEAK`.
 

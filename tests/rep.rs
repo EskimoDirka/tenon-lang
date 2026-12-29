@@ -205,6 +205,8 @@ fn rejected_programs() {
         ("the length is secret", format!("{set} / secret n"), "mov rcx, rsi / mov al, dl / rep stosb / ret", "E-SECRET"),
         ("the place is secret", "in rdi = d: &mut [u8; 8] / in rsi = k: u64 / clobber rax, rcx, rsi, rdi, flags / stack 0 / give 0 == 0 / loose d / secret k".into(), "and rsi, 1 / add rdi, rsi / mov eax, 0 / mov ecx, 4 / rep stosb / ret", "E-SECRET"),
         ("a jump on a copied secret", "in rdi = d: &mut [u8; 4] / in rsi = s: &[u8; 4] / clobber rcx, rsi, rdi, flags / stack 0 / give forall i in 0..4: d[i] == s[i] / secret s".into(), "mov ecx, 4 / rep movsb / sub rdi, 4 / cmp byte [rdi], 0 / je @a / @a: / ret", "E-SECRET"),
+        // Intel said in November 2026 that `rep stos` leaves its list of instructions with a fixed time.
+        ("a fill with a secret byte", "in rdi = d: &mut [u8; 4] / in al = v: u8 / clobber rcx, rdi / stack 0 / give forall i in 0..4: d[i] == v / secret v".into(), "mov ecx, 4 / rep stosb / ret", "E-SECRET"),
         ("a jump on a filled secret", "in rdi = d: &mut [u8; 4] / in al = v: u8 / clobber rcx, rdi, flags / stack 0 / give forall i in 0..4: d[i] == v / secret v".into(), "mov ecx, 4 / rep stosb / sub rdi, 4 / cmp byte [rdi], 0 / je @a / @a: / ret", "E-SECRET"),
     ] {
         let c = check(&block(&head, body));
