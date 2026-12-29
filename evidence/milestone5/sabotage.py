@@ -1,4 +1,5 @@
-"""Break the first part of milestone 5 on purpose (second solver, C output, region limit, signed reviews),
+"""Break the first part of milestone 5 on purpose (second solver, C output, region limit, signed reviews,
+the contract language and secrets),
 one line at a time, in a copy under /tmp, and see whether the tests notice.
 
 With words as arguments, only the bugs whose description contains one of them."""
@@ -13,6 +14,7 @@ SRC = Path(__file__).resolve().parents[2]
 WORK = Path("/tmp/sab5")
 BUILD = ["--test", "build"]
 TERMS = ["--test", "terms", "--", "fixed_places"]
+LANG = ["--test", "language"]
 KEYS = ["--test", "changes", "--", "issuer", "another_agent", "second_name"]
 
 
@@ -41,6 +43,26 @@ BUGS = [
     ("src/edit.rs", "if log.lines > 0 && (!in_order ||", "if log.lines > 0 && (false ||", KEYS, "a log may name an unknown issuer"),
     ("src/log.rs", "self.issuer = Some(issuer.clone());", "self.issuer.get_or_insert(issuer.clone());", KEYS, "old certificates still count"),
     ("src/log.rs", "(self.lines > 0 && self.issuer.is_none())", "false", KEYS, "an unsigned log becomes signed later"),
+    ("src/contract.rs", "self.need(s, ult(c, b64(64)));", "", LANG, "a shift by 64 or more counts as defined"),
+    ("src/contract.rs", "self.need(s, ule(i, d.end));", "", LANG, "a sequence has no end"),
+    ("src/contract.rs", "self.need(s, not(below(&a, &c)));", "", LANG, "a wide difference may go below zero"),
+    ("src/contract.rs", "disj(ult(*x, *y), conj(low, eq(*x, *y))))", "disj(ult(*x, *y), low))", LANG, "wide comparison"),
+    ("src/contract.rs", "        carry = disj(ult(r, *x), conj(carry, eq(r, *x)));", "        carry = ult(r, *x);", LANG, "a carry gets lost"),
+    ("src/contract.rs", "let (a, b) = (arm(c, a), arm(not(c), b));", "let (a, b) = (arm(c, a), arm(c, b));", LANG, "else is judged as if chosen by then"),
+    ("src/term.rs", "let p = add(i, b64(u64::MAX));", "let p = i;", LANG, "an element comes from itself"),
+    ("src/term.rs", "seqs.iter().position(|x| *x == d)", "seqs.iter().position(|x| x.step == d.step)", LANG, "sequences with another start are one"),
+    ("src/term.rs", "matches!(node(t), N::Sel(..) | N::Seq(..))", "matches!(node(t), N::Sel(..))", LANG, "safety rests on a sequence"),
+    ("src/check.rs", "later.extend(cx.sequence(q).1.into_iter()", "later.extend(cx.sequence(q).1.into_iter().take(0)", LANG, "definitions of sequences are not checked"),
+    ("src/contract.rs", "!(2..=WIDEST).contains(&hi.saturating_sub(*lo))", "*hi < lo.saturating_add(2)", LANG, "a wide number may be empty"),
+    ("src/secret.rs", "Kind::Jcc(..) if t.flags =>", "Kind::Jcc(..) if false =>", LANG, "a jump on a secret"),
+    ("src/secret.rs", "        out |= i.op.reads_flags() != 0 && t.flags;\n", "", LANG, "a carry forgets the secret"),
+    ("src/secret.rs", "t.mem[p] |= out;", "", LANG, "memory forgets the secret"),
+    ("src/secret.rs", "t.flags = out || keeps_some && t.flags;", "t.flags = out;", LANG, "a rotate clears the flags' secret"),
+    ("src/secret.rs", "out || *w < 32 && t.regs[*r as usize]", "out", LANG, "a byte write clears a whole register"),
+    ("src/secret.rs", "        self.regs.iter_mut().zip(o.regs).for_each(|(a, b)| *a |= b);\n", "", LANG, "ways that meet forget a secret"),
+    ("src/secret.rs", "t.regs[r as usize] = any;", "t.regs[r as usize] = false;", LANG, "a callee launders a secret"),
+    ("src/secret.rs", "if hot && !c.b.secret", "if false && !c.b.secret", LANG, "a callee need not keep the secret"),
+    ("src/check.rs", "if good(&ran) { ran } else { again.next().unwrap() }", "ran", ["--test", "changes", "--", "missing_proof"], "tests count a broken `inv` as a broken contract"),
     ("tools/check-trust.py", "if fingerprint(base) != fingerprint(head):", "if False:", None, "trusted code may change without review"),
     ("tools/check-trust.py", "and show(base, f) != show(head, f):", "and False:", None, "the issuer may change without Ron"),
     ("tools/check-trust.py", "if log[0][\"do\"] != \"trust\":", "if False:", None, "a program may have an unsigned log"),

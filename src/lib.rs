@@ -16,6 +16,7 @@ pub mod log;
 pub mod model;
 pub mod mutate;
 pub mod native;
+pub mod secret;
 pub mod solve;
 pub mod symex;
 pub mod syntax;

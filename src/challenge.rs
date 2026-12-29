@@ -126,7 +126,7 @@ pub fn confirm(b: &Block, all: &[Block], input: &[&str], a: &Attack, sv: &mut So
                 *m = v.ok_or(format!("the final `{}` needs {} bytes, as 0x hex or text:", r.name, m.len()))?;
             }
             let ints = |n: &str| i.ints.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
-            let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &mem, entry: &i.mem };
+            let w = World { b, regions: &rs, ints: &ints, reg: &|_| None, now: &mem, entry: &i.mem, seqs: &Default::default() };
             Ok(match b.give.iter().find(|c| w.truth(&c.e) != Ok(true)) {
                 Some(c) => Err(format!("the contract refuses this result: `give {}` is false or cannot be tried on it", print_expr(&c.e))),
                 None => Ok(claim("accepted-result", vec![("result", result_json(&rs, &outs, &mem))])),

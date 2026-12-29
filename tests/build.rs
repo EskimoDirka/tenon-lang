@@ -177,3 +177,19 @@ fn what_c_can_call() {
         assert!(got.contains(why), "{head}: {got}");
     }
 }
+
+/// The three routines of milestone 5, called from C and compared with other ways to the same result.
+#[test]
+fn c_calls_the_real_routines() {
+    let d = Dir::new("real");
+    let mut parts = vec![];
+    for name in ["crc32", "mod_add256", "parse_u64"] {
+        let o = build(&Path::new(ROOT).join(format!("tests/programs/{name}.tn")), &d.0.join(name), None);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", text(&o.stdout));
+        parts.push(d.0.join(format!("{name}.s")));
+    }
+    let main = d.put("main.c", include_str!("routines.c"));
+    let exe = d.0.join("main");
+    run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-o"]).arg(&exe).arg(&main).args(&parts));
+    assert_eq!(run(&mut Command::new(&exe)), "all right\n");
+}

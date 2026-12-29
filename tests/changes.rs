@@ -121,6 +121,11 @@ fn missing_proof_gives_l1_and_wrong_code_does_not() {
     assert_eq!((r.level, r.problems[0].d.code), (Level::Safe, "E-GIVE"), "{}", c.json);
     let failed = r.tests.as_ref().unwrap().failed.as_ref().unwrap();
     assert_eq!(failed.0, 7);
+    // A wrong `inv` is a wrong hint. The code still keeps its contract.
+    let c = check(&sample("copy").replace("  inv rcx < n\n", "  inv rcx < n\n  inv forall i in 0..rcx: dst[i] == 0\n"));
+    let r = &c.reports[0];
+    assert_eq!((r.level, r.problems[0].d.code), (Level::Tested, "E-INV"), "{}", c.json);
+    assert!(r.tests.as_ref().unwrap().failed.is_none());
     // Wrong only for inputs that the small list does not reach.
     let rare = "block t\n  in rdi = x: u64\n  out rax = r: u64\n  clobber none\n  stack 0\n  give x < 100 => r == x\n  give x >= 100 => r == 0\n{\n  mov rax, rdi\n  ret\n}\n";
     let c = check(rare);

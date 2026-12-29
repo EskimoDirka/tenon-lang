@@ -85,6 +85,9 @@ impl Text {
             N::And(a, b) => self.two(a, "&", b),
             N::Or(a, b) => self.two(a, "|", b),
             N::Xor(a, b) => self.two(a, "^", b),
+            N::Lshr(a, b) => self.two(a, ">>", b),
+            // Numbered in the order in which the contract lines use them.
+            N::Seq(k, i) => (format!("seq{k}[{}]", self.go(i).0), false),
             N::MulHigh(a, b) => (format!("high64({} * {})", self.sub(a), self.sub(b)), false),
             N::MulOk(a, b) => (format!("fits64({} * {})", self.sub(a), self.sub(b)), false),
             N::SmulOk(a, b) => (format!("fits64_signed({} * {})", self.sub(a), self.sub(b)), false),

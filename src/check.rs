@@ -115,9 +115,9 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
         i.all = i.small.clone();
         i.all.extend(interp::generated(b, o.seed, o.tests).into_iter().filter(|x| !i.small.contains(x)));
     }
-    let mut r = verdict(b, all, &i, sv);
+    let (mut r, ran) = verdict(b, all, &i, sv);
     if r.level != Level::None && !matches!(r.contract, Some("vacuous" | "undefined")) {
-        run_tests(b, all, &i, o, &mut r);
+        run_tests(b, all, &i, o, ran, &mut r);
     }
     if !r.problems.is_empty() {
         let fixes = repairs(b, all, &r, &i, sv);
@@ -135,11 +135,16 @@ fn internal(b: &Block, r: &mut Report, m: String) {
 }
 
 /// L1, then the mutation check. Both only run the block on the instruction model.
-fn run_tests(b: &Block, all: &[Block], i: &Inputs, o: &Opts, r: &mut Report) {
+fn run_tests(b: &Block, all: &[Block], i: &Inputs, o: &Opts, ran: Vec<Run>, r: &mut Report) {
     let Ok(flow) = flow_of(b, all) else { return };
     let mut t = Tests { seed: o.seed, passed: 0, unfinished: 0, skipped: 0, failed: None };
-    for x in &i.all {
-        match interp::run_with(b, &flow, x, false) {
+    // A run that also kept every `inv` and `dec` line counts. Any other is made again without them.
+    let good = |r: &Run| matches!(r, Some(Ok(d)) if !d.skipped);
+    let rest: Vec<Input> = i.all.iter().zip(&ran).filter(|x| !good(x.1)).map(|x| x.0.clone()).collect();
+    let mut again = runs(b, &flow, &rest, false).into_iter();
+    for (x, ran) in i.all.iter().zip(ran) {
+        let r = if good(&ran) { ran } else { again.next().unwrap() };
+        match r {
             Some(Ok(d)) if d.skipped => t.skipped += 1,
             Some(Ok(_)) => t.passed += 1,
             // A callee that breaks its own header says nothing about this block.
@@ -218,7 +223,7 @@ impl Part {
     }
 }
 
-fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report {
+fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Report, Vec<Run>) {
     let mut r = Report {
         id: b.name.clone(),
         rev: hash(&print_block(b)),
@@ -236,10 +241,11 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report
     };
     if let Err(d) = resolve(b) {
         r.problems.push(d.into());
-        return r;
+        return (r, vec![]);
     }
     let flow = flow_of(b, all);
-    let seen = flow.as_ref().map_or(vec![], |f| broken(b, f, &inputs.all));
+    let ran = flow.as_ref().map_or(vec![], |f| runs(b, f, &inputs.all, true));
+    let seen = broken(&inputs.all, &ran);
     // Part 0 checks the contract, the others share out what the body must prove. The number
     // of parts is fixed, and each has a solver of its own, so the answers are the same on
     // every machine. Terms belong to one thread, so each part builds its own.
@@ -276,21 +282,18 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report
     let contract = first.contract;
     r.contract = Some(contract);
     r.problems = first.found.into_iter().map(|f| f.2).collect();
-    let flow = match flow {
-        Ok(f) => f,
-        Err(ds) => {
-            r.problems.splice(0..0, ds.into_iter().map(Problem::from));
-            return r;
-        }
-    };
+    if let Err(ds) = flow {
+        r.problems.splice(0..0, ds.into_iter().map(Problem::from));
+        return (r, ran);
+    }
     if let Some(d) = parts.iter_mut().find_map(|p| p.stuck.take()) {
         r.problems.insert(0, d.into());
-        return r;
+        return (r, ran);
     }
     let sum: usize = parts.iter().map(|p| p.claims.1).sum();
     if parts.iter().any(|p| p.claims.0 != sum) {
         internal(b, &mut r, "the parts of the proof do not add up".into());
-        return r;
+        return (r, ran);
     }
     r.relies = parts.iter().any(|p| p.relies);
     let mut found: Vec<(usize, bool, Problem)> = parts.into_iter().flat_map(|p| p.found).collect();
@@ -319,11 +322,11 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report
     // Cross-check: an accepted block must not misbehave when simply run.
     if r.level != Level::None {
         let mut unfinished = 0;
-        for (n, i) in inputs.all.iter().enumerate() {
+        for (n, (i, ran)) in inputs.all.iter().zip(&ran).enumerate() {
             if unfinished == MAX_UNFINISHED {
                 break;
             }
-            let bad = match interp::run(b, &flow, i) {
+            let bad = match ran {
                 Some(Ok(_)) => continue,
                 Some(Err(f)) if f.callee.is_some() => continue,
                 Some(Err(f)) if r.level == Level::Safe && !f.l0 => continue,
@@ -339,7 +342,7 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> Report
         }
     }
     r.problems.splice(0..0, body);
-    r
+    (r, ran)
 }
 
 fn tests_json(r: &Report, t: &Tests, blocks: &[Block]) -> J {
@@ -451,13 +454,31 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
     Some(p)
 }
 
+/// None: too many steps.
+type Run = Option<Result<interp::Done, Box<Fail>>>;
+
+/// Run the block on every input, in fixed pieces that are put together again in order.
+/// Inputs that a piece leaves out after too many endless runs count as endless too.
+fn runs(b: &Block, flow: &Flow, inputs: &[Input], proofs: bool) -> Vec<Run> {
+    let pieces: Vec<&[Input]> = inputs.chunks(32).collect();
+    let one = |k: usize| {
+        let mut unfinished = 0;
+        let run = |i| {
+            let r = if unfinished < MAX_UNFINISHED { interp::run_with(b, flow, i, proofs) } else { None };
+            unfinished += r.is_none() as usize;
+            r
+        };
+        pieces[k].iter().map(run).collect::<Vec<Run>>()
+    };
+    in_parallel(pieces.len(), one).into_iter().flatten().collect()
+}
 /// The claims that runs show to be false, each with the smallest input that does. A run stops at the first.
-fn broken(b: &Block, flow: &Flow, inputs: &[Input]) -> Vec<(Input, Fail)> {
+fn broken(inputs: &[Input], runs: &[Run]) -> Vec<(Input, Fail)> {
     let mut out: Vec<(Input, Fail)> = vec![];
-    for i in inputs {
-        if let Some(Err(f)) = interp::run(b, flow, i) {
+    for (i, r) in inputs.iter().zip(runs) {
+        if let Some(Err(f)) = r {
             if !out.iter().any(|x| (x.1.code, x.1.line, &x.1.place) == (f.code, f.line, &f.place)) {
-                out.push((i.clone(), *f));
+                out.push((i.clone(), (**f).clone()));
             }
         }
     }
@@ -471,7 +492,8 @@ fn run_model(b: &Block, flow: &Flow, model: &[(String, u64)], d: &Diag) -> Optio
     if !interp::cheap(&i) || interp::allowed(b, &rs, &i).is_none() {
         return None;
     }
-    broken(b, flow, &[i]).into_iter().find(|x| (x.1.code, x.1.line) == (d.code, d.line))
+    let ran = [interp::run(b, flow, &i)];
+    broken(&[i], &ran).into_iter().find(|x| (x.1.code, x.1.line) == (d.code, d.line))
 }
 
 // ---- contract checks, SPEC section 7 ----
@@ -539,6 +561,15 @@ fn contract_checks(b: &Block, e: &Entry, small: &[Input], sv: &mut Solver) -> (&
             }
             facts.push(Fact::new(f));
         }
+    }
+    // The definition of a sequence must make sense at every index.
+    for q in &b.seqs {
+        let cx = Cx { b, regions: &e.regions, names: &e.names, reg: &|_| unreachable!(), now: &e.mem, entry: &e.mem, view: &[] };
+        let m = format!("`{}` can overflow or read outside a region", print_seq(q));
+        later.extend(cx.sequence(q).1.into_iter().map(|g| Ob {
+            d: Diag::new("C-UNDEF", q.line, m.clone()),
+            ..symex::undefined(&b.give[0], g, &e.facts)
+        }));
     }
     // A `loose` range must be defined and stay inside its region.
     for l in &b.loose {
@@ -652,7 +683,7 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
     for now in [a, c] {
         let outs: Vec<(String, u64)> = b.outs.iter().map(|o| (o.name.clone(), v.next().unwrap())).collect();
         let get = |n: &str| input.iter().chain(&outs).find(|x| x.0 == n).map(|x| x.1);
-        let w = World { b, regions: &e.regions, ints: &get, reg: &|_| None, now: &now, entry: &entry };
+        let w = World { b, regions: &e.regions, ints: &get, reg: &|_| None, now: &now, entry: &entry, seqs: &Default::default() };
         if !b.give.iter().all(|c| w.truth(&c.e) == Ok(true)) {
             return None;
         }
@@ -723,7 +754,7 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
             return false;
         }
         tries += 1;
-        verdict(b, all, inputs, sv).problems.is_empty()
+        verdict(b, all, inputs, sv).0.problems.is_empty()
     };
     let ones = edits(b);
     let mut fixes: Vec<Vec<Edit>> = ones.iter().filter(|(_, n)| good(n)).map(|(e, _)| vec![e.clone()]).collect();
@@ -966,8 +997,10 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
         (_, None) => "agent-names",
         _ => "key-issuer",
     };
+    // That an instruction takes as long for one number as for another is up to the CPU.
+    let timing = blocks.iter().any(|b| !b.secret.is_empty()).then_some("timing-independent-of-values");
     kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain([headers]).map(s).collect())));
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));
     }
