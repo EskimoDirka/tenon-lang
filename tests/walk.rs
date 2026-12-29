@@ -73,7 +73,8 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
 fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, sv: &mut Solver) -> usize {
     let e = symex::entry(b);
     let mut found = 0;
-    let mut known: HashMap<usize, Vec<State>> = HashMap::new();
+    // None where the walk gives up, because there are too many paths.
+    let mut known: HashMap<usize, Option<Vec<State>>> = HashMap::new();
     for i in inputs {
         let mut steps: Vec<Step> = vec![];
         interp::run_traced(b, flow, i, true, Some(&mut steps));
@@ -115,11 +116,10 @@ fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, s
             if !picked.contains(&k) {
                 continue;
             }
-            let ways = known.entry(at).or_insert_with(|| symex::arrivals(b, flow, &e, at).map_or(vec![], |x| x.0));
-            if ways.is_empty() {
-                return found;
-            }
-            let fits = ways.iter().any(|w| agree(&e, w, &real, i).is_some_and(|m| sv.sat(&m, &[]) != Verdict::Proved));
+            let ways = known.entry(at).or_insert_with(|| symex::arrivals(b, flow, &e, at).ok().map(|x| x.0));
+            let Some(ways) = ways else { return found };
+            // An answer that ran out of steps is no answer.
+            let fits = ways.iter().any(|w| agree(&e, w, &real, i).is_some_and(|m| matches!(sv.sat(&m, &[]), Verdict::Refuted(_))));
             assert!(fits, "no state of the walk fits this run, before line {} on {i:?}\n{}", steps[k].line, print_block(b));
             found += 1;
         }
