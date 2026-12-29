@@ -1,6 +1,6 @@
 # Speed of Tenon, 2026-12-29
 
-One Intel Xeon 2.1 GHz cloud machine, 4 cores, Rust 1.100.1. All numbers are **tested** on that machine only, unless marked otherwise. Decisions drawn from them: D60 to D66.
+One Intel Xeon 2.1 GHz cloud machine, 4 cores, Rust 1.100.1. All numbers are **tested** on that machine only, unless marked otherwise. Decisions drawn from them: D60 to D68.
 
 ## Running speed against Rust
 
@@ -17,7 +17,7 @@ One Intel Xeon 2.1 GHz cloud machine, 4 cores, Rust 1.100.1. All numbers are **t
 | `copy`, a byte per pass | 9.58 | 42 | Rust calls the C library's `memcpy` |
 | `copy_words`, 8 bytes per pass | 2.17 | 5.4 | proven |
 | `copy_words2`, 16 bytes per pass | 1.80 | 3.1 | proven |
-| `copy_words4`, 32 bytes per pass | 1.83 | 2.8 | proven only by the prototype below |
+| `copy_words4`, 32 bytes per pass | 1.83 | 2.8 | proven since D67 |
 
 Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 and 0.03 of ordinary Rust's time. So Tenon beats the ordinary Rust loop, and loses to the library by about 9 times at 16 KB.
 
@@ -32,18 +32,18 @@ Rust's best library for finding a byte (`memchr`, which uses AVX2) takes 0.19 an
 
 ## Can the checker prove wide copies?
 
-Vectors move 16 or 32 bytes in one step, so this must work first. On `main`, a copy of 24 or 32 bytes per pass is refused: the solver runs out of its budget. The 32-byte copy uses only instructions that Tenon has.
+Vectors move 16 or 32 bytes in one step, so this must work first. Before D67, a copy of 24 or 32 bytes per pass was refused: the solver runs out of its budget. The 32-byte copy uses only instructions that Tenon has.
 
-`wide-copy.patch` is a prototype (82 lines, not reviewed, not merged). It proves a `forall` about bytes that were just written in two parts: each written byte alone, then everything else. With it:
+A prototype could prove it, and D67 built it into the checker. It proves a `forall` about bytes that were just written in two parts: each written byte alone, then everything else. With it:
 
-| Bytes per pass | `main` | Prototype |
+| Bytes per pass | `main` before milestone 5 | Prototype |
 |---|---|---|
 | 8 | L2, 2.1 s | L2, 1.2 s |
 | 16 | L2, 4.0 s | L2, 2.2 s |
 | 24 | refused, 5.3 s | L2, 2.6 s |
 | 32 | refused, 4.7 s | L2, 3.6 s |
 
-Tenon's own tests pass with it. Three wrong 32-byte copies (one byte too far, a wrong register, a wrong place) were refused.
+On top of milestone 5's parallel questions (D52), the finished version takes 0.6 s for 8 bytes, 1.2 s for 16 and 1.2 s for 32. Without it, that checker takes 0.9 s and 1.9 s and refuses 32. `sabotage.py` plants bugs in it.
 
 ## Time to check an edit
 
@@ -59,6 +59,8 @@ Tenon's own tests pass with it. Three wrong 32-byte copies (one byte too far, a 
 Growth in the last step comes mostly from reading the file (9.4 s): the parser compares every block's name with all earlier ones (`src/syntax.rs`, "duplicate" check).
 
 **Harder blocks miss the 1 second target whatever the file size:** `delete_range` 14 s, `hex_decode` 12 s, `insert_sorted` 4.4 s, `reverse` 3.3 s, `copy_line` 2.8 s, `insert_byte` 1.4 s, `quic_varint` 0.6 s. Nearly all of it is the solver, which answers a block's questions one after another.
+
+**With D52,** which deals the questions out to eight solver processes: `delete_range` 6.9 s, `hex_decode` 3.8 s, `reverse` 1.5 s, `insert_sorted` 1.0 s, `copy_line` 1.0 s, `insert_byte` 0.6 s.
 
 Most of those questions do not change in an edit (`reuse.py`):
 

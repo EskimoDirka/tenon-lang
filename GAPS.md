@@ -42,7 +42,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
-| No vector instructions, so no competitive bulk copy or crypto speed (D8) | After the core is stable |
+| No vector instructions, so no competitive bulk copy or crypto speed (D8) | Brought forward by Ron: first 16-byte, then 32-byte ones, once a test shows that everyday Tenon stays as easy (D63) |
+| Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
+| Checking a hard block still takes 4 to 7 s after an edit (D64) | After the library of fast routines: remember answers in a running checker |
 | `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions with Intel's list (D54) | 5: compare with the list. The rest is accepted, and in every report that relies on it |
 | A block with `secret` may leave secret values in its `clobber` registers and in its old stack space. An attacking agent found this in `mod_add256` (D54) | Accepted, as in C. A line that asks for wiping, when a routine needs it |
 | `secret` cannot make anything public again, so a routine that may reveal a result by a jump is refused (D54) | When a routine needs it |

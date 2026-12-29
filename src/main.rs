@@ -27,6 +27,7 @@ const USAGE: &str = "usage:
   tenon list FILE BLOCK                      show the exact bytes of each instruction
   tenon read FILE [BLOCK [--header]]         text and fingerprints, without checking
   tenon edit FILE BLOCK WHO --base REV|new [--uses NAME=CREV,...] [--why TEXT]   new text on standard input
+  tenon repair FILE BLOCK N WHO --base REV   apply the N-th of the tested repairs in the block's report
   tenon remove FILE BLOCK WHO --base REV --why TEXT
   tenon review FILE                          open proposals and challenges
   tenon approve|reject|dismiss FILE N --id KEYFILE --why TEXT
@@ -80,6 +81,11 @@ fn main() {
                 die("the block text on standard input is not UTF-8");
             }
             finish(edit::edit(Path::new(file), block, o.need("--base"), o.get("--uses"), o.who(&key), o.get("--why"), &text))
+        }
+        ["repair", file, block, n, ..] => {
+            let o = options(&a[4..], &["--as", "--id", "--base", "--why"]);
+            let key = o.key();
+            repair(file, block, n, o.need("--base"), o.who(&key), o.get("--why"))
         }
         ["remove", file, block, ..] => {
             let o = options(&a[3..], &["--as", "--id", "--base", "--why"]);
@@ -248,6 +254,29 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
         kv.push(("callers", J::Arr(reports.collect())));
     }
     answer(applied && ok, kv)
+}
+
+/// Apply repair number `n` of a block's report. The report is made again, so
+/// that nothing but a repair that Tenon has just tested can be applied.
+fn repair(file: &str, block: &str, n: &str, base: &str, by: Who, why: &str) -> ! {
+    let (src, log) = load(file);
+    let blocks = parsed(&src);
+    let b = pick(&blocks, block);
+    if edit::rev(b) != base {
+        refuse(edit::stale(b));
+    }
+    let scope = Scope { only: None, rest: &blocks };
+    let log = log.unwrap_or_default();
+    let logged = Logged { log: &log, whole: false };
+    let c = check_part(&print_block(b), &scope, Some(&logged), &Opts::default(), &mut solver());
+    let tested = c.reports.iter().flat_map(|r| &r.problems).map(|p| &p.repairs).find(|r| !r.is_empty());
+    let count = tested.map_or(0, |r| r.len());
+    let Some(edits) = tested.and_then(|r| r.get(n.parse::<usize>().ok()?.checked_sub(1)?)) else {
+        die(&format!("there is no repair `{n}`; the report of `{block}` offers {count}, numbered from 1"))
+    };
+    let Some(text) = edit::repaired(b, edits) else { die("this repair does not fit the block; please report it") };
+    // Storing it checks `base` again, now under the lock.
+    finish(edit::edit(Path::new(file), block, base, "", by, why, &text))
 }
 
 fn show(file: &str, block: Option<&str>, header: bool) {

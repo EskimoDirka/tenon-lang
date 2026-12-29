@@ -267,6 +267,43 @@ fn stale_edits_fail_and_return_the_text() {
 }
 
 #[test]
+fn a_tested_repair_is_applied_by_number() {
+    // The second block, so that lines of the file and of the block differ.
+    let src = format!("{}\n{}", sample("fill"), sample("copy_over"));
+    let d = Dir::new("repair", &src);
+    let rev = |d: &Dir| {
+        let j = d.tenon("read copy_over", "").1.to_string();
+        j.split("\"rev\":\"").nth(1).unwrap()[..16].to_string()
+    };
+    let old = rev(&d);
+    for n in ["0", "2", "x", "-1"] {
+        assert_eq!(d.tenon(&format!("repair copy_over {n} --as ann --base {old}"), "").0, 2, "{n}");
+    }
+    let (code, j) = d.tenon("repair copy_over 1 --as ann --base 0000000000000000", "");
+    assert!(code == 1 && has(&j, "E-STALE"), "{j}");
+    assert_eq!(d.src(), src, "nothing has changed yet");
+
+    let (code, j) = d.tenon(&format!("repair copy_over 1 --as ann --base {old}"), "");
+    assert!(code == 0 && has(&j, "\"applied\":true") && has(&j, "\"level\":\"L2\""), "{j}");
+    let want = src.replace("inv rcx <= n", "inv rcx < n").replace("jbe @next", "jb @next");
+    assert_eq!(d.src(), want, "two lines of the body and nothing else");
+    // The block passes now, so its report offers nothing.
+    assert_eq!(d.tenon(&format!("repair copy_over 1 --as ann --base {}", rev(&d)), "").0, 2);
+    assert_eq!(d.src(), want);
+}
+#[test]
+fn a_repair_never_changes_a_header() {
+    let b = &parse(&sample("copy_over")).unwrap()[0];
+    let e = |l: usize, a: &str, b: &str| (l, a.to_string(), b.to_string());
+    assert!(edit::repaired(b, &[e(13, "inv rcx <= n", "inv rcx < n")]).is_some());
+    let give = "give forall i in 0..n: dst[i] == src[i]";
+    let at = sample("copy_over").lines().position(|l| l.trim() == give).unwrap() + 1;
+    assert!(edit::repaired(b, &[e(at, give, "give n == n")]).is_none(), "a contract line");
+    assert!(edit::repaired(b, &[e(12, "inv rcx <= n", "inv rcx < n")]).is_none(), "another line than named");
+    assert!(edit::repaired(b, &[e(0, "", "")]).is_none() && edit::repaired(b, &[e(99, "", "")]).is_none());
+}
+
+#[test]
 fn another_spelling_is_rewritten_not_refused() {
     let odd = sample("copy").replace("add rcx, 1", "add  rcx,0x1");
     let d = Dir::new("spelling", &odd);
