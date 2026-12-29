@@ -895,7 +895,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Fresh memory:** `need forall i in 0..n: map[i] == 0` was refused with `E-UNKNOWN`, because no input drawn by chance fits. If none does, inputs with memory full of zeros are tried now, and larger inputs count too (tested).
 - **Beside it:** the check that a contract allows one result only now uses a result that it has just shown to be fixed when it asks about the next. Without that, the contract of an allocator that finds the first free place ran out of steps (tested).
 
-## D93. An allocator for blocks of any size
+## D96. An allocator for blocks of any size
 
 - **Options:** (a) lists of free blocks with sizes written into the heap, as in `malloc`; (b) a separate map with one byte for each 16 bytes of the heap; (c) blocks split in halves (buddy system).
 - **Choice:** (b), `heap_alloc` and `heap_free` in `programs/heap.tn`. In the map 0 is free, 1 starts a block, 2 continues it.
