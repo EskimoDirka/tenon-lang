@@ -28,8 +28,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | A callee's `forall` may not be used at a place the caller needs, mostly when they see the bytes in different sizes (D35). A correct program is then refused | 5, if real routines hit it |
-| A contract with a running total or a recurrence is not shown to allow one result: that needs induction | 5, if real routines hit it |
-| Contracts cannot say "some element", sum or fold a buffer, or use XOR, bit operations, division or remainder. So checksums, and "the buffers differ", cannot be specified | 5: decide which to add, from real routines |
+| Nothing is proved about all elements of a sequence by induction, nor about elements more than 8 steps apart (D53) | Accepted: state it as an `inv` |
+| Contracts cannot say "some element", and have no `<<`, division, remainder or wide products (D53). So "the buffers differ" and 256-bit multiplication cannot be specified | When a routine needs one |
 | A block write into a ring buffer that wraps around was not proven in six formulations; the solver ran out of its budget. Reading is proven (D52), but 7 of 30 submissions of D45 still run out | 5: try writing again with D52, on a real routine |
 | A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
 | A move between overlapping ranges was not proven: the solver ran out of its budget in every form, also with one direction only | 5 |
@@ -43,7 +43,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
 | No vector instructions, so no competitive bulk copy or crypto speed (D8) | After the core is stable |
-| No check that timing is independent of secrets (D32) | 5, before any crypto routine |
+| `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation is not covered. We have not compared our instructions with Intel's list (D54) | 5: compare with the list. The rest is accepted, and in every report that relies on it |
+| A block with `secret` may leave secret values in its `clobber` registers and in its old stack space. An attacking agent found this in `mod_add256` (D54) | Accepted, as in C. A line that asks for wiping, when a routine needs it |
+| `secret` cannot make anything public again, so a routine that may reveal a result by a jump is refused (D54) | When a routine needs it |
 
 ## Not measured well enough
 
@@ -69,6 +71,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| Contracts could not describe checksums, running totals, bit operations or numbers over 64 bits | D53. Tests: `real_routines_are_proven`, `both_readings_agree`, `sequences_describe_loops` |
+| Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
 | Code could not be called from C | `build` (D49). Tests: `c_calls_proven_code`, `what_c_can_call` |
 | A region of 2^64 - 1 bytes counted as possible, so an end index beside `MAX` was refused (D45) | D50. Tests: `regions_have_a_real_size`, `calls_keep_the_limit` |
