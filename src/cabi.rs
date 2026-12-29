@@ -24,7 +24,7 @@ const C_CALLS: [&str; 6] = ["memcpy", "memmove", "memset", "memcmp", "bcmp", "st
 /// The name in C. An added `_` keeps it apart from words of C, what the header uses and its own
 /// variables, which start with `tenon_` and do not end in `_`. No two names become the same one.
 fn c_name(n: &str) -> String {
-    let used = ["UINT64_C", "UINT64_MAX", "TENON_FAIL"];
+    let used = ["UINT64_C", "UINT64_MAX", "TENON_FAIL", "stderr", "fprintf", "abort"];
     let word = n.trim_end_matches('_');
     if C_WORDS.contains(&word) || used.contains(&word) || word.ends_with("_t") || n.starts_with("tenon_") { format!("{n}_") } else { n.into() }
 }

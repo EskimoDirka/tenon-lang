@@ -206,6 +206,10 @@ fn c_callers_can_be_checked() {
             ("7, 2", "(if y > 2 then x >> 1 else"),
             ("13, 4", "(if y > 2 then x >> 1 else"),
         ]),
+        // What the default `TENON_FAIL` uses.
+        ("in rdi = stderr: &[u8; abort] / in rsi = abort: u64 / in rdx = fprintf: u64 / need fprintf < 2", vec!["b, 2, 1"], vec![
+            ("b, 2, 2", "fprintf < 2"),
+        ]),
     ];
     let d = Dir::new("checked");
     let (mut blocks, mut stubs, mut calls) = (String::new(), String::from("#include <stdint.h>\nint called;\n"), String::new());

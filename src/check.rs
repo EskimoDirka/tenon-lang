@@ -526,6 +526,8 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
         put("example", obj(vec![("kind", s("step")), ("in", nums(model.unwrap())), ("at", at)]));
         if o.d.msg.contains("exists ") {
             p.d.msg += "; only elements that the code or the contract names were tried for `exists`, so the example may be wrong";
+        } else if !o.l0 && !o.goal.vars.is_empty() && o.facts.iter().any(crate::solve::tried_at_few) {
+            p.d.msg += "; a line such as `forall i in 0..n: d[p + i] == 1` was used for few elements only, so the example may be wrong: write it as `forall i in p..p + n: d[i] == 1`";
         }
     }
     Some(p)

@@ -23,6 +23,8 @@ const MOVES: usize = 32;
 pub const RLIMIT: u64 = 20_000_000;
 /// The budget of a first try with few facts.
 const SHORT: u64 = 2_000_000;
+/// For a claim that has failed, but maybe only for want of the right elements. Simple loops need about 5 million.
+const SHIFTED: u64 = 10_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
 const HANG: Duration = Duration::from_secs(60);
 /// How long the server may take for an easy question, and to send or take what is ready.
@@ -483,7 +485,13 @@ impl Solver {
         if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {
             return Verdict::Proved;
         }
-        self.prove(facts, l0, goal, cands, show)
+        let v = self.prove(facts, l0, goal, cands, show);
+        // The example may be wrong if it breaks a line about `d[p + i]` at the goal's own element.
+        let more = matches!(v, Verdict::Refuted(_)) && !l0 && !goal.vars.is_empty() && facts.iter().any(tried_at_few);
+        if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {
+            return Verdict::Proved;
+        }
+        v
     }
 
     /// `prove`, and if that fails, once more with facts such as
@@ -499,8 +507,11 @@ impl Solver {
 
     /// One question with a short budget: do all facts, also those about memory, imply the goal?
     pub fn proved_by_all(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
-        self.steps = SHORT;
-        let v = self.prove_at(facts, false, goal, cands, &[], Use::All);
+        self.within(SHORT, facts, goal, cands, Use::All)
+    }
+    fn within(&mut self, steps: u64, facts: &[Fact], goal: &Formula, cands: &[T], pick: Use) -> bool {
+        self.steps = steps;
+        let v = self.prove_at(facts, false, goal, cands, &[], pick);
         self.steps = RLIMIT;
         v == Verdict::Proved
     }
@@ -990,6 +1001,11 @@ fn elements(terms: &[T], seen: &mut HashSet<T>) -> Vec<T> {
         }
     }
     out
+}
+
+/// Is it a line of this block about `d[p + i]`? The place of the goal's element is then not tried as `i`.
+pub fn tried_at_few(f: &Fact) -> bool {
+    f.mem && f.views.is_empty() && !shifts(&f.f, b64(0)).is_empty()
 }
 
 /// For a formula with one variable `i`: which `i` makes each element index `i + k`, `i - k`, or a choice of such, be `at`.

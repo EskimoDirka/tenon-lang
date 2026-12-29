@@ -1069,3 +1069,15 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Options:** (a) a secret of GitHub Actions that certifies on request; (b) a key on Ron's own computer, used only in sessions that Ron allows; (c) go on and replace it after each loss. (a) lets anyone who may start a workflow certify a name, and (c) makes replacing the key a habit, which is the change that deserves the most attention. Ron chose (b).
 - **What stays the same:** the key never leaves that computer, old signatures stay valid, and new ones need a certificate from the last line of `tenon.trust`.
 - **The price:** a new agent can only sign after Ron has allowed one session.
+- **After a switch**, `tenon trusted` answers `E-LOG` for `programs/trusted.log` until the next proposal, which writes the new issuer into it. This is meant: nothing trusted can change in between without a new line there.
+
+## D109. What fresh agents made of the new features
+
+- **Measured** (`evidence/agents/`): 8 new tasks, two models, two runs each. `ptr` with an arena and a pool, `exists`, products of 128 bits, division, and programs with calls written from nothing. All 32 programs passed, and all were right on 400 hidden cases each. Opus needed 1.1 tries on average, haiku 2.5.
+- **Attacks on longer contracts:** two agents planted 8 faults in the contracts of six real routines, with code that is proven to do the wrong thing. Six others, of three models, had to judge the 12 contracts. They found all 24 faults they were shown, each with a right example, and called none of the 12 right contracts wrong.
+- **What it cost:** 2.39 of the 3.5 million tokens that Ron allowed.
+- **What went badly:** two haiku runs needed 6 and 7 tries. One wrote `inv forall i in 0..n: heap[at + i] == 1` and was told four times that the `give` line that follows from it can be false. The other wrote `secs / 60 % 60` for code that divides by 3600 first, which the solver does not manage.
+- **Why the first is a fault of Tenon:** a line about all elements is used only at the places the code names. For element `j` of the goal that must be `i = j - at`, and it was not tried, so the example broke a line that the checker had.
+- **Options:** (a) always use such lines at that place too; (b) only when the claim has failed; (c) only explain it in the message. (b) and (c): with (a) every question grows. The extra question has half the usual budget, so a refusal of such a program takes some seconds longer. Simple loops now pass. For the agent's program half the budget is too little, and a proof that needs nearly all of it would not be stable, so there the message says how to write the line. The run that found this form was accepted at once.
+- An extra fact that follows from a line can never make a false claim pass. The new part only chooses places.
+- **For the second**, SPEC.md now says at `E-UNKNOWN` to divide in the contract as the code does.

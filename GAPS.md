@@ -8,7 +8,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33). Reduced by D93: `tenon key issue` refuses a second name or key, a log takes one key under one name only, and CI compares all logs. An agent that makes two keys and gets a name for each is still not noticed | Accepted: some root of trust is needed. Ron chose the project chat's Claude, which starts the threads and writes no Tenon code |
+| Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33). Reduced by D93: `tenon key issue` refuses a second name or key, a log takes one key under one name only, and CI compares all logs. An agent that makes two keys and gets a name for each is still not noticed | Accepted: some root of trust is needed. Since 2026-12-29 the key lives on Ron's own computer and is used only in sessions that Ron allows (D108) |
 | Agents that run as one user on one machine can read each other's key files (D33). For other users, a key file that they may read is refused (D93) | Accepted, with a rule: one key per machine or session, never per helper agent |
 | Two agents can agree on a bad contract, or share a blind spot (D12) | Never fully closed. The three routines were attacked by two models, one of them not the author's (`evidence/milestone5/`). Both are from one maker |
 | A precise contract can ask for the wrong thing (D11) | Never fully closed. Each real routine is compared with other code that does the same (`tests/routines.c`) |
@@ -53,7 +53,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | The first check of the library's `insert_byte` takes 40 to 60 s and of `reverse_bytes` 15 to 25 s, and so may an edit of them (D100) | Not planned: they are finished routines, and calling them costs nothing extra |
 | Refusing wrong code that copies 64 bytes per pass takes 2 to 40 s in what we measured (D90, D106), before 37 to 200 s and more (D77) | Faster questions, with the hard blocks. A limit on the search for repairs would lose good ones (D57) |
 | `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation and power use are not covered. All instructions that may touch a secret are on Intel's list, read on 2026-12-29 (D95). AMD publishes no such list that we could find | Accepted, and in every report that relies on it. Compare again when Intel changes its list |
-| With `TENON_CHECK`, a region or number named `stderr`, `fprintf` or `abort` hides what the default `TENON_FAIL` uses, so the C file probably does not compile (D104, read, not tried) | Add these names to `c_name` with the next change of `src/cabi.rs` |
 | `wipe` does not cover regions: a scratch region may keep secrets, and only `give` can say what it holds at the end. Nor does it cover what the operating system copies when it interrupts a block (D95) | Accepted: `give forall i in 0..n: tmp[i] == 0` says it for a region |
 
 ## Not measured well enough
@@ -61,14 +60,13 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | GitHub picks the CPU of each online run, so one change may be tested on Intel only or AMD only (D14) | Accepted: over many runs both come up, and each log names its CPU |
-| No agent that knows only the reference has written code with `ptr` yet (D87) | 6: a small test, once Ron sets a token limit |
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
-| Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45) | 6: the ring buffer and end-index gaps above, which caused most of the refusals |
+| Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45). Of 11 such runs in December's second test all became right, 8 within two more tries, the slowest after 6 (D109) | Reduced: two of the three slow ones met a refusal of a true line, which D109 mends for simple loops. Again when agents are next measured |
 | Reading cost was measured with one agent per model and language, and writing is estimated from characters (D43) | 6, if tokens are compared again: exact counts with `bench/run.py` |
 | Every benchmark counted tokens as one total per agent, without input, output or price | 6, if tokens are compared again: use `bench/run.py` where the command line can sign in |
-| Planted wrong contracts were short, and we chose the faults | 6: longer contracts, faults chosen by another agent |
+| Six agents found all 24 planted faults in contracts of up to 20 lines, mostly by reading (D109). Each fault was one changed line in a contract that was right before, and the agents knew that there may be faults. Whether they notice what an author never thought of is not measured | Accepted: such faults cannot be planted. Real routines are also compared with other code (`tests/routines.c`) |
 | Benchmark agents had a shell and the session's tools. Commands were recorded, not blocked (D41, D45) | 6, if agents are measured again: `bench/run.py` gives an agent only the benchmark tools |
-| Fresh agents changed a program with calls (4 of 4 right), but none has written one from nothing, and only one used `known` (D39, D43) | 6: a routine that calls others. The three of milestone 5 do not |
+| Agents have written programs with calls from nothing and repaired one (16 of 16 right, D109), but in all agent tests only one used `known` (D39, D43) | Accepted: they got there without it |
 | A wrong edit of `parse_u64` is answered after 2 to 4 s, and one after 9 s, not under 1 (D57, `evidence/milestone5/`). Each counterexample takes the solver half a second. Speed was measured on one machine | 6: cheaper questions for claims that turn out false |
 | `same` in the mutation report means no difference was seen, not that there is none (D24) | Accepted: the strength proof covers it when it succeeds |
 | Zero's prover was tried by agents once per task and model, with a guide by us; we could not prove two of the tasks either (D46) | Accepted for the decision on Zero. Repeat when Zero's prover leaves its experimental state |
@@ -81,6 +79,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| No agent that knew only the reference had written code with `ptr` (D87) | D109: 16 of 16 right, with an arena and a pool, two of them after 4 and 7 tries |
+| A true `give` line about `d[i]` was refused, with a wrong example, when the loop's `inv` said `forall i in 0..n: d[p + i] == 1` | D109, for simple loops. Harder ones are still refused, and the message now says how to write the line. Test: `elements_counted_from_elsewhere` |
+| With `TENON_CHECK`, a name such as `stderr` or `abort` in a contract hid what the default `TENON_FAIL` uses (D104) | `c_name` renames them. Test: `c_callers_can_be_checked` |
 | A pull request could be merged although the check for signed reviews failed or was removed (D51) | GitHub refuses it since 2026-12-29: a rule for `main` requires the checks `trust` and `commits`, with no exceptions. It is switched off for the one merge that brings a new issuer key, where `trust` fails on purpose |
 | `need` lines that fix the contents of a table were refused with `E-UNKNOWN`, because no input to try them on was found (D91) | The solver names up to ten (D105), for tables of up to 256 elements. Test: `tables_with_given_contents` |
 | Inserting into a sorted array of 64-bit elements ran out of solver budget (D56) | D103, in about 1 s. Test: `a_sorted_insert_is_proven_for_every_element_size` |

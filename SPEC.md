@@ -361,8 +361,8 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-SECRET` | a jump, address or call argument depends on a `secret` | compute both results and choose with `cmov` |
 | `E-DEC` | measure does not shrink | fix the step or the measure |
 | `E-CALL` | callee requirement not met, no such block, or recursion | check sizes before the call |
-| `E-GIVE` | contract not met at a `ret` | fix code, or strengthen `inv` |
-| `E-UNKNOWN` | solver budget ran out | simplify, add an `inv`, or say a `forall` over a region in parts: `0..a`, `a..b`, `b..n` |
+| `E-GIVE` | contract not met at a `ret` | fix code, or strengthen `inv`. `forall i in p..p + n: d[i] == 1` in `inv` is easier to prove from than `forall i in 0..n: d[p + i] == 1` |
+| `E-UNKNOWN` | solver budget ran out | simplify, add an `inv`, or say a `forall` over a region in parts: `0..a`, `a..b`, `b..n`; divide in the contract as the code does: `s % 3600 / 60` after `div` by 3600 and then 60, not `s / 60 % 60` |
 | `E-STALE` `E-STALE-DEP` | changed since you read it | redo your change on the returned text |
 | `E-APPROVAL` | header change that another agent has not approved, or a decision you may not make | keep the header, or propose with `--why` |
 | `E-LOG` `E-FILE` | the approval log is damaged, forged or from another issuer; a file cannot be read or written | restore the log and `tenon.trust` from version control |
