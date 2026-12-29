@@ -15,6 +15,16 @@ use std::collections::HashMap;
 pub enum Val {
     Int(T),
     Ptr(usize, T), // region, byte offset
+    /// A vector register.
+    Vec(model::Bytes),
+}
+/// Nothing is known about register `r`.
+fn junk(r: usize) -> Val {
+    if r < model::XMM0 as usize {
+        Val::Int(var(64))
+    } else {
+        Val::Vec(std::array::from_fn(|_| var(8)))
+    }
 }
 #[derive(Clone)]
 pub struct Fact {
@@ -25,10 +35,14 @@ pub struct Fact {
     pub promised: bool,
     /// How a callee's element numbers relate to ours.
     pub views: Vec<View>,
+    /// This fact says that a number is below a small constant, so its values can be tried one by one.
+    pub small: Option<(T, u8)>,
+    /// Says what a vector load or `bsf` found.
+    pub vector: bool,
 }
 impl Fact {
     pub fn new(f: Formula) -> Fact {
-        Fact { mem: reads_memory(f.m), f, promised: false, views: vec![] }
+        Fact { mem: reads_memory(f.m), f, promised: false, views: vec![], small: None, vector: false }
     }
 }
 pub struct Ob {
@@ -52,7 +66,7 @@ pub struct Access {
 pub struct Entry {
     pub regions: Vec<Region>,
     pub names: HashMap<String, T>,
-    pub regs: [Val; 16],
+    pub regs: [Val; model::ALL_REGS],
     pub mem: Vec<T>,
     /// Region sizes in bytes.
     pub bytes: Vec<T>,
@@ -63,7 +77,7 @@ pub struct Entry {
 
 pub fn entry(b: &Block) -> Entry {
     let rs = regions(b);
-    let mut regs = [Val::Int(bool(true)); 16].map(|_| Val::Int(var(64)));
+    let mut regs = std::array::from_fn(junk);
     let mut names = HashMap::new();
     let mut nth = 0;
     for x in &b.ins {
@@ -110,7 +124,7 @@ pub fn undefined(c: &Clause, goal: Formula, facts: &[Fact]) -> Ob {
 
 #[derive(Clone)]
 pub struct State {
-    pub regs: [Val; 16],
+    pub regs: [Val; model::ALL_REGS],
     pub flags: Flags,
     pub mem: Vec<T>,
     /// Registers saved by `push`, oldest first.
@@ -127,7 +141,7 @@ pub struct Exec<'a> {
     e: &'a Entry,
     pub obs: Vec<Ob>,
     /// Declared clobbers seen to differ at some `ret`.
-    changed: [bool; 16],
+    changed: [bool; model::ALL_REGS],
     steps: usize,
     /// Body item to watch, and the state of each path that arrives there.
     watch: Option<usize>,
@@ -140,7 +154,7 @@ const MAX_STEPS: usize = 20_000;
 type Res = Result<(), Diag>;
 
 fn start<'a>(b: &'a Block, flow: &'a Flow, e: &'a Entry, watch: Option<usize>) -> (Exec<'a>, State) {
-    let x = Exec { b, flow, e, obs: vec![], changed: [false; 16], steps: 0, watch, seen: vec![], labels: HashMap::new() };
+    let x = Exec { b, flow, e, obs: vec![], changed: [false; model::ALL_REGS], steps: 0, watch, seen: vec![], labels: HashMap::new() };
     let st = State {
         regs: e.regs,
         flags: Flags::default(),
@@ -180,7 +194,13 @@ impl Exec<'_> {
     fn int(&self, st: &State, r: Reg) -> T {
         match st.regs[r.0 as usize] {
             Val::Int(v) => low(v, r.1),
-            Val::Ptr(..) => panic!("flow analysis let a pointer be read as a number"),
+            _ => panic!("flow analysis let something else be read as a number"),
+        }
+    }
+    fn bytes(&self, st: &State, r: u8) -> model::Bytes {
+        match st.regs[r as usize] {
+            Val::Vec(v) => v,
+            _ => panic!("not a vector register"),
         }
     }
     fn show(&self, st: &State, regs: &[Reg]) -> Vec<(String, T)> {
@@ -269,6 +289,7 @@ impl Exec<'_> {
                     return Ok(());
                 }
                 Kind::Ins(x) => self.ins(&mut st, x, line),
+                Kind::Vector(v) => self.vector(&mut st, v, line),
             }
             i += 1;
         }
@@ -295,6 +316,7 @@ impl Exec<'_> {
                     st.regs[d as usize] = match st.regs[m.base as usize] {
                         Val::Ptr(r, off) => Val::Ptr(r, at(off)),
                         Val::Int(v) => Val::Int(at(v)),
+                        Val::Vec(_) => unreachable!("an address starts with a 64-bit register"),
                     };
                     return;
                 }
@@ -319,7 +341,23 @@ impl Exec<'_> {
             (Opnd::Reg(r), _) => x.op.reads_dst().then(|| self.int(st, *r)),
             (Opnd::Imm(_), _) => unreachable!(),
         };
-        let out = model::exec(x.op, a, b, &st.flags);
+        let mut first = None;
+        if x.op == Op::Bsf {
+            let (Opnd::Reg(r), goal) = (x.src, Formula::plain(not(eq(b, bv(w, 0))))) else { unreachable!() };
+            let text = format!("{} can be 0 here, and `bsf` of 0 gives an unknown value", reg_name(r));
+            self.ob(st, true, Diag::new("E-JUNK", line, text), goal.clone(), &[r]);
+            st.facts.push(Fact::new(goal));
+            let r = var(w);
+            let n = self.labels.len();
+            self.labels.insert(r, format!("bsf{n}"));
+            for f in model::is_first_bit(r, b).into_iter().filter(|f| as_bool(*f) != Some(true)) {
+                let small = (f == ult(r, bv(w, w as u64))).then_some((r, w));
+                st.facts.push(Fact { small, vector: small.is_none(), ..Fact::new(Formula::plain(f)) });
+            }
+            first = Some(r);
+        }
+        let mut out = model::exec(x.op, a, b, &st.flags);
+        out.val = first.or(out.val);
         st.flags = out.flags;
         if let Some(h) = out.high {
             st.regs[model::RDX as usize] = Val::Int(h);
@@ -329,12 +367,35 @@ impl Exec<'_> {
             (Some(v), None, Opnd::Reg((r, _))) => {
                 let old = match st.regs[r as usize] {
                     Val::Int(o) => o,
-                    Val::Ptr(..) => var(64), // the kept high bits come from an address
+                    _ => var(64), // the kept high bits come from an address
                 };
                 st.regs[r as usize] = Val::Int(model::write_reg(old, v));
             }
             _ => {}
         }
+    }
+    fn vector(&mut self, st: &mut State, v: &Vector, line: usize) {
+        let (to, val) = match *v {
+            Vector::Load(d, m) => {
+                let (r, off) = self.access(st, &m, line);
+                let at = |k: usize| add(off, b64(k as u64));
+                let from = st.facts.len();
+                let bytes = std::array::from_fn(|k| self.load(st, r, at(k), 1));
+                st.facts[from..].iter_mut().for_each(|f| f.vector = true);
+                (d, Val::Vec(bytes))
+            }
+            Vector::Store(m, s) => {
+                let (r, off) = self.access(st, &m, line);
+                let bytes = self.bytes(st, s).into_iter().enumerate();
+                st.mem[r] = bytes.fold(st.mem[r], |mem, (k, b)| store(mem, add(off, b64(k as u64)), b));
+                return;
+            }
+            Vector::Movq(d, s) => (d, Val::Vec(model::movq(self.int(st, (s, 64))))),
+            Vector::Punpcklqdq(d, s) => (d, Val::Vec(model::punpcklqdq(self.bytes(st, d), self.bytes(st, s)))),
+            Vector::Pcmpeqb(d, s) => (d, Val::Vec(model::pcmpeqb(self.bytes(st, d), self.bytes(st, s)))),
+            Vector::Pmovmskb(d, s) => (d, Val::Int(model::write_reg(b64(0), model::pmovmskb(self.bytes(st, s))))),
+        };
+        st.regs[to as usize] = val;
     }
     fn read(&mut self, st: &mut State, o: &Opnd, w: u8, line: usize) -> T {
         match o {
@@ -401,7 +462,7 @@ impl Exec<'_> {
                     names.insert(x.name.clone(), zx(64, self.int(st, x.reg)));
                 }
                 (Ty::Region { .. }, Val::Ptr(r, off)) => at.push((r, off)),
-                (Ty::Region { .. }, Val::Int(_)) => panic!("flow analysis let a number be passed as a region"),
+                (Ty::Region { .. }, _) => panic!("flow analysis let a number be passed as a region"),
             }
         }
         let show: Vec<Reg> = c.ins.iter().filter(|x| matches!(x.ty, Ty::Int(_))).map(|x| x.reg).collect();
@@ -448,7 +509,7 @@ impl Exec<'_> {
         }
 
         for r in &c.clobber {
-            st.regs[*r as usize] = Val::Int(var(64));
+            st.regs[*r as usize] = junk(*r as usize);
         }
         for o in &c.outs {
             let v = var(64);
@@ -510,7 +571,10 @@ impl Exec<'_> {
             }
         };
         for r in &info.regs {
-            st.regs[*r as usize] = forget(kinds.regs[*r as usize], reg_name((*r, 64)));
+            st.regs[*r as usize] = match junk(*r as usize) {
+                v @ Val::Vec(_) => v,
+                _ => forget(kinds.regs[*r as usize], reg_name((*r, 64))),
+            };
         }
         let depth = st.stack.len();
         for s in info.slots.iter().filter(|s| **s < depth) {
@@ -545,6 +609,7 @@ impl Exec<'_> {
             let goal = match (st.regs[r as usize], self.e.regs[r as usize]) {
                 (Val::Int(x), Val::Int(y)) => eq(x, y),
                 (Val::Ptr(p, x), Val::Ptr(q, y)) if p == q => eq(x, y),
+                (Val::Vec(x), Val::Vec(y)) => (0..16).fold(bool(true), |all, k| conj(all, eq(x[k], y[k]))),
                 _ => bool(false),
             };
             let first = b.body.iter().find(|i| regs_written(&i.kind, &self.flow.callees).contains(&r));

@@ -74,7 +74,7 @@ fn runs_natively(blocks: &[Block], more: &[u64]) {
         for end in [true, false] {
             let Outcome::Ret { before, after, mem } = native::run(b, &f.callees, i, end) else { panic!("crashed on {i:?}") };
             assert_eq!(mem, want.mem, "{i:?}");
-            for r in LISTED {
+            for r in LISTED.into_iter().filter(|r| *r < 16) {
                 match b.outs.iter().position(|o| o.reg.0 == r) {
                     Some(k) => assert_eq!(after.r[r as usize] & tenon::term::mask(b.outs[k].reg.1), want.outs[k].1, "{i:?}"),
                     None if b.clobber.contains(&r) => {}
@@ -367,7 +367,7 @@ fn proofs_do_not_depend_on_the_solver_seed() {
 /// memory, calls and results are left to fail. None if it breaks a rule that needs no solver.
 fn fit_header(text: &str, callees: &[Block]) -> Option<Block> {
     let mut b = parse(text).ok()?.remove(0);
-    b.clobber = LISTED.into_iter().filter(|r| !b.outs.iter().any(|o| o.reg.0 == *r)).collect();
+    b.clobber = LISTED.into_iter().filter(|r| *r < 16 && !b.outs.iter().any(|o| o.reg.0 == *r)).collect();
     b.clobber_flags = true;
     loop {
         let found = match flow_of(&b, callees) {

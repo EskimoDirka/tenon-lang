@@ -1,7 +1,7 @@
 //! Text to tree and back. `print` gives the one canonical form (SPEC section 9).
 //!
 //! TRUSTED: what is checked is the tree, so a wrong parse would check the wrong program.
-use crate::model::{Cond, Op, REGS};
+use crate::model::{Cond, Op, ALL_REGS, REGS, XMM0};
 use crate::term::mask;
 use crate::Diag;
 
@@ -124,9 +124,25 @@ impl Ins {
     }
 }
 
+/// Instructions on vector registers, the destination first. Both kinds of register go by number.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Vector {
+    /// `movdqu` from memory.
+    Load(u8, Mem),
+    /// `movdqu` to memory.
+    Store(Mem, u8),
+    /// From a 64-bit register.
+    Movq(u8, u8),
+    Punpcklqdq(u8, u8),
+    Pcmpeqb(u8, u8),
+    /// To a 32-bit register.
+    Pmovmskb(u8, u8),
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Kind {
     Ins(Ins),
+    Vector(Vector),
     Jcc(Cond, String),
     Jmp(String),
     Push(u8),
@@ -164,9 +180,9 @@ pub struct Block {
     pub body: Vec<Item>,
 }
 
-const KEYWORDS: [&str; 22] = [
+const KEYWORDS: [&str; 23] = [
     "MAX", "block", "byte", "clobber", "dec", "def", "dword", "else", "flags", "forall", "give", "if", "in", "inv", "loop",
-    "loose", "old", "qword", "secret", "seq", "then", "word",
+    "loose", "old", "qword", "secret", "seq", "then", "word", "xmmword",
 ];
 const CONDS: [(&str, Cond); 10] = [
     ("e", Cond::E),
@@ -180,7 +196,7 @@ const CONDS: [(&str, Cond); 10] = [
     ("le", Cond::Le),
     ("g", Cond::G),
 ];
-const OPS: [(&str, Op); 26] = [
+const OPS: [(&str, Op); 27] = [
     ("mov", Op::Mov),
     ("movzx", Op::Movzx),
     ("lea", Op::Lea),
@@ -197,6 +213,7 @@ const OPS: [(&str, Op); 26] = [
     ("xor", Op::Xor),
     ("test", Op::Test),
     ("imul", Op::Imul),
+    ("bsf", Op::Bsf),
     ("mul", Op::Mul),
     ("shl", Op::Shl),
     ("shr", Op::Shr),
@@ -221,6 +238,10 @@ pub fn reg(name: &str) -> Option<Reg> {
             return Some((i as u8, *w));
         }
     }
+    if let Some(n) = name.strip_prefix("xmm") {
+        let r = (XMM0..ALL_REGS as u8).find(|r| (r - XMM0).to_string() == n)?;
+        return Some((r, 128));
+    }
     let w = match name.chars().last()? {
         'd' => 32,
         'w' => 16,
@@ -231,6 +252,9 @@ pub fn reg(name: &str) -> Option<Reg> {
     (i >= 8).then_some((i as u8, w))
 }
 pub fn reg_name((r, w): Reg) -> String {
+    if r >= XMM0 {
+        return format!("xmm{}", r - XMM0);
+    }
     let n = REGS[r as usize];
     match (r >= 8, w) {
         (_, 64) => n.into(),
@@ -478,6 +502,9 @@ impl Line {
             if let Some(Tok::Word(w)) = self.peek() {
                 if let Some(r) = reg(w) {
                     self.at += 1;
+                    if r.0 >= XMM0 {
+                        return err(self.no, "a contract line cannot name an xmm register");
+                    }
                     return Ok(Expr::Reg(r));
                 }
             }
@@ -639,6 +666,39 @@ impl Line {
         self.word("a label name")
     }
 
+    fn reg_or_xmmword(&mut self) -> R<Result<Reg, Mem>> {
+        if !self.eat("xmmword") {
+            return Ok(Ok(self.reg()?));
+        }
+        match self.address(16)? {
+            Opnd::Mem(m) => Ok(Err(m)),
+            _ => unreachable!(),
+        }
+    }
+    /// `None` if `m` is not a vector instruction.
+    fn vector(&mut self, m: &str) -> R<Option<Vector>> {
+        let form = match m {
+            "movdqu" => "an xmm register and `xmmword [...]`, in either order",
+            "movq" => "an xmm register, then a 64-bit register",
+            "punpcklqdq" | "pcmpeqb" => "two xmm registers",
+            "pmovmskb" => "a 32-bit register, then an xmm register",
+            _ => return Ok(None),
+        };
+        let bad = Err(Diag::new("E-INSTR", self.no, format!("`{m}` takes {form}")));
+        let a = self.reg_or_xmmword()?;
+        self.want(",")?;
+        let b = self.reg_or_xmmword()?;
+        Ok(Some(match (m, a, b) {
+            ("movdqu", Ok((x, 128)), Err(m)) => Vector::Load(x, m),
+            ("movdqu", Err(m), Ok((x, 128))) => Vector::Store(m, x),
+            ("movq", Ok((x, 128)), Ok((r, 64))) if r != crate::model::RSP => Vector::Movq(x, r),
+            ("punpcklqdq", Ok((x, 128)), Ok((y, 128))) => Vector::Punpcklqdq(x, y),
+            ("pcmpeqb", Ok((x, 128)), Ok((y, 128))) => Vector::Pcmpeqb(x, y),
+            ("pmovmskb", Ok((r, 32)), Ok((x, 128))) if r != crate::model::RSP => Vector::Pmovmskb(r, x),
+            _ => return bad,
+        }))
+    }
+
     fn ins(&mut self) -> R<Kind> {
         let no = self.no;
         let bad = |m: String| Err(Diag::new("E-INSTR", no, m));
@@ -672,9 +732,15 @@ impl Line {
         if let Some(c) = CONDS.iter().find(|c| m.strip_prefix('j') == Some(c.0)) {
             return Ok(Kind::Jcc(c.1, self.label()?));
         }
+        if let Some(v) = self.vector(&m)? {
+            return Ok(Kind::Vector(v));
+        }
         let Some(op) = OPS.iter().find(|o| o.0 == m).map(|o| o.1) else {
             return bad(format!("`{m}` is not a Tenon instruction"));
         };
+        if self.toks.iter().any(|t| matches!(t, Tok::Word(w) if reg(w).is_some_and(|r| r.0 >= XMM0))) {
+            return bad(format!("`{m}` does not take xmm registers; see `tenon help vectors`"));
+        }
         for t in &self.toks {
             if matches!(t, Tok::Word(w) if ["ah", "bh", "ch", "dh"].contains(&w.as_str())) {
                 return bad("ah, bh, ch and dh do not exist in Tenon".into());
@@ -714,6 +780,12 @@ impl Line {
         }
         if op == Op::Test && matches!(src, Opnd::Mem(_)) {
             return bad("test has no `r, m` form; swap the operands");
+        }
+        if op == Op::Bsf {
+            return match (dst, src) {
+                (Opnd::Reg((_, w @ (32 | 64))), Opnd::Reg((_, v))) if v == w => Ok(Kind::Ins(Ins { op, dst, src })),
+                _ => bad("bsf takes two 32-bit or two 64-bit registers"),
+            };
         }
         if op.shifts() {
             return match (dst, src) {
@@ -838,7 +910,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
                             b.clobber_flags = true;
                         } else {
                             let r = l.reg()?;
-                            if r.1 != 64 {
+                            if r.1 < 64 {
                                 return err(l.no, format!("clobber uses 64-bit names: `{}`", reg_name((r.0, 64))));
                             }
                             if r.0 == crate::model::RSP || b.clobber.contains(&r.0) {
@@ -1028,8 +1100,20 @@ pub fn print_ins(i: &Ins) -> String {
         (_, src) => format!("{m} {}, {}", print_opnd(&i.dst, w), print_opnd(src, w)),
     }
 }
+fn print_vector(v: &Vector) -> String {
+    let x = |r: &u8| reg_name((*r, 128));
+    match v {
+        Vector::Load(d, m) => format!("movdqu {}, xmmword {}", x(d), print_address(m)),
+        Vector::Store(m, s) => format!("movdqu xmmword {}, {}", print_address(m), x(s)),
+        Vector::Movq(d, s) => format!("movq {}, {}", x(d), reg_name((*s, 64))),
+        Vector::Punpcklqdq(d, s) => format!("punpcklqdq {}, {}", x(d), x(s)),
+        Vector::Pcmpeqb(d, s) => format!("pcmpeqb {}, {}", x(d), x(s)),
+        Vector::Pmovmskb(d, s) => format!("pmovmskb {}, {}", reg_name((*d, 32)), x(s)),
+    }
+}
 pub fn print_kind(k: &Kind) -> String {
     match k {
+        Kind::Vector(v) => print_vector(v),
         Kind::Ins(i) => print_ins(i),
         Kind::Jcc(c, l) => format!("j{} @{l}", CONDS.iter().find(|x| x.1 == *c).unwrap().0),
         Kind::Jmp(l) => format!("jmp @{l}"),
@@ -1068,18 +1152,20 @@ pub fn print_seq(q: &Seq) -> String {
     format!("seq {n}[0] = {}, {n}[{v} + 1] = {}, {v} < {}", e(&q.first), e(&q.step), at_level(&q.end, 4), n = q.name, v = q.var)
 }
 /// Registers in the order the spec lists them.
-pub const LISTED: [u8; 15] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+pub const LISTED: [u8; 31] = [
+    0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+];
 
 pub fn print_header(b: &Block) -> String {
     let mut s = format!("block {}\n", b.name);
     b.ins.iter().for_each(|x| s += &print_bind("in", x));
     b.outs.iter().for_each(|x| s += &print_bind("out", x));
-    let mut c: Vec<&str> = LISTED.iter().filter(|r| b.clobber.contains(r)).map(|r| REGS[*r as usize]).collect();
+    let mut c: Vec<String> = LISTED.iter().filter(|r| b.clobber.contains(r)).map(|r| reg_name((*r, 64))).collect();
     if b.clobber_flags {
-        c.push("flags");
+        c.push("flags".into());
     }
     if c.is_empty() {
-        c.push("none");
+        c.push("none".into());
     }
     s += &format!("  clobber {}\n  stack {}\n", c.join(", "), num(b.stack));
     b.defs.iter().for_each(|(n, c)| s += &format!("  def {n} = {}\n", print_expr(&c.e)));

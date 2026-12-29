@@ -9,6 +9,9 @@ use tenon::syntax::*;
 
 fn forms() -> Vec<Ins> {
     let mut v = reg_forms();
+    for w in [32, 64] {
+        v.extend(regs().flat_map(|d| regs().map(move |s| Ins { op: Op::Bsf, dst: Opnd::Reg((d, w)), src: Opnd::Reg((s, w)) })));
+    }
     for (n, (b, i, d)) in addresses().into_iter().enumerate() {
         // Every address with a few data registers; every data register across the set.
         let data = [(n % 16) as u8, 1, 6, 13].into_iter().filter(|r| *r != 4);

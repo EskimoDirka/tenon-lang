@@ -84,6 +84,17 @@ On top of milestone 5's parallel questions (D52), the finished version takes 0.6
 
 No task asks for a copy, and no run used `rep`. In the full comparison haiku got 12 of 24 at the first attempt on these tasks. The command record of `parse_u16` with opus and the new version also holds one test call of ours, made before the runs.
 
+## Do vectors make everyday Tenon harder to write?
+
+62 agent runs, two per task, model and version (D76; rows in `vector-agents.jsonl`, where `tenon-vec` is the new version). `python3 bench/ratio.py tenon-vec tenon evidence/speed/vector-agents.jsonl`:
+
+| Model | Right, old / new | At the first attempt, old / new | Tokens, new / old |
+|---|---|---|---|
+| `claude-opus-5-6` | 16 of 16 / 16 of 16 | 14 / 15 | 0.99 (0.97 to 1.01) |
+| `claude-haiku-5-5` | 14 of 15 / 15 of 15 | 11 / 12 | 0.92 (0.70 to 1.20) |
+
+No task asks for a vector. The second haiku runs of `find_header_end` were left out to stay below the token limit.
+
 ## Time to check an edit
 
 `python3 evidence/speed/scale.py`: one small block in a file of similar blocks.

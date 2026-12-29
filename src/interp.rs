@@ -18,12 +18,19 @@ pub struct Input {
 pub enum V {
     Int(u64),
     Ptr(usize, u64),
+    /// A vector register, its first byte lowest.
+    Vec(u128),
+}
+pub type Regs = [V; model::ALL_REGS];
+/// These sixteen, and 0 in every vector register.
+pub fn no_vectors(r: [V; 16]) -> Regs {
+    std::array::from_fn(|k| if k < 16 { r[k] } else { V::Vec(0) })
 }
 #[derive(Clone, Debug)]
 pub struct Fail {
     pub code: &'static str,
     pub line: usize,
-    pub regs: [V; 16],
+    pub regs: Regs,
     /// Region, offset and size of a bad access.
     pub access: Option<(usize, u64, u8)>,
     /// The broken rule is part of L0.
@@ -45,7 +52,7 @@ pub struct Step {
 }
 #[derive(Clone, Debug)]
 pub struct Done {
-    pub regs: [V; 16],
+    pub regs: Regs,
     pub outs: Vec<(String, u64)>,
     pub mem: Vec<Vec<u8>>,
     /// Some contract line was too long to try, here or in a callee, so this run is not a passed test.
@@ -215,7 +222,7 @@ pub fn run_traced(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Op
 }
 fn launch(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Option<&mut Vec<Step>>, seqs: &Seqs) -> Option<Result<Done, Box<Fail>>> {
     let mut rng = Rng(input.mem.iter().map(|m| m.len() as u64).sum());
-    let mut start = [V::Int(0); 16].map(|_| V::Int(rng.next()));
+    let mut start: Regs = std::array::from_fn(|r| if r < 16 { V::Int(rng.next()) } else { V::Vec((rng.next() as u128) << 64 | rng.next() as u128) });
     let (mut p, mut n) = (0, 0);
     for x in &b.ins {
         let r = &mut start[x.reg.0 as usize];
@@ -239,7 +246,7 @@ fn enter(
     b: &Block,
     flow: &Flow,
     input: &Input,
-    start: [V; 16],
+    start: Regs,
     proofs: bool,
     fuel: &mut usize,
     mut trace: Option<&mut Vec<Step>>,
@@ -250,7 +257,7 @@ fn enter(
     let mut active: Vec<(usize, u64)> = vec![];
     let mut i = 0;
     let fail = |m: &Machine, code: &'static str, line, access, place: Option<String>| {
-        let l0 = ["E-BOUNDS", "E-CLOBBER"].contains(&code);
+        let l0 = ["E-BOUNDS", "E-CLOBBER", "E-JUNK"].contains(&code);
         Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, place, callee: None })))
     };
     while *fuel > 0 {
@@ -278,6 +285,14 @@ fn enter(
                 Ok(()) => {}
                 Err(f) => return Some(Err(Box::new(Fail { line, regs: m.regs, ..*f }))),
             },
+            Kind::Ins(Ins { op: Op::Bsf, src: Opnd::Reg(r), .. }) if m.num(*r) == 0 => {
+                return fail(&m, "E-JUNK", line, None, Some(String::new()));
+            }
+            Kind::Vector(v) => {
+                if let Err(a) = m.vector(v) {
+                    return fail(&m, "E-BOUNDS", line, Some(a), Some(String::new()));
+                }
+            }
             Kind::Ins(x) => {
                 if let Err(a) = m.step(x) {
                     return fail(&m, "E-BOUNDS", line, Some(a), Some(String::new()));
@@ -361,7 +376,7 @@ fn changes(old: &[Vec<u8>], new: &[Vec<u8>]) -> Vec<(usize, usize, Vec<u8>)> {
 
 /// Registers, flags, region bytes and saved registers. `step` applies the instruction model.
 pub struct Machine {
-    pub regs: [V; 16],
+    pub regs: Regs,
     pub mem: Vec<Vec<u8>>,
     pub flags: Flags,
     pub stack: Vec<V>,
@@ -376,7 +391,7 @@ impl Machine {
     pub fn int(&self, r: Reg) -> Option<u64> {
         match self.regs[r.0 as usize] {
             V::Int(v) => Some(low(v, r.1)),
-            V::Ptr(..) => None,
+            _ => None,
         }
     }
     fn num(&self, r: Reg) -> u64 {
@@ -455,7 +470,7 @@ impl Machine {
             }
         }
         // The callee sees its own regions, and nothing of our other pointers.
-        let mut start = self.regs.map(|v| if let V::Int(_) = v { v } else { V::Int(JUNK) });
+        let mut start = self.regs.map(|v| if let V::Ptr(..) = v { V::Int(JUNK) } else { v });
         let pointers = c.ins.iter().filter(|x| matches!(x.ty, Ty::Region { .. }));
         pointers.enumerate().for_each(|(k, x)| start[x.reg.0 as usize] = V::Ptr(k, 0));
         let inner = |f: Box<Fail>| {
@@ -476,8 +491,8 @@ impl Machine {
         }
         for r in c.clobber.iter().copied().chain(c.outs.iter().map(|o| o.reg.0)) {
             self.regs[r as usize] = match d.regs[r as usize] {
-                V::Int(v) => V::Int(v),
                 V::Ptr(..) => V::Int(JUNK),
+                v => v,
             };
         }
         self.flags = Flags::default();
@@ -510,6 +525,34 @@ impl Machine {
         Some(())
     }
 
+    fn vec(&self, r: u8) -> model::Bytes {
+        let V::Vec(v) = self.regs[r as usize] else { panic!("not a vector register") };
+        v.to_le_bytes().map(|b| bv(8, b as u64))
+    }
+    pub fn vector(&mut self, v: &Vector) -> Result<(), Bad> {
+        let join = |b: [u8; 16]| V::Vec(u128::from_le_bytes(b));
+        let num = |b: crate::term::T| as_const(b).unwrap();
+        let fold = |b: model::Bytes| join(b.map(|b| num(b) as u8));
+        let (to, val) = match *v {
+            Vector::Load(d, m) => {
+                let (r, o) = self.place(&m)?;
+                (d, join(self.mem[r][o..o + 16].try_into().unwrap()))
+            }
+            Vector::Store(m, s) => {
+                let (r, o) = self.place(&m)?;
+                let bytes = self.vec(s).map(|b| num(b) as u8);
+                self.mem[r][o..o + 16].copy_from_slice(&bytes);
+                return Ok(());
+            }
+            Vector::Movq(d, s) => (d, fold(model::movq(b64(self.num((s, 64)))))),
+            Vector::Punpcklqdq(d, s) => (d, fold(model::punpcklqdq(self.vec(d), self.vec(s)))),
+            Vector::Pcmpeqb(d, s) => (d, fold(model::pcmpeqb(self.vec(d), self.vec(s)))),
+            Vector::Pmovmskb(d, s) => (d, V::Int(num(model::pmovmskb(self.vec(s))))),
+        };
+        self.regs[to as usize] = val;
+        Ok(())
+    }
+
     pub fn step(&mut self, x: &Ins) -> Result<(), Bad> {
         let w = x.width();
         if let (Opnd::Reg((d, 64)), true) = (x.dst, x.op.writes_dst()) {
@@ -530,6 +573,7 @@ impl Machine {
                     self.regs[d] = match self.regs[m.base as usize] {
                         V::Ptr(r, off) => V::Ptr(r, at(off)),
                         V::Int(v) => V::Int(at(v)),
+                        V::Vec(_) => unreachable!("an address starts with a 64-bit register"),
                     };
                     return Ok(());
                 }
@@ -557,7 +601,7 @@ impl Machine {
             Opnd::Reg((r, _)) => {
                 let old = match self.regs[r as usize] {
                     V::Int(o) => o,
-                    V::Ptr(..) => JUNK,
+                    _ => JUNK,
                 };
                 self.regs[r as usize] = V::Int(as_const(model::write_reg(b64(old), v)).unwrap());
             }

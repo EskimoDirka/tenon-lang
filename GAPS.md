@@ -34,16 +34,16 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
 | Inserting into a sorted array of 64-bit elements runs out of solver budget in the one-result proof, in five forms by now. With bytes it takes 6 s | 6, with the forms that the solver handles |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
-| A right but hard block takes 5 to 12 s to check, and a wrong one up to 25 s (D52) | 6. The three real routines take under 1 s |
+| A right but hard block takes 5 to 12 s to check, and a wrong one up to 40 s. In the slowest wrong one that we took apart, a vector comparison, most of the 33 s went into trying repairs (D52, D57, D77) | 6. The three real routines take under 1 s |
 | `build` depends on the time Bitwuzla takes, because it has no step budget (D49) | Accepted: it can only refuse |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 6, if real routines hit the limit |
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | No allocators or ownership transfer (D13) | 6 |
 | No overlapping copies or linked structures (D4) | Not planned for v0.1 |
-| No vector instructions, so no competitive bulk copy or crypto speed (D8) | Brought forward by Ron: first 16-byte, then 32-byte ones, for searches, once a test shows that everyday Tenon stays as easy (D63, D70) |
+| Vector instructions only for searching and comparing, 16 bytes each (D75). Long searches still take 2.5 to 3 times as long as the best C library, which uses 32-byte ones | 32-byte ones (AVX2), with a CPU requirement in the header |
 | Copies and fills of about 100 to 2000 bytes take up to 2.4 times as long as in Rust (D73). From 4 KB on they are equal on the one CPU we measured | With the vector instructions |
-| Many `rep` copies in a row inside one region are slow to check: doubling a pattern takes 0.4 s with 7 copies, 2.3 s with 8, and gave no answer in 20 s with 9. Found by the reviewer of D71 | Next change of the checker: remember these reads, or stop with an error |
-| Comparing 16 or more bytes on each pass runs out of budget, so `find_difference` takes 8 (D69) | With the vector instructions, which need the same |
+| Eight or more `rep` copies in a row, each reading what the one before wrote, are slow to prove: 2 s for 8 and 15 s for 9. The time goes to the solver | Accepted: write the copies as a loop, which is proven in 0.3 s (D74) |
+| Comparing 16 or more bytes on each pass with 8-byte loads runs out of budget, so `find_difference` takes 8 (D69) | With vector loads 32 are proven (D75); use them in the library |
 | A block cannot see how a pointer is aligned, which wide copies need for full speed (D70) | Not planned: `rep movsb` does not need it |
 | Writing 24 or more bytes on each pass is proven for regions of bytes only, and only without gaps (D67) | With the vector instructions |
 | Checking a hard block still takes 4 to 7 s after an edit (D64) | After the library of fast routines: remember answers in a running checker |

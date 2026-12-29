@@ -697,6 +697,45 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 - **The headers stay.** The blocks put `rdi` and `rsi` back, so no caller changes and no approval was needed. The new path needs no `inv`.
 - **Result** (tested, same machine): 16 KB takes 0.87 to 1.0 of Rust's time, before 3.4 to 5.5. 1000 bytes still take 1.6 to 2.4 times as long as Rust, and 100 bytes 1.0 to 1.9 times.
 
+## D74. Facts are also used at the place that moved bytes came from
+
+- **Problem:** a loop that doubles a pattern with `rep movsb` was refused, although it is right. After the copy, byte `i` is what byte `i - k` was, but the checker used the loop's `inv` only for byte `i`.
+- **Options:** (a) let the solver choose the places; (b) also use each fact at every byte that the claim reads. (b): (a) makes answers depend on the solver's search.
+- **Sound:** a `forall` fact holds at every place, so using it at more places never proves anything false.
+- **Limit:** regions of bytes, and 32 places for each question.
+
+## D75. Six vector instructions, and how they are checked
+
+- **What:** `movdqu`, `movq`, `punpcklqdq`, `pcmpeqb`, `pmovmskb` on `xmm0` to `xmm15`, and `bsf`. This is the set of D63 without `por`: two 16-bit masks are joined with `shl` and `or` in general registers, and `bsf` then gives the position in 32 bytes directly.
+- **Registers. Options:** (a) a register file and rules of their own; (b) numbers 16 to 31 in the tables that exist. (b): junk, loops, calls and `clobber` then follow the rules that agents already know, and that code is already tested.
+- **`clobber` lists each one.** Naming all of them with one word is shorter, but would make a caller lose all sixteen.
+- **Contract lines cannot name them.** There is no 16-byte number in the expression language, and loops need only facts about memory.
+- **A vector is 16 byte terms**, so the solver never sees wide numbers.
+- **`bsf` of 0** leaves an unknown value, so the source must be proven non-zero (`E-JUNK`). Its result is a new number with one small fact for each thing known: below the width, that bit is 1, each lower bit is 0.
+- **Proofs. Options:** (a) a larger solver budget; (b) split the claim ourselves. (b): after a wide read, a `forall` is asked for each byte read, then for all other places; a claim about the result of `bsf` is asked once for each value. Together the pieces cover every case, so nothing false is proven. Before this, 32 bytes per pass ran out of budget; now it is L2 in about 7 s (a limit: D64 c).
+- **Speed** (tested, one Intel CPU), 32 bytes per pass as a part of an ordinary Rust loop's time at 1000 bytes and 16 KB: search 0.08 (today's library 0.24), compare 0.08 and 0.04. `memchr` and `==` of Rust use 32-byte registers and are still 2.5 to 3 times faster at 16 KB; at 100 bytes all are about equal.
+- **For agents:** REFERENCE.md grows by 31 characters. The rest is section 14 of SPEC.md (`tenon help vectors`). All 68 programs in the repository give the same report as before, byte for byte (tested).
+- **Tests:** `tests/vectors.rs`: every form against this CPU and two decoders, programs to accept and to refuse. 29 planted bugs are all caught, after a first round found 23: test runs hid the other six, so new tests ask the solver directly.
+
+## D76. The agent test for vector instructions (written before its runs)
+
+- **Why:** Ron's rule for speed features (D60). Ron set 3.5 million tokens for it on 2026-12-29.
+- **Runs:** the eight tasks of `FULL`, with the reference and checker of `main` (f30a61e) and with those of D75, twice each with `claude-opus-5-6` and `claude-haiku-5-5`: 64 runs, by `bench/desk.py`. No task asks for a vector, so this measures harm and not use.
+- **Passes if** the new version has at most one failed run more than the old one, no accepted run is wrong, and for both models the tokens grow by less than 10 % with a 95 % interval that stays below 25 % (`ratio.py`). **Otherwise** vectors wait, and Ron hears why.
+- **Order:** the first run of every task, model and version, then the second. The runs stop before 3.5 million tokens, and then what is missing is written here. A run is repeated only if the session broke it.
+- **Also looked at,** because of D72: how often haiku is right at the first attempt. It is reported, and has no limit.
+- **Result, 2026-12-29 (tested): passed.** 62 runs, 3,487,297 tokens. The last two, haiku on `find_header_end`, were left out to stay below the limit. New version: 31 of 31 right. Old version: 30 of 31, haiku failed `ring_read` once. No accepted run was wrong, and none was repeated.
+- **Tokens new/old:** 0.99 (0.97 to 1.01) opus, 0.92 (0.70 to 1.20) haiku. The haiku number hangs on `ring_read`, where the old version needed many attempts both times. Without it: 1.02 (0.92 to 1.13). So there is no sign of harm, and none of help.
+- **First attempts:** haiku 12 of 15 with the new version, 11 of 15 with the old. The weak first attempts of D72 did not come back.
+- **Not clean:** 7 haiku runs, 2 old and 5 new, made one tool call that was not a benchmark command. We could not read what it was. Nothing was posted in the project by them.
+
+## D77. Slow refusals of wrong vector code (measured, nothing changed)
+
+- **Found by the reviewer:** some wrong edits of a 16-byte comparison take over 30 s to refuse; the right one takes 8 s.
+- **Cause** (tested on the slowest one): the search for repairs. The right block asks the solver 230 questions, the wrong one 1337. Up to 12 repairs are tried, and each asks again about the same bytes.
+- **Tried:** stopping at the first case that is not proven. 33 s became 32 s, or 28 s when a case that ran out of budget also stopped the attempt. Not worth a change in trusted code.
+- **Next:** remembered answers (D64 c), or fewer repairs for blocks whose check is slow. Measure on wrong programs first, as in D57.
+
 ## Trusted base
 
 | Part | Where |

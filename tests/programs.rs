@@ -34,7 +34,7 @@ fn runs_natively(b: &Block, big: &[u64]) -> usize {
         for end in [true, false] {
             let Outcome::Ret { before, after, mem } = native::run(b, &f.callees, i, end) else { panic!("crashed on {:?}", i.ints) };
             assert_eq!(mem, want.mem);
-            for r in LISTED {
+            for r in LISTED.into_iter().filter(|r| *r < 16) {
                 match b.outs.iter().find(|o| o.reg.0 == r) {
                     Some(o) => assert_eq!(Some(after.r[r as usize] & tenon::term::mask(o.reg.1)), want.outs.iter().find(|x| x.0 == o.name).map(|x| x.1)),
                     None if b.clobber.contains(&r) => {}
@@ -639,6 +639,7 @@ fn spec_examples() {
         ("read_msg", None),
         ("copy_over", Some("E-BOUNDS")),
         ("read_msg_trusting", Some("E-CALL")),
+        ("find_byte", None), // with vectors
     ];
     assert_eq!(programs.len(), want.len());
     for (p, (name, code)) in programs.iter().zip(want) {

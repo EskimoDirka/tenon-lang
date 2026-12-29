@@ -139,6 +139,8 @@ impl Text {
 fn way(e: &Entry, known: &crate::flow::Kinds, st: &State, tx: &mut Text) -> J {
     let mut value = |v: &Val, k: Know| match (v, k) {
         (_, Know::Int(0)) => "unknown".to_string(),
+        (Val::Vec(b), _) if b.iter().all(|x| *x == b[0]) => format!("16 bytes {}", tx.go(b[0]).0),
+        (Val::Vec(b), _) => format!("bytes {}", b.iter().map(|x| tx.go(*x).0).collect::<Vec<_>>().join(", ")),
         (Val::Int(x), Know::Int(w)) => tx.go(ext(w.min(64) - 1, 0, *x)).0,
         (Val::Int(x), _) => tx.go(*x).0,
         (Val::Ptr(r, off), _) => match as_const(*off) {
@@ -228,11 +230,12 @@ pub fn trace(b: &Block, flow: &Flow, input: &Input) -> (bool, Vec<(&'static str,
     let hex = |m: &[u8]| s(m.iter().map(|x| format!("{x:02x}")).collect::<String>());
     let value = |v: &V| match v {
         V::Int(n) => J::Num(*n),
+        V::Vec(n) => hex(&n.to_le_bytes()),
         V::Ptr(r, 0) => s(format!("&{}", rs[*r].name)),
         V::Ptr(r, o) => s(format!("&{} + {}", rs[*r].name, num(*o))),
     };
     let show = |x: &Step| {
-        let mut set: Vec<(String, J)> = x.regs.iter().map(|(r, v)| (REGS[*r as usize].to_string(), value(v))).collect();
+        let mut set: Vec<(String, J)> = x.regs.iter().map(|(r, v)| (reg_name((*r, 64)), value(v))).collect();
         set.extend(x.flags.iter().map(|f| ("flags".to_string(), s(flags_text(f)))));
         set.extend(x.mem.iter().map(|(r, at, m)| (format!("{} byte {at}", rs[*r].name), hex(m))));
         obj(vec![("line", J::Num(x.line as u64)), ("text", s(&x.text)), ("set", J::Obj(set))])

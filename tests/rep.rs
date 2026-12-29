@@ -2,7 +2,7 @@
 //! decoder, and programs to accept and to reject.
 use tenon::calls;
 use tenon::check::{check_source, Checked, Level};
-use tenon::interp::{self, Machine, Rng, V};
+use tenon::interp::{self, no_vectors, Machine, Rng, V};
 use tenon::model::{Flags, REGS};
 use tenon::native::{self, call, Map, Outcome, Regs};
 use tenon::solve::Solver;
@@ -38,7 +38,7 @@ fn the_cpu_does_what_the_model_says() {
             // Pointers can be anywhere when there is nothing to do.
             let place = |x: u64| if n == 0 { x } else { x % (301 - n) };
             let (to, at) = (place(r.next()), place(r.next()));
-            let mut m = Machine { regs: [0; 16].map(|_| V::Int(r.next())), mem: mem.clone(), flags: Flags::default(), stack: vec![], skipped: false };
+            let mut m = Machine { regs: no_vectors([0; 16].map(|_| V::Int(r.next()))), mem: mem.clone(), flags: Flags::default(), stack: vec![], skipped: false };
             (m.regs[1], m.regs[7]) = (V::Int(n), V::Ptr(0, to));
             m.regs[6] = if copy { V::Ptr(from, at) } else { m.regs[6] };
             let mut real_mem = mem.clone();
@@ -46,9 +46,10 @@ fn the_cpu_does_what_the_model_says() {
             let bits = |v: V| match v {
                 V::Int(v) => v,
                 V::Ptr(p, off) => base[p].wrapping_add(off),
+                V::Vec(_) => unreachable!(),
             };
             let flags = 0x202 | r.next() & 0x8d5;
-            let mut real = Regs { r: m.regs.map(bits), flags };
+            let mut real = Regs { r: std::array::from_fn(|k| bits(m.regs[k])), flags, ..Default::default() };
             if m.rep(copy).is_none() {
                 assert!(copy && one && n > 0 && to.abs_diff(at) < n, "{n} bytes from {at} to {to}");
                 refused += 1;
@@ -72,7 +73,7 @@ fn the_model_refuses_bad_ranges() {
     let rep = |copy: bool, to: (usize, u64), from: (usize, u64), n: u64| {
         let mut regs = [V::Int(0); 16];
         (regs[1], regs[6], regs[7]) = (V::Int(n), V::Ptr(from.0, from.1), V::Ptr(to.0, to.1));
-        Machine { regs, mem: vec![vec![0; 10]; 2], flags: Flags::default(), stack: vec![], skipped: false }.rep(copy).is_some()
+        Machine { regs: no_vectors(regs), mem: vec![vec![0; 10]; 2], flags: Flags::default(), stack: vec![], skipped: false }.rep(copy).is_some()
     };
     for copy in [true, false] {
         assert!(rep(copy, (0, 0), (1, 0), 10) && rep(copy, (0, 10), (1, 10), 0) && rep(copy, (0, 99), (0, 99), 0));
@@ -103,7 +104,7 @@ fn terms_say_the_same() {
         let run = |copy: bool| {
             let mut regs = [V::Int(0x42); 16];
             (regs[1], regs[6], regs[7]) = (V::Int(n), V::Ptr(1, from), V::Ptr(0, to));
-            let mut m = Machine { regs, mem: vec![a.clone(), b.clone()], flags: Flags::default(), stack: vec![], skipped: false };
+            let mut m = Machine { regs: no_vectors(regs), mem: vec![a.clone(), b.clone()], flags: Flags::default(), stack: vec![], skipped: false };
             m.rep(copy).unwrap();
             m.mem.remove(0)
         };
@@ -247,4 +248,52 @@ fn every_question_is_asked_and_everything_is_forgotten() {
     };
     assert_eq!(looped("rep movsb"), (vec![1, 2, 6, 7], vec![0]));
     assert_eq!(looped("rep stosb"), (vec![1, 2, 7], vec![0]));
+}
+
+/// Doubles a pattern: each pass copies what the passes before it wrote (D74).
+const REPEAT: &str = "block repeat_byte
+  in rdi = a: &mut [u8; 4096]
+  in sil = v: u8
+  clobber rcx, rsi, rdi, r8, r9, flags
+  stack 0
+  give forall i in 0..4096: a[i] == v
+{
+  mov r8, rdi
+  mov byte [rdi], sil
+  mov r9d, 1
+loop @double
+  inv r9 >= 1
+  inv r9 <= 2048
+  inv forall i in 0..r9: a[i] == v
+  dec 4096 - r9
+  mov rsi, r8
+  lea rdi, [r8 + r9]
+  mov rcx, r9
+  rep movsb
+  add r9, r9
+  cmp r9, 2048
+  jbe @double
+  mov rsi, r8
+  lea rdi, [r8 + r9]
+  mov ecx, 4096
+  sub rcx, r9
+  rep movsb
+  ret
+}
+";
+#[test]
+fn copies_in_a_loop() {
+    let c = check(REPEAT);
+    assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+    for (from, to, code) in [
+        ("inv r9 <= 2048\n", "inv r9 <= 2049\n", "E-BOUNDS"),
+        // The bytes are taken from one place further on, where nothing is known yet.
+        ("  mov rsi, r8\n  lea rdi, [r8 + r9]\n  mov rcx, r9\n  rep movsb\n", "  lea rsi, [r8 + 1]\n  lea rdi, [r8 + r9 + 1]\n  mov rcx, r9\n  sub rcx, 1\n  rep movsb\n", "E-INV"),
+        ("  mov byte [rdi], sil\n", "", "E-INV"),
+        ("  sub rcx, r9\n", "  sub rcx, r9\n  shr rcx, 1\n", "E-GIVE"),
+    ] {
+        assert_eq!(REPEAT.matches(from).count(), 1, "{from}");
+        let c = check(&REPEAT.replace(from, to));
+        assert!(!c.ok && codes(&c).iter().any(|x| x.0 == code), "{to}: {}", c.json);
+    }
 }

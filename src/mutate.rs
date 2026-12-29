@@ -114,7 +114,7 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                         let exists = |d: &&Cond| matches!(d, Cond::E | Cond::Ne | Cond::B | Cond::Ae);
                         c.near().iter().filter(exists).map(|d| Op::Cmov(*d)).collect()
                     }
-                    Op::Movzx | Op::Lea | Op::Bswap | Op::Mul => vec![],
+                    Op::Movzx | Op::Lea | Op::Bswap | Op::Mul | Op::Bsf => vec![],
                 };
                 for op in swaps {
                     put(i, vec![Kind::Ins(Ins { op, ..*x })]);
@@ -149,6 +149,22 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                 }
             }
             Kind::Jmp(_) | Kind::Call(_) => put(i, vec![]),
+            Kind::Vector(v) => {
+                put(i, vec![]);
+                let next = |m: Mem| Mem { disp: m.disp + 1, ..m };
+                match *v {
+                    Vector::Load(d, m) => put(i, vec![Kind::Vector(Vector::Load(d, next(m)))]),
+                    Vector::Store(m, s) => put(i, vec![Kind::Vector(Vector::Store(next(m), s))]),
+                    Vector::Punpcklqdq(d, s) => put(i, vec![Kind::Vector(Vector::Pcmpeqb(d, s))]),
+                    Vector::Pcmpeqb(d, s) => put(i, vec![Kind::Vector(Vector::Punpcklqdq(d, s))]),
+                    // A wrong bit in the mask.
+                    Vector::Pmovmskb(d, _) => {
+                        let flip = Ins { op: Op::Xor, dst: Opnd::Reg((d, 32)), src: Opnd::Imm(1) };
+                        put(i, vec![it.kind.clone(), Kind::Ins(flip)]);
+                    }
+                    Vector::Movq(..) => {}
+                }
+            }
             Kind::Rep { copy } => {
                 put(i, vec![]);
                 put(i, vec![Kind::Rep { copy: !copy }]);

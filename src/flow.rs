@@ -3,12 +3,12 @@
 //! TRUSTED.
 use crate::calls::{regs_written, Callees};
 use crate::contract::{regions, regs_in, Region};
-use crate::model::{Op, RAX, RCX, RDI, RDX, RSI, RSP};
+use crate::model::{Op, ALL_REGS, RAX, RCX, RDI, RDX, RSI, RSP};
 use crate::syntax::*;
 use crate::Diag;
 use std::collections::BTreeSet;
 
-/// `Int(k)`: the low `k` bits are known; `Int(0)` is junk.
+/// `Int(k)`: the low `k` bits are known; `Int(0)` is junk. A vector register is `Int(0)` or `Int(128)`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Know {
     Int(u8),
@@ -16,7 +16,7 @@ pub enum Know {
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Kinds {
-    pub regs: [Know; 16],
+    pub regs: [Know; ALL_REGS],
     /// Flags that are known, as bits.
     pub flags: u8,
     /// What `push` has saved, oldest first.
@@ -31,7 +31,7 @@ impl Kinds {
             _ => Know::Int(0),
         };
         let mut r = self.clone();
-        for i in 0..16 {
+        for i in 0..ALL_REGS {
             r.regs[i] = both((&self.regs[i], &o.regs[i]));
         }
         r.flags &= o.flags;
@@ -271,10 +271,39 @@ impl Step<'_> {
         self.int(k, (RCX, 64));
         k.regs[RCX as usize] = Know::Int(64);
     }
+    fn vector(&mut self, k: &mut Kinds, v: &Vector) {
+        let (to, what) = match *v {
+            Vector::Load(d, m) => {
+                self.mem(k, &m, false);
+                (d, 128)
+            }
+            Vector::Store(m, s) => {
+                self.int(k, (s, 128));
+                return self.mem(k, &m, true);
+            }
+            Vector::Movq(d, s) => {
+                self.int(k, (s, 64));
+                (d, 128)
+            }
+            Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) => {
+                self.int(k, (d, 128));
+                if s != d {
+                    self.int(k, (s, 128));
+                }
+                (d, 128)
+            }
+            Vector::Pmovmskb(d, s) => {
+                self.int(k, (s, 128));
+                (d, 64)
+            }
+        };
+        k.regs[to as usize] = Know::Int(what);
+    }
     /// Anything but a jump or `ret`.
     fn item(&mut self, k: &mut Kinds, i: &Kind) {
         match i {
             Kind::Ins(x) => self.ins(k, x),
+            Kind::Vector(v) => self.vector(k, v),
             Kind::Call(n) => self.call(k, n),
             // Saving a register does not look at it, so any content will do.
             Kind::Push(r) => k.stack.push(k.regs[*r as usize]),
@@ -293,7 +322,7 @@ impl Step<'_> {
 pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     let ends = shape(b).map_err(|e| vec![e])?;
     let rs = regions(b);
-    let mut start = Kinds { regs: [Know::Int(0); 16], flags: 0, stack: vec![] };
+    let mut start = Kinds { regs: [Know::Int(0); ALL_REGS], flags: 0, stack: vec![] };
     let mut nth = 0;
     for x in &b.ins {
         start.regs[x.reg.0 as usize] = match x.ty {
@@ -423,6 +452,7 @@ fn writes(b: &Block, callees: &Callees, at: &[Kinds], h: usize, end: usize) -> L
                 callees[n].b.ins.iter().filter(mutable).for_each(|x| through(x.reg.0));
             }
             Kind::Rep { .. } => through(RDI),
+            Kind::Vector(Vector::Store(m, _)) => through(m.base),
             Kind::Push(_) => {
                 info.slots.insert(at[i].stack.len());
             }

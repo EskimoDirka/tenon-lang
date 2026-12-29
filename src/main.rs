@@ -17,7 +17,7 @@ use tenon::syntax::*;
 use tenon::{cabi, encode, help, known};
 
 const USAGE: &str = "usage:
-  tenon help [SECTION|CODE]                  the short reference, a section of SPEC.md, or an error code
+  tenon help [SECTION|vectors|CODE]          the short reference, a section of SPEC.md, or an error code
   tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
   tenon build FILE OUT                       prove every block with two solvers, then write OUT.s and OUT.h for C
   tenon fmt FILE                             give the file its canonical spelling

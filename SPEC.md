@@ -7,7 +7,7 @@ Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree,
 Tenon is assembly for x86-64 with contracts. You write real instructions. The tool checks them and never adds, removes, reorders or replaces one.
 
 ```text
-tenon help [SECTION|CODE]               the short reference (REFERENCE.md), a section of this file, or an error code, as plain text
+tenon help [SECTION|vectors|CODE]       the short reference (REFERENCE.md), a section of this file, or an error code, as plain text
 tenon fmt FILE                          give the file its canonical spelling (section 9)
 tenon check FILE [BLOCK...] [--seed N] [--stats]   check every block, or only these; print one JSON report
 tenon build FILE OUT                    prove every block with two solvers, then write OUT.s and OUT.h for C (section 8)
@@ -117,7 +117,7 @@ Callers guarantee that a region is mapped, does not wrap around the address spac
 
 ## 4. Instructions
 
-These 43 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
+These 43 and the six of section 14 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
 
 | Instruction | Forms | Flags afterwards |
 |---|---|---|
@@ -146,7 +146,7 @@ These 43 are all there are; anything else is `E-INSTR`. Destination first. At mo
 - Constants are sign-extended from 32 bits, except `mov r64, i`, which takes any 64-bit value. Write a constant as an unsigned number of the operand's width; in 32- and 64-bit forms, write the last 32768 values as -32768 to -1.
 - Each line encodes to exactly one instruction with one fixed encoding: the shortest form in the encoder table. Jump sizes are chosen shortest-first by a fixed rule and shown in the listing.
 - `rep movsb` copies `rcx` bytes from `[rsi]` to `[rdi]`. `rep stosb` sets `rcx` bytes at `[rdi]` to `al`. Afterwards `rdi`, and for the copy `rsi`, have moved up by that many bytes, and `rcx` is 0; list all three in `clobber`. All the bytes must lie in the regions, and the bytes read may not overlap the bytes written, else `E-BOUNDS`. With `rcx` = 0 nothing is touched. No `inv` is needed: afterwards each byte written is known. They are the fastest way to copy or fill from about 1000 bytes on. They need the direction flag clear, as the C ABI promises, and the report then lists `direction-flag-clear` under `assumed`.
-- There is no `div`, no other string instruction, no float or vector instruction, no macro.
+- There is no `div`, no other string instruction, no float instruction, no macro. Vector instructions, and `bsf`, are in section 14 (`tenon help vectors`).
 
 ## 5. Control flow
 
@@ -305,7 +305,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-PARSE` | not valid | rewrite the line it names |
 | `E-CANON` | valid, but not the canonical spelling | run `tenon fmt FILE` |
 | `E-INSTR` | instruction or form not in section 4 | rewrite with listed ones |
-| `E-JUNK` `E-FLAG` | reads an unknown register or flag | set it first, or save it before the `call` |
+| `E-JUNK` `E-FLAG` | reads an unknown register or flag, or `bsf` of a number that can be 0 | set it first, or save it before the `call` |
 | `E-PTR` | pointer used in a way section 3 forbids | keep pointers in registers |
 | `E-BOUNDS` | access may leave its region | fix the compare, or add an `inv` |
 | `E-WRITE` | write to a `&` region, or passes one as `&mut` | write elsewhere |
@@ -490,4 +490,76 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory, linked structures, allocation and ownership transfer (so no allocators yet), trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions, any side-channel claim beyond `secret`, any CPU other than x86-64.
+Pointers stored in memory, linked structures, allocation and ownership transfer (so no allocators yet), trusted blocks, hardware access, division and "some element" in contracts, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
+
+## 14. Vectors
+
+For searching and comparing many bytes at once. `xmm0` to `xmm15` hold 16 bytes each. Every x86-64 CPU has these instructions.
+
+| Instruction | Forms | Does |
+|---|---|---|
+| `movdqu` | xmm, m · m, xmm | loads or stores 16 bytes, any alignment; the size word is `xmmword` |
+| `movq` | xmm, r64 | bytes 0 to 7 from the register, bytes 8 to 15 are 0 |
+| `punpcklqdq` | xmm, xmm | bytes 8 to 15 become bytes 0 to 7 of the second; bytes 0 to 7 stay |
+| `pcmpeqb` | xmm, xmm | each byte becomes 255 if it equals the same byte of the second, else 0 |
+| `pmovmskb` | r32, xmm | bit `i` is the top bit of byte `i`; the upper bits are 0 |
+| `bsf` | r32,r32 or r64,r64 | the position of the lowest 1 bit; the source must not be 0, else `E-JUNK` |
+
+All leave the flags unchanged, except `bsf`, after which they are unknown.
+
+- The rules for other registers hold here too: junk on entry and after a `call` that lists them, forgotten by a loop that writes them, and listed in `clobber` when changed: `clobber rcx, xmm0, xmm1, flags`. There is no way to save one, so a block that calls picks other numbers than its callee.
+- `in`, `out` and contract lines cannot name an xmm register. Say in `inv` what holds for memory.
+- The 16 bytes must lie in the region, whatever its element type is, else `E-BOUNDS`.
+- `pmovmskb` of secret bytes gives a secret mask: use it in arithmetic, never in a jump or address. `bsf` of a secret is `E-SECRET`.
+
+**Repeat one byte 16 times** (value in `dl`): `movzx ecx, dl` · `mov rax, 0x101010101010101` · `imul rcx, rax` · `movq xmm1, rcx` · `punpcklqdq xmm1, xmm1`.
+
+**Search:** load, `pcmpeqb` with the repeated byte, `pmovmskb` into `ecx`, `test ecx, ecx`, `jne @found`; there `bsf ecx, ecx` and add the position. **Compare:** load both, `pcmpeqb`, `pmovmskb`, then `xor ecx, 65535`; what is left marks the bytes that differ. For the last bytes, repeat the step at `n - 16`; shorter inputs need a loop over single bytes.
+
+```tenon
+block find_byte
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber rcx, r8, xmm0, xmm1, flags
+  stack 0
+  need n >= 16
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  movzx ecx, dl
+  mov rax, 0x101010101010101
+  imul rcx, rax
+  movq xmm1, rcx
+  punpcklqdq xmm1, xmm1
+  mov r8, rsi
+  sub r8, 16
+  xor eax, eax
+loop @next
+  inv rax <= n - 16
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  movdqu xmm0, xmmword [rdi + rax]
+  pcmpeqb xmm0, xmm1
+  pmovmskb ecx, xmm0
+  test ecx, ecx
+  jne @found
+  add rax, 16
+  cmp rax, r8
+  jbe @next
+  mov rax, r8
+  movdqu xmm0, xmmword [rdi + rax]
+  pcmpeqb xmm0, xmm1
+  pmovmskb ecx, xmm0
+  test ecx, ecx
+  jne @found
+  mov rax, rsi
+  ret
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+  ret
+}
+```
