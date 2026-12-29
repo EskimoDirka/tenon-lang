@@ -49,6 +49,7 @@ It also suggests a repair that it has checked.
 You need x86-64 Linux, Rust, Python 3 with pip, curl and unzip. The tests and C programs also need a C compiler and binutils.
 
 ```sh
+git clone https://github.com/EskimoDirka/tenon-lang && cd tenon-lang
 tools/get-z3.sh                 # once: fetch the pinned solver
 tools/get-bitwuzla.sh           # once: the second one, for `build`
 cargo build --locked --release
@@ -106,7 +107,8 @@ On success, not shown so far. In our benchmark of small tasks, agents got 45 of 
 
 The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
 
-- No memory allocators, linked structures, threads, recursion, hardware access or floating point.
+- Two simple memory allocators are proven, an arena and a pool of 64-byte blocks, but Tenon does not report use after free, and there is no allocator for blocks of any size.
+- No linked structures, threads, recursion, hardware access or floating point.
 - 49 instructions. Vectors only 16 bytes wide, and only for moving, searching and comparing.
 - Some correct programs are refused, because the solver runs out of steps.
 - Hard blocks take 5 to 12 seconds to check, and some wrong ones much longer. Small blocks take under a second.
