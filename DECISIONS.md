@@ -1137,3 +1137,11 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Choice.** Start with the group of 32 inputs containing the failed test. Reject a candidate as soon as an execution in that group fails. Trying the failing input alone could reject an edit that the old search kept, since after five unfinished runs in a group the rest are skipped. Use the same order and cutoff as the full run. Keep the full screening and proof for survivors, the same candidate order and the same budgets.
 - **Cost.** Candidates that survive can run up to 32 inputs twice during screening. Without a failed test, the extra pass is absent. This does not speed up the initial proof.
 - **Tested.** The [timings and reproduction steps](evidence/speed/README.md#rejecting-a-wrong-avx2-search) cover one fault on one Ryzen. No claim about all the slow cases of D112.
+
+## D114. Smaller questions for the bytes read by a vector
+
+- **Problem.** D113 reduced the repair search. The slowest remaining claim in that example was about all bytes before the result. For each byte, the solver got the loop invariant at every candidate position, even when the load and comparison alone settled the claim.
+- **Options.** Combine several positions into one question, or keep each position separate and try fewer facts. Groups of four helped, but larger groups could be slower than the original. The second option was faster on the example. [Measurements](evidence/speed/README.md#fewer-facts-for-vector-reads).
+- **Choice.** Keep the check for positions outside the reads. For each read position of a non-safety claim with quantified facts, try a short proof from the facts without variables bound by `forall`. Proving a claim from fewer premises suffices. If that proof fails for any reason, ask the original question with the full budget. Safety claims still exclude memory contents. Neither solver nor its limits change.
+- **Cost.** A byte that needs the full facts can now cost an extra short question. The regression `vector_lane_needs_a_quantified_fact` needs exactly one such retry. It also tests the missing fact and the safety restriction.
+- **Tested.** Six checks, three pairs each, same reports after removing timing and query statistics. The example's median dropped from 16.88 to 6.57 seconds on one Ryzen. This does not measure every slow failure in D112.
