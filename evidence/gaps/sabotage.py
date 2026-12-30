@@ -23,6 +23,7 @@ HINT = ["--test", "language", "--", "refused"]
 REP = ["--test", "rep"]
 FROM = ["--test", "language", "--", "elements_counted"]
 ELEMS = ["--test", "elements", "--", "short_region", "build_on"]
+HTTP = ["--test", "http", "--", "c_calls"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
@@ -33,6 +34,7 @@ BUGS = [
     ("src/check.rs", "            facts.push(Fact::new(g.clone()));\n        }\n        !fixed", "        }\n        facts.push(Fact::new(g.clone()));\n        !fixed", ELEMS, "short region: an element that is not shown to be fixed helps to show the next"),
     ("src/check.rs", "        !fixed\n    });", "        fixed\n    });", ELEMS, "short region: elements that failed are forgotten"),
     ("src/check.rs", "Len::Num(n) if n <= SHORT_REGION => (0..n).map(Some).collect(),", "Len::Num(n) if n <= SHORT_REGION => vec![None],", ELEMS, "short region: all elements in one question"),
+    ("src/check.rs", "            facts.push(Fact::new(g.clone()));\n        }\n        !fixed", "        }\n        !fixed", HTTP, "short region: an element that is fixed does not help to show the next"),
     ("src/solve.rs", "if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {", "if more {", FROM, "a failed claim passes when a line counts from elsewhere"),
     ("src/solve.rs", "if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {", "if false {", FROM, "a line that counts from elsewhere is not used"),
     ("src/check.rs", "o.facts.iter().any(crate::solve::tried_at_few)", "false", FROM, "nothing says that a line which counts from elsewhere was hardly used"),
