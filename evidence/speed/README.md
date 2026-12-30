@@ -510,3 +510,92 @@ to check both failures and the longer invariant examples.
 
 A separate release build proved the four AVX2 routines at L2 with Z3
 5.5.0 and Bitwuzla 0.11.1.
+
+## Bit scan retries on AVX2 searches
+
+D119, Ryzen 5 7600X, Rust 1.100.1, Z3 5.5.0, default seed, four logical
+CPUs at nice 16. The baseline is D118 (`b795143`). The candidate changes
+only the group size after a bit scan from four to eight. Earlier trials
+in D115 also changed grouping for other proofs.
+
+### Reproduce
+
+Run from the repository root with the pinned tools installed. Use a
+temporary source tree for both the experiment and the counters. The
+release binaries in the first pair have no instrumentation.
+
+```sh
+set -e
+work=$(mktemp -d)
+git archive b795143 | tar -x -C "$work"
+cp evidence/speed/scan.patch "$work/"
+(
+    cd "$work"
+    for mode in plain trace; do
+        source_file=src/solve.rs
+        if [ "$mode" = trace ]; then patch -p1 < scan.patch; fi
+        cp "$source_file" original
+        for size in 4 8; do
+            sed "s/chunks(if group { 4 }/chunks(if group { $size }/" original > "$source_file"
+            nice -n 16 taskset -c 2-5 cargo build --release --locked -j2
+            cp target/release/tenon "$mode$size"
+        done
+        cp original "$source_file"
+    done
+)
+nice -n 16 taskset -c 2-5 python3 evidence/speed/avx2_faults.py "$work/plain4" "$work/plain8" --scan
+nice -n 16 taskset -c 2-5 python3 evidence/speed/avx2_faults.py "$work/trace4" "$work/trace8" --trace
+```
+
+Use four available CPUs if numbers 2–5 are unavailable. The driver runs
+`check --stats` in fresh processes, compares reports after removing only
+`stats` and requires rejection of the missing offset. It reverses the
+binary order for the second of three timed rounds. The separate trace
+runs once per binary and case.
+
+### Proof attempts
+
+Each `scan` line reports the goal, whether the case split proved it,
+the query count within the split and elapsed microseconds on that worker.
+A false result triggers the whole-goal proof. A failed `group` triggers
+individual byte checks. `full-byte` counts retries of those checks with
+all facts and `full-rest` counts retries for positions outside the runs.
+A proof attempt can issue more than one query, for example when the solver
+tries a second memory representation.
+
+| Check | Failed groups, 4 → 8 | Prefix queries, 4 → 8 | Prefix worker seconds, 4 → 8 |
+|---|---:|---:|---:|
+| find_byte_avx2 | 0/72 → 16/36 | 76 → 185 | 5.56 → 14.91 |
+| find_difference_avx2 | 0/72 → 14/36 | 76 → 170 | 5.72 → 14.55 |
+| missing-offset | 0/72 → 8/36 | 76 → 115 | 4.91 → 9.22 |
+
+All six traces had one full retry outside the runs, zero full byte
+retries and zero whole-goal retries. One of three bounds fell back to
+enumeration (`enumerate-bound`) in each trace. The bounds together cost
+35 queries. The two correct searches each spent 160 queries on the byte
+at the returned index. The failed execution already exposed that claim
+on the faulty path and the missing-offset trace had no hit questions.
+
+Worker times overlap. In the baseline the two wide prefix proofs cost
+33 questions each and the narrow one cost ten, including the retry.
+The two wide paths dominate even though every four-byte group succeeds.
+
+### Wall time and total queries
+
+| Check | Four positions (s) | Eight positions (s) | Median seconds, 4 → 8 | Queries, 4 → 8 |
+|---|---|---|---|---|
+| find_byte_avx2 | 4.287, 4.129, 6.905 | 8.520, 8.666, 13.091 | 4.287 → 8.666 | 864 → 973 |
+| find_difference_avx2 | 4.707, 4.876, 7.720 | 9.302, 9.042, 12.229 | 4.876 → 9.302 | 880 → 974 |
+| missing-offset | 3.345, 5.138, 4.790 | 7.408, 7.720, 9.800 | 4.790 → 7.720 | 702 → 741 |
+
+All nine reports matched their counterpart after removing statistics.
+The missing offset still failed with a concrete `E-GIVE` on line 11.
+Times varied substantially, especially in the last round. Eight positions
+took longer in every pair. The prefix query increases account for the
+entire increase in each total. Keep four positions for these proofs.
+
+On the unchanged baseline, `grouped_vector_proofs_cover_every_lane`,
+`vector_lane_needs_a_quantified_fact` and the opt-in
+`missing_avx2_hit_offset` passed. A separate release build of
+`programs/bytes_avx2.tn` verified all four blocks at L2 with Z3 5.5.0
+and Bitwuzla 0.11.1. The discarded candidate was timed with Z3 only.

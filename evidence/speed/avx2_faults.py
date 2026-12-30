@@ -1,4 +1,4 @@
-"""Reproduce D116, D117 (--mask) or D118 (--search). Run from the repo root with two release binaries."""
+"""Reproduce D116–D119 from the repository root with two release binaries."""
 import json
 import os
 from pathlib import Path
@@ -95,6 +95,8 @@ def check(binary, name, directory, candidate, mode):
     stats = report.pop("stats")
     print(name, binary, round(seconds, 3), stats["queries"], flush=True)
     assert report["ok"] == (name not in FAULTS)
+    if mode == "--trace":
+        print(result.stderr.decode(), end="")
     if mode == "--search":
         compare_search(report, name, candidate)
     elif mode == "--mask":
@@ -114,7 +116,7 @@ def check(binary, name, directory, candidate, mode):
 
 
 def main(base, candidate, mode=None):
-    assert mode in (None, "--mask", "--search")
+    assert mode in (None, "--mask", "--search", "--scan", "--trace")
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         plant(directory)
@@ -125,7 +127,12 @@ def main(base, candidate, mode=None):
                      "wrong-mask", "find_difference_avx2", *cases[:4]]
         elif mode == "--mask":
             cases = ["wrong-mask", "find_difference_avx2", *cases[:-1]]
-        for order in [(base, candidate), (candidate, base), (base, candidate)]:
+        elif mode in ("--scan", "--trace"):
+            cases = ["find_byte_avx2", "find_difference_avx2", "missing-offset"]
+        orders = [(base, candidate), (candidate, base), (base, candidate)]
+        if mode == "--trace":
+            orders = orders[:1]
+        for order in orders:
             for name in cases:
                 a, b = (check(binary, name, directory, binary == candidate, mode) for binary in order)
                 assert a == b, name
