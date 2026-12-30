@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #21 merged
-D118 at `b795143`. D119 records measurements on that revision.
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #22 merged
+D119 at `9ad696c`. D120 records measurements on that revision.
 
 ## Where development stands
 
@@ -48,10 +48,15 @@ D119 [profiles the bit scan proofs](evidence/speed/README.md#bit-scan-retries-on
 Keep the groups of four. All succeeded on the three controls. Groups of
 eight triggered individual checks and slowed all three cases.
 
-Next, time the individual four-position groups on both 128-byte paths.
-Separate time spent selecting facts and building solver input from time
-waiting for Z3. Compare positions before, within and after the scanned
-mask. Keep the missing offset and both correct searches as controls.
+D120 [times individual groups](evidence/speed/README.md#timing-four-positions-after-a-bit-scan).
+Z3 dominates within and after the mask. Before the mask, matching loads
+to bit facts took about 13 ms per group for the comparison, twice the wait.
+
+Next, test computing the variables mentioned by each vector bit fact once
+per prefix proof. Reuse them across groups in `prove_lanes`, preserving
+fact order. Compare the actual SMT input per group against D120 as well
+as selection and end-to-end times on both searches and the missing offset.
+Include the 32-byte path to check whether setup costs outweigh savings.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.

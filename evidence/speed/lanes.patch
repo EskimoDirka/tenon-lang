@@ -1,0 +1,37 @@
+--- a/src/solve.rs
++++ b/src/solve.rs
+@@ -420,5 +420,8 @@
+             let group = quick && small.is_some();
+-            return runs.concat().chunks(if group { 4 } else { 1 }).all(|chunk| {
++            let wide = runs.len() == 1 && runs[0].len() == 128;
++            let mut mask = 0;
++            return runs.concat().chunks(if group { 4 } else { 1 }).enumerate().all(|(i, chunk)| {
++                let start = Instant::now();
+                 let bytes: Vec<_> = chunk.iter().map(|j| goal.at(&[*j])).collect();
+-                if group && self.prove_lanes(&ground, &bytes) {
++                if group && self.prove_lanes(&ground, &bytes, wide, i * 4, &mut mask, start) {
+                     return true;
+@@ -452,3 +455,4 @@
+     /// Only drops premises. Every position in the group remains in the goal.
+-    fn prove_lanes(&mut self, ground: &[Fact], bytes: &[Formula]) -> bool {
++    fn prove_lanes(&mut self, ground: &[Fact], bytes: &[Formula], wide: bool,
++                   offset: usize, mask: &mut usize, start: Instant) -> bool {
+         let goal = Formula::plain(all(&bytes.iter().map(|b| b.m).collect::<Vec<_>>()));
+@@ -462,3 +466,16 @@
+         facts.extend(ground.iter().filter(|f| f.vector && !f.mem && loads.iter().any(|v| mentions(f.f.m, *v))).cloned());
+-        self.proved_by_all(&facts, &goal, &[])
++        let selected = start.elapsed();
++        let wait = self.time;
++        let q = self.queries;
++        let ok = self.proved_by_all(&facts, &goal, &[]);
++        let total = start.elapsed();
++        if wide {
++            let bits = facts.iter().filter(|f| f.vector && !f.mem).count();
++            if offset == 0 { *mask = if bits > 0 { 0 } else { 64 }; }
++            let wait = self.time - wait;
++            let build = total - selected - wait;
++            eprintln!("lane {mask} {offset} {bits} {ok} {} {} {} {}", self.queries - q,
++                      selected.as_nanos(), build.as_nanos(), wait.as_nanos());
++        }
++        ok
+     }

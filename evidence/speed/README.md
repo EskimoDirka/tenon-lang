@@ -599,3 +599,114 @@ On the unchanged baseline, `grouped_vector_proofs_cover_every_lane`,
 `missing_avx2_hit_offset` passed. A separate release build of
 `programs/bytes_avx2.tn` verified all four blocks at L2 with Z3 5.5.0
 and Bitwuzla 0.11.1. The discarded candidate was timed with Z3 only.
+
+## Timing four positions after a bit scan
+
+D120, baseline `9ad696c`, Ryzen 5 7600X, Rust 1.100.1, pinned Z3
+5.5.0, default seed. Each search loads four vectors. At `@hit` it scans
+the first 64 bits if that mask is nonzero. Otherwise it scans the second
+64 and adds 64 to the index. The fault removes the addition, so classify
+groups by the **mask actually scanned**, even on the broken path.
+
+### Reproduce the group timings
+
+Run from the repository root with the pinned tools. Use two available
+logical CPUs in place of 2 and 3 if necessary. The patch files apply
+independently to the baseline. Keep raw traces in the temporary directory.
+
+```sh
+set -e
+work=$(mktemp -d)
+git archive 9ad696c | tar -x -C "$work"
+run() { nice -n 16 taskset -c 2,3 "$@"; }
+for variant in plain lanes trim; do
+    git show 9ad696c:src/solve.rs > "$work/src/solve.rs"
+    if [ "$variant" != plain ]; then
+        patch -d "$work" -p1 < "evidence/speed/$variant.patch"
+    fi
+    (cd "$work" && run cargo build --release --locked -j1)
+    cp "$work/target/release/tenon" "$work/$variant"
+done
+for round in 1 2 3; do
+    run python3 evidence/speed/avx2_faults.py "$work/plain" "$work/lanes" --trace > "$work/r$round"
+done
+python3 evidence/speed/lanes.py "$work/r1" "$work/r2" "$work/r3" > "$work/lanes.csv"
+run python3 evidence/speed/avx2_faults.py "$work/plain" "$work/trim" --scan
+```
+
+The trace records only the two 128-byte prefix paths. Each row gives the
+mask start, group start, selected bit fact count, success, query count
+and three durations in nanoseconds. With these controls the first group
+selects bit facts exactly when scanning the first mask. The summary checks
+that all 16 groups in that half of the run select 128 facts each and the
+other 16 select none, with one successful query per group. It requires
+both paths and every offset for each control in every round.
+
+- Selection includes instantiating four positions, joining the goals,
+  finding loads and matching bit facts.
+- Wait is the change in `Solver.time` around the group proof. It includes
+  Z3 communication, scheduling delays and reading the answer.
+- Build is the rest of the group proof, including preparing assertions,
+  emitting SMT, cache lookups and bookkeeping. Shared work before the
+  group loop and printing the trace are excluded.
+
+The [192 group medians](lanes.csv) give milliseconds per group across
+three observations. The script also prints medians across 16 groups by
+control, mask start and half (0 or 1) on standard error.
+These are elapsed times on a worker. Workers overlap.
+
+| Control | Mask start | Positions | Select ms | Build ms | Wait ms |
+|---|---:|---|---:|---:|---:|
+| find_byte_avx2 | 0 | within 0–63 | 0.89 | 7.08 | 79.25 |
+| find_byte_avx2 | 0 | after 64–127 | 6.58 | 0.85 | 58.05 |
+| find_byte_avx2 | 64 | before 0–63 | 6.35 | 0.94 | 5.89 |
+| find_byte_avx2 | 64 | within 64–127 | 0.87 | 7.35 | 101.54 |
+| find_difference_avx2 | 0 | within 0–63 | 1.06 | 7.36 | 71.29 |
+| find_difference_avx2 | 0 | after 64–127 | 12.94 | 0.90 | 52.61 |
+| find_difference_avx2 | 64 | before 0–63 | 13.01 | 1.03 | 6.11 |
+| find_difference_avx2 | 64 | within 64–127 | 1.06 | 7.35 | 90.25 |
+| missing-offset | 0 | within 0–63 | 0.90 | 7.32 | 82.52 |
+| missing-offset | 0 | after 64–127 | 6.42 | 0.83 | 54.52 |
+| missing-offset | 64 | before 0–63 | 6.28 | 0.95 | 5.51 |
+| missing-offset | 64 | within 64–127 | 0.88 | 7.30 | 65.25 |
+
+All 576 groups succeeded with one query each. The nine traced reports
+matched the plain reports after removing statistics. The total query
+counts were 864, 880 and 702 respectively. Inside the mask, even a group
+of four brings in both first-bit implications for every bit. Waiting
+dominates there and after the mask. Before it, selection alone can cost
+more than the solver, particularly for the two-buffer comparison.
+The filter tests whether any selected load occurs in each bit fact.
+Outside the mask it must exhaust the loads to find no match.
+
+### Dropping the selected-bit implications
+
+For each bit k, `is_first_bit` says the bit is set if the scan returns k
+and clear if k precedes the result. The prefix needs the latter. In a
+temporary build, `trim.patch` drops vector implications guarded by equality
+from the grouped attempt only. This syntactic filter can discard useful
+premises. The normal individual retries remain available. The last
+command above compares plain binaries in three rounds, reversing order
+in round two.
+
+| Control | Plain seconds | Trimmed seconds | Median seconds, plain → trimmed | Queries each |
+|---|---|---|---|---:|
+| find_byte_avx2 | 7.524, 7.754, 7.618 | 7.066, 7.477, 6.896 | 7.618 → 7.066 | 864 |
+| find_difference_avx2 | 7.448, 10.816, 7.395 | 8.805, 7.121, 7.567 | 7.448 → 7.567 | 880 |
+| missing-offset | 9.988, 7.340, 5.184 | 10.509, 9.713, 5.198 | 7.340 → 9.713 | 702 |
+
+Reports matched in all nine pairs after removing statistics. The byte
+search improved in all three pairs. The comparison improved only in
+round two and the faulty search took longer every time, by just 14 ms
+in the last pair. Wall times varied substantially on this shared machine.
+A one-job rebuild overlapped parts of rounds one and two of the trace
+experiment. No rebuild overlapped these plain comparisons. Keep the
+current selection rule. These three pairs per case give little confidence
+in the size of any effect and no consistent improvement across controls.
+
+On the unchanged checker, `grouped_vector_proofs_cover_every_lane`,
+`vector_lane_needs_a_quantified_fact` and the ignored test
+`missing_avx2_hit_offset` passed. The latter checks a concrete
+`E-GIVE` at line 11. A separate release build of `programs/bytes_avx2.tn`
+verified all four routines at L2 with Z3 5.5.0 and Bitwuzla 0.11.1.
+The temporary trace and trimmed binaries ran Z3 only.
