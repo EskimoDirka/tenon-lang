@@ -8,6 +8,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 - D122 tests the merge request with simulated GitHub responses. A real merge
   through the installed helper still needs verification after independent review.
+  Check the first eligible open PR in dry-run mode for both event-derived run
+  names and unique PR associations. Missing GitHub metadata blocks automation.
   GitHub checks the head atomically and enforces its branch rules, but an API
   client cannot freeze check reruns, PR metadata or administrator settings.
   Keep policy changes separate and stop automation during ruleset maintenance.

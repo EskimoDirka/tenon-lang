@@ -16,10 +16,11 @@ JOBS = ["trust", "commits", "test (0)", "test (1)", "test (2)", "programs", "scr
 
 class Merge(unittest.TestCase):
     def setUp(self):
-        repo = {"full_name": REPO}
-        self.pr = dict(state="open", draft=False, auto_merge=None, user=dict(login="EskimoDirka"),
-                       base=dict(repo=repo, ref="main", sha=BASE), head=dict(repo=repo, sha=HEAD),
+        repo = {"full_name": REPO, "id": 900}
+        self.pr = dict(number=12, id=120, state="open", draft=False, auto_merge=None, user=dict(login="EskimoDirka"),
+                       base=dict(repo=repo, ref="main", sha=BASE), head=dict(repo=repo, ref="feature", sha=HEAD),
                        mergeable=True, mergeable_state="clean", changed_files=1)
+        link = {k: self.pr[k] for k in ("number", "id", "base", "head")}
         self.final = copy.deepcopy(self.pr)
         self.files = [{"filename": "evidence/speed/lanes.py"}]
         self.policy = dict(strict_required_status_checks_policy=True,
@@ -39,10 +40,13 @@ class Merge(unittest.TestCase):
         for i, name in enumerate(JOBS):
             run = 1 if i == 0 else 2
             self.jobs.append(dict(name=name, head_sha=HEAD, status="completed", conclusion="success",
+                                  pull_requests=[copy.deepcopy(link)],
                                   app=dict(id=15368), check_suite=dict(id=run),
                                   details_url=f"https://github.com/{REPO}/actions/runs/{run}/job/{i}"))
             kind = "trust" if i == 0 else "test"
             self.data[f"actions/runs/{run}"] = dict(
+                pull_requests=[copy.deepcopy(link)], head_branch="feature",
+                display_title=f"Tenon PR 12 main {BASE}",
                 path=f".github/workflows/{kind}.yml", check_suite_id=run,
                 event="pull_request_target" if i == 0 else "pull_request",
                 head_repository=repo, head_sha=HEAD, status="completed", conclusion="success")
@@ -100,8 +104,38 @@ class Merge(unittest.TestCase):
         self.jobs.pop()
         self.denied()
 
+    def test_same_green_head_wrong_pr_or_base(self):
+        # Even if every other field and all seven conclusions still match.
+        for source in [self.data["actions/runs/1"], self.data["actions/runs/2"], *self.jobs]:
+            link = source["pull_requests"][0]
+            for obj, change in [
+                (link, dict(number=13)), (link, dict(id=121)),
+                (link["base"], dict(ref="other")), (link["base"], dict(sha="c"*40)),
+                (link["base"]["repo"], dict(id=901)), (link["head"], dict(ref="other")),
+                (link["head"], dict(sha=BASE)), (link["head"]["repo"], dict(id=901)),
+                (source, dict(pull_requests=[])), (source, dict(pull_requests=None)),
+                (source, dict(pull_requests=[link, dict(link, number=13)])),
+            ]:
+                with self.subTest(change=change), patch.dict(obj, change):
+                    self.denied()
+            with patch.dict(source):
+                del source["pull_requests"]
+                self.denied()
+
+    def test_event_disagrees_with_current_association(self):
+        for n in (1, 2):
+            run = self.data[f"actions/runs/{n}"]
+            for title in (f"Tenon PR 13 main {BASE}", f"Tenon PR 12 other {BASE}",
+                          f"Tenon PR 12 main {HEAD}", "ordinary title"):
+                with patch.dict(run, display_title=title):
+                    self.denied()
+            with patch.dict(run, head_branch="other"):
+                self.denied()
+
     def test_sources_and_races(self):
         for obj, change in [
+            (self.pr, dict(id=None)), (self.pr["base"], dict(sha=None)),
+            (self.pr, dict(number=13)), (self.final["head"], dict(ref="other")),
             (self.pr, dict(draft=True)), (self.pr, dict(state="closed")),
             (self.pr, dict(mergeable_state="blocked")), (self.pr, dict(changed_files=2)),
             (self.pr["head"], dict(repo={"full_name": "fork/tenon-lang"})),

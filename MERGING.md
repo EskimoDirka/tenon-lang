@@ -56,6 +56,13 @@ again and immediately requests a merge commit. No delayed merge is queued.
 /usr/local/bin/tenon-verified-merge "$PR" "$REVIEWED_HEAD" --merge
 ```
 
+Each check and both workflow runs must link uniquely to this PR and both
+revisions. Both [workflow run names](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#run-name)
+must record the triggering PR number, main and the current base SHA.
+Missing or ambiguous [check associations](https://docs.github.com/en/rest/checks/runs#get-a-check-run)
+stop the helper. A PR title or a previously green commit cannot substitute
+for these records. Verify this first on an open PR created after rollout.
+
 Only open, clean, non-draft owner PRs from this repository to main with at
 most 100 changed files are eligible. Handle workflow, Codex configuration,
 issuer and helper changes separately. If a check is pending or GitHub is

@@ -41,13 +41,36 @@ def protection():
             "Require all seven Actions checks and an up-to-date branch")
 
 
-def checks(head):
+def identity(pr):
+    # GitHub embeds abbreviated repository records in check and run responses.
+    def revision(side):
+        repo = side["repo"]["id"]
+        require(type(repo) is int and repo > 0 and isinstance(side["ref"], str)
+                and side["ref"] and re.fullmatch("[0-9a-f]{40}", side["sha"]),
+                "Incomplete repository, ref or SHA")
+        return repo, side["ref"], side["sha"]
+
+    require(all(type(pr[k]) is int and pr[k] > 0 for k in ("number", "id")), "Invalid PR ID")
+    return pr["number"], pr["id"], revision(pr["base"]), revision(pr["head"])
+
+
+def association(record, pr):
+    links = record.get("pull_requests")
+    require(isinstance(links, list) and len(links) == 1 and identity(links[0]) == identity(pr),
+            "Expected one matching PR, head and base on every check and workflow run")
+
+
+def checks(pr):
+    head = pr["head"]["sha"]
+    # Associations may change. Also require the event recorded by each workflow.
+    title = f"Tenon PR {pr['number']} main {pr['base']['sha']}"
     data = api(f"commits/{head}/check-runs?filter=latest&per_page=100")
     runs = data["check_runs"]
     require(data["total_count"] == len(runs) == len(JOBS)
             and {r["name"] for r in runs} == JOBS, "Missing, duplicate or unexpected checks")
     workflows = {}
     for r in runs:
+        association(r, pr)
         require(r["app"]["id"] == ACTIONS and r["head_sha"] == head
                 and r["status"] == "completed" and r["conclusion"] == "success",
                 f"Not green on this head: {r['name']}")
@@ -60,8 +83,10 @@ def checks(head):
         require(workflows.setdefault(kind, source) == source, "Mixed workflow runs")
     for kind, (run_id, suite) in workflows.items():
         run = api(f"actions/runs/{run_id}")
+        association(run, pr)
         event = "pull_request_target" if kind == "trust" else "pull_request"
         require(run["path"] == f".github/workflows/{kind}.yml" and run["event"] == event
+                and run["display_title"] == title and run["head_branch"] == pr["head"]["ref"]
                 and run["head_repository"]["full_name"] == REPO and run["head_sha"] == head
                 and run["check_suite_id"] == suite and run["status"] == "completed"
                 and run["conclusion"] == "success", f"Unverified {kind} workflow")
@@ -69,7 +94,8 @@ def checks(head):
 
 def pull(path, head):
     pr = api(path)
-    require(pr["state"] == "open" and pr["draft"] is False and pr["auto_merge"] is None
+    require(path == f"pulls/{pr['number']}" and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]
+            and pr["state"] == "open" and pr["draft"] is False and pr["auto_merge"] is None
             and pr["user"]["login"] == REPO.split("/")[0]
             and pr["head"]["repo"]["full_name"] == pr["base"]["repo"]["full_name"] == REPO
             and pr["head"]["sha"] == head and pr["base"]["ref"] == "main"
@@ -84,6 +110,7 @@ def main(args):
             "usage: verified-merge PR FULL_HEAD_SHA [--merge]")
     path, head = f"pulls/{args[0]}", args[1]
     pr = pull(path, head)
+    expected = identity(pr)
     base = pr["base"]["sha"]
     require(api(f"compare/{base}...{head}?per_page=1")["status"] == "ahead",
             "Head must include main")
@@ -94,9 +121,9 @@ def main(args):
             require(not name.startswith((".github/", ".codex/"))
                     and name.split("/")[-1] not in ("tenon.trust", "verified-merge.py"),
                     "Policy and issuer changes need separate handling")
-    checks(head)
+    checks(pr)
     protection()
-    require(pull(path, head)["base"]["sha"] == base, "Base moved")
+    require(identity(pull(path, head)) == expected, "PR, head or base changed")
     if len(args) == 2:
         print(f"Verified {REPO} #{args[0]} at {head} against {base}. Dry run.")
         return

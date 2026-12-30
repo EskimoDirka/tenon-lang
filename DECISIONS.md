@@ -1213,3 +1213,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
   an independently installed helper with a closed argument list is eligible.
 - **Limits.** A local policy cannot be the server's branch protection. See
   [the operator guide](MERGING.md) for activation, assumptions and rollback.
+- **Review correction.** A green head alone admitted checks from another PR
+  or base. Require exactly one matching PR on each check and both workflow
+  runs, including repository IDs, refs and SHAs. Also compare each workflow's
+  event-derived run name with the intended PR number, main and base SHA.
+  The trust job verifies its checked-out judge against that event SHA.
+  Tests `test_same_green_head_wrong_pr_or_base` and
+  `test_event_disagrees_with_current_association` cover both sources.
+  GitHub returned empty association lists on closed PR 24. The helper rejects
+  these records. A matching open PR after rollout remains to be tested.
