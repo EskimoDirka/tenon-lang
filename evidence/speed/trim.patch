@@ -1,0 +1,8 @@
+--- a/src/solve.rs
++++ b/src/solve.rs
+@@ -461,3 +461,4 @@
+             .filter(|v| matches!(node(*v), N::Var(..))).collect();
+-        facts.extend(ground.iter().filter(|f| f.vector && !f.mem && loads.iter().any(|v| mentions(f.f.m, *v))).cloned());
++        let positive = |t| matches!(node(t), N::Disj(a, _) if matches!(node(a), N::Not(b) if matches!(node(b), N::Eq(..))));
++        facts.extend(ground.iter().filter(|f| f.vector && !f.mem && !positive(f.f.m) && loads.iter().any(|v| mentions(f.f.m, *v))).cloned());
+         self.proved_by_all(&facts, &goal, &[])

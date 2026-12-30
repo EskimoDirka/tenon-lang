@@ -1184,3 +1184,9 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Tested.** The [D118 profile](evidence/speed/README.md#bit-scan-retries-on-avx2-searches) separates the cost of the prefix, the returned byte and the bound. All 72 four-position groups succeeded for each of two correct AVX2 searches and one missing offset. Each check retried the question about positions outside the loads once with all facts.
 - **Choice.** Keep D115. Changing only the bit scan groups to eight increased query counts and elapsed time on all three cases. Between eight and sixteen groups per case needed individual checks. None of those individual checks required a full retry.
 - **Limits.** These are measurements with Z3 on one CPU. They do not establish an optimal group size or a general result for other programs. The checker and its budgets are unchanged.
+
+## D120. Keep both bit implications in grouped prefix proofs
+
+- **Tested.** The [four-position timings](evidence/speed/README.md#timing-four-positions-after-a-bit-scan) cover both 128-byte paths on two correct searches and a missing offset. Inside the scanned mask, each group selected all 128 bit facts. Waiting for Z3 dominated there and after the mask. Before it, selecting facts took as long as or longer than waiting.
+- **Choice.** Keep D115. Dropping the implications that say the selected bit is set helped the byte search in three pairs, hurt the missing offset in three and gave mixed comparison results. Query counts stayed fixed.
+- **Limits.** These are Z3 timings on a shared Ryzen with two logical CPUs available to the checker. They do not isolate solver CPU time or establish that the discarded facts are needed for every proof.
