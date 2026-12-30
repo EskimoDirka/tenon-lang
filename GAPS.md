@@ -30,6 +30,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Term rewriting: the solver has proven about 18,000 rewrites and 7,000 reads of memory, which meet every rule for the shapes and constants we listed (D92). Other constants, and folding of two constants, are only tested, on random terms (D18) | Accepted: a rule that holds for the listed constants and fails for others would have to depend on the constant itself |
 | The encoder is tested, not proven (D9). Since D93 a decoder that shares nothing with it reads back every block before `build` writes it. What stays: the same mistake in both, and in the two decoders and the CPUs they were tested against | 7 |
 | The commit rule does not see programs inside SPEC.md or tests (D30) | Accepted: they are examples, and nothing depends on them |
+| GitHub knows a required check by its name only. Whoever may push to this repository can start a workflow of their own with a job called `trust`, also from a branch that a second pull request aims at. Which of two results GitHub then believes is not documented, and not tried (D123). A pull request from a fork can bring such a job in `test.yml` too, and there the real `trust` job does not run at all (D86), so the only `trust` check could be the false one | Only the owner's account can push and merge. **For a pull request from another account, another agent must run `tools/check-trust.py` with the script and program of `main` before anybody merges it (D86), whatever its checks say.** For one from here, the real check stands there in red, the merge helper of D122 refuses two checks of one name, and the run on `main` after a merge judges the change again. GitHub offers required workflows, which would close this, only to organizations |
 
 ## Limits what Tenon can do
 
@@ -92,6 +93,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| The online check for signed reviews took its judge from the branch that a pull request aims at. A planted branch with a judge that accepts everything gave a green check, which by GitHub's rules stays when the pull request is aimed at `main` later (D51, D86). It took the right to push. Replayed, not tried on GitHub | D123: `main` is always the judge, and no other aim passes. Test: `tests/trust-job.py` |
 | An unfinished boundary case was counted as a mandatory small input after the first D118 correction | D118. Test `search_probe_can_be_unfinished` retains L2 on a proven loop |
 | Solver proposals could move a boundary test past the unfinished-run cutoff in the first D118 proposal | D118 correction. Test `search_before_unfinished_draws` with seed 5 |
 | AVX2 searches skipped a byte or loaded the wrong vector without a failed test. Both took about six seconds to reject | D118. Test `avx2_search_boundary_faults` shows both wrong returns and invariant failures |
