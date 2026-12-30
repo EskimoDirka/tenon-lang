@@ -1,16 +1,16 @@
-//! `programs/bytes.tn` with one mistake is refused. Apart from `library.rs`, so that the
+//! `programs/bytes.tn` or `programs/bytes_avx2.tn` with one mistake is refused. Apart from `library.rs`, so that the
 //! online run puts them on two machines.
 use tenon::check::{check_source, Checked};
 use tenon::solve::Solver;
 
-const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/programs/bytes.tn");
+const FILES: [&str; 2] = [concat!(env!("CARGO_MANIFEST_DIR"), "/programs/bytes.tn"), concat!(env!("CARGO_MANIFEST_DIR"), "/programs/bytes_avx2.tn")];
 
 fn check(src: &str) -> Checked {
     check_source(src, &mut Solver::new().unwrap())
 }
-/// One block of the library.
+/// One block of the libraries.
 fn block(name: &str) -> String {
-    let src = std::fs::read_to_string(FILE).unwrap();
+    let src = FILES.map(|f| std::fs::read_to_string(f).unwrap()).join("\n");
     src.split("\n\n").find(|b| b.starts_with(&format!("block {name}\n"))).unwrap().trim_end().to_owned() + "\n"
 }
 
@@ -57,6 +57,13 @@ fn broken_versions_are_refused() {
         ("insert_byte", "  movdqu xmmword [rdi + rdx + 33], xmm2\n", "  movdqu xmmword [rdi + rdx + 32], xmm2\n", "E-INV"),
         ("insert_byte", "  movdqu xmmword [rdi + rcx + 1], xmm4\n", "", "E-GIVE"),
         ("insert_byte", "  cmp rcx, rdx\n  ja @bad\n", "", "E-INV"),
+        // With 32-byte registers. Other mistakes were tried by hand (D112), because refusing them takes minutes.
+        ("copy_bytes_avx2", "  vmovdqu ymmword [rdi + r8 + 96], ymm3\n", "", "E-INV"),
+        ("copy_bytes_avx2", "  sub r8, 32\n", "  sub r8, 31\n", "E-BOUNDS"),
+        ("fill_bytes_avx2", "  vpbroadcastb ymm0, xmm0\n", "", "E-JUNK"),
+        ("find_byte_avx2", "  sub r9, 128\n", "  sub r9, 127\n", "E-INV"),
+        ("find_byte_avx2", "  cpu avx2\n", "", "E-CPU"),
+        ("find_difference_avx2", "@none:\n  vzeroupper\n", "@none:\n", "E-UPPER"),
     ] {
         let good = block(name);
         assert_eq!(good.matches(from).count(), 1, "{name}: {from}");

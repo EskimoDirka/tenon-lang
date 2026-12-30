@@ -171,6 +171,8 @@ fn main() {
     if is_x86_feature_detected!("avx2") {
         copy.push(("avx2 sketch", v_copy32x2));
         find.push(("avx2 sketch", v_find32));
+        copy.push(("tenon library avx2", t("lib_copy_bytes_avx2")));
+        find.push(("tenon library avx2", t("lib_find_byte_avx2")));
     }
     let mut jobs: Vec<(&str, u64, Vec<(&str, F)>, [u64; 5])> = vec![];
     for n in sizes {
@@ -179,9 +181,14 @@ fn main() {
         if typed {
             jobs.push(("fill", n / 2, vec![("rust", plain::fill), ("tenon", t("fill"))], [d, n / 2, 7, 0, 0]));
         }
-        jobs.push(("fill_bytes", n, vec![("rust", plain::fill_bytes), ("tenon library", t("lib_fill_bytes")), ("rep sketch", v_fillrep)], [d, n, 7, 0, 0]));
+        let mut fill: Vec<(&str, F)> = vec![("rust", plain::fill_bytes), ("tenon library", t("lib_fill_bytes")), ("rep sketch", v_fillrep)];
+        let mut differ: Vec<(&str, F)> = vec![("rust", plain::difference), ("rust ==", plain::equal), ("tenon library", t("lib_find_difference"))];
+        if is_x86_feature_detected!("avx2") {
+            fill.push(("tenon library avx2", t("lib_fill_bytes_avx2")));
+            differ.push(("tenon library avx2", t("lib_find_difference_avx2")));
+        }
+        jobs.push(("fill_bytes", n, fill, [d, n, 7, 0, 0]));
         // Equal data, so every version reads all of it.
-        let differ: Vec<(&str, F)> = vec![("rust", plain::difference), ("rust ==", plain::equal), ("tenon library", t("lib_find_difference"))];
         jobs.push(("difference", n, differ, [s, s + (1 << 15), n, 0, 0]));
         jobs.push(("find_crlf", n, vec![("rust", plain::find_crlf), ("rust memmem", memmem_crate), ("tenon", t("find_crlf")), ("tenon library", t("lib_find_crlf"))], [s, n, 0, 0, 0]));
         jobs.push(("reverse", n, vec![("rust", plain::reverse), ("tenon", t("reverse")), ("tenon library", t("lib_reverse_bytes"))], [d, n, 0, 0, 0]));
@@ -192,6 +199,10 @@ fn main() {
         jobs.push(("add192", 24, vec![("rust", plain::add192), ("tenon", t("add192"))], [d, s, s + 24, 0, 0]));
     }
 
+    // ONLY names some of the routines, such as `copy,fill_bytes`.
+    if let Ok(only) = std::env::var("ONLY") {
+        jobs.retain(|j| only.split(',').any(|o| o == j.0));
+    }
     // Same answers first: same result and same bytes for every version of a routine.
     for (name, n, fs, a) in &jobs {
         let mut want = None;

@@ -1,7 +1,16 @@
 /* Calls the library of fast routines and compares it with plain loops and with the C library.
-   Each buffer ends or starts right beside a page that may not be touched. */
+   Each buffer ends or starts right beside a page that may not be touched. With AVX2 defined
+   it calls the versions with 32-byte registers, which exist for four routines. */
 #define _DEFAULT_SOURCE
+#ifdef AVX2
+#include "bytes_avx2.h"
+#define copy_bytes copy_bytes_avx2
+#define fill_bytes fill_bytes_avx2
+#define find_byte find_byte_avx2
+#define find_difference find_difference_avx2
+#else
 #include "bytes.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -20,8 +29,11 @@ int main(void) {
   size_t size = sysconf(_SC_PAGESIZE), n = 0, at = 0;
   uint8_t *a = page(size), *b = page(size);
   CHECK(a && b);
-  /* From 1024 on, copies and fills take another path. */
-  for (n = 0; n <= 4078; n += n == 300 ? 205 : n == 520 ? 496 : n == 1032 ? 3038 : 1)
+#ifdef AVX2
+  if (!__builtin_cpu_supports("avx2")) return puts("no AVX2"), 0;
+#endif
+  /* From 1024 or 1536 on, copies and fills take another path. */
+  for (n = 0; n <= 4078; n += n == 300 ? 205 : n == 520 ? 496 : n == 1032 ? 496 : n == 1540 ? 2530 : 1)
     for (size_t k = 0; k < 18; k++) {
       /* Up to 8 bytes from the start of the page, or from its end. */
       at = k < 9 ? k : size - n - (k - 9);
@@ -45,6 +57,7 @@ int main(void) {
         if (i + 3 < n) d[i + 3] = s[i + 3];
       }
 
+#ifndef AVX2
       /* A line end at each place, a second one later, and halves of one before it.
          A half also stands right after the end, where it must not be seen. */
       CHECK(find_crlf(d, n) == SIZE_MAX);
@@ -76,6 +89,7 @@ int main(void) {
       if (n > 2) CHECK(insert_byte(d, n, n - 2, n - 1, 1) == SIZE_MAX && insert_byte(d, n, 1, SIZE_MAX, 1) == SIZE_MAX);
       CHECK(!memcmp(d, s, n));
       for (size_t i = 0; i < size; i++) CHECK((i >= at && i < at + n) || a[i] == 0xee);
+#endif
 
       memset(a, 0xee, size);
       fill_bytes(d, n, (uint8_t)(n + k));
