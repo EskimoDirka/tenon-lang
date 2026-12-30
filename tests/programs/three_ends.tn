@@ -1,0 +1,71 @@
+block three_ends
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = o: &mut [u64; 3]
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  give o[0] <= o[1] && o[1] <= o[2] && o[2] <= n
+  give forall k in 0..o[0]: b[k] >= 48 && b[k] <= 57
+  give o[0] < n => !(b[o[0]] >= 48 && b[o[0]] <= 57)
+  give forall k in o[0]..o[1]: b[k] == 32 || b[k] == 9
+  give o[1] < n => !(b[o[1]] == 32 || b[o[1]] == 9)
+  give forall k in o[1]..o[2]: b[k] >= 48 && b[k] <= 57
+  give o[2] < n => !(b[o[2]] >= 48 && b[o[2]] <= 57)
+  give r == (if o[2] == n then o[2] - o[1] else 0)
+{
+  xor eax, eax
+loop @digit
+  inv rax <= n
+  inv forall k in 0..rax: b[k] >= 48 && b[k] <= 57
+  dec n - rax
+  cmp rax, rsi
+  jae @digits
+  movzx ecx, byte [rdi + rax]
+  sub rcx, 48
+  cmp rcx, 9
+  ja @digits
+  add rax, 1
+  jmp @digit
+@digits:
+  mov qword [rdx], rax
+loop @space
+  inv rax <= n
+  inv o[0] <= rax
+  inv forall k in o[0]..rax: b[k] == 32 || b[k] == 9
+  dec n - rax
+  cmp rax, rsi
+  jae @spaces
+  movzx ecx, byte [rdi + rax]
+  cmp rcx, 32
+  je @more
+  cmp rcx, 9
+  jne @spaces
+@more:
+  add rax, 1
+  jmp @space
+@spaces:
+  mov qword [rdx + 8], rax
+loop @again
+  inv rax <= n
+  inv o[1] <= rax
+  inv forall k in o[1]..rax: b[k] >= 48 && b[k] <= 57
+  dec n - rax
+  cmp rax, rsi
+  jae @end
+  movzx ecx, byte [rdi + rax]
+  sub rcx, 48
+  cmp rcx, 9
+  ja @end
+  add rax, 1
+  jmp @again
+@end:
+  mov qword [rdx + 16], rax
+  cmp rax, rsi
+  jne @no
+  sub rax, qword [rdx + 8]
+  ret
+@no:
+  xor eax, eax
+  ret
+}
