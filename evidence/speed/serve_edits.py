@@ -28,7 +28,7 @@ def times(program, whole, block, name, count):
         for what, text in [("first", block), ("again", block), *edits(block, count, 7)]:
             file.write_text(whole.replace(block, text))
             start = time.monotonic()
-            report = json.loads(subprocess.run([program, "check", file, name, "--stats"], env=env, capture_output=True).stdout)
+            report = json.loads(subprocess.run([program, "check", file, name, "--stats"], env=env, stdout=subprocess.PIPE).stdout)
             took, stats = time.monotonic() - start, report.pop("stats", {"queries": 0, "remembered": 0})
             yield what, stats["queries"] - stats["remembered"], took, report
         subprocess.run([program, "serve", "--stop"], env=env, capture_output=True)

@@ -1,0 +1,168 @@
+diff --git a/src/check.rs b/src/check.rs
+index 872473d..3eefc79 100644
+--- a/src/check.rs
++++ b/src/check.rs
+@@ -142,14 +142,19 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
+             }
+         }
+     }
++    crate::solve::phase(0);
+     let hard = sv.hard;
++    crate::solve::phase(1);
+     let (mut r, ran) = verdict(b, all, &i, sv);
++    crate::solve::phase(2);
+     let hard = sv.hard > hard;
+     if r.level != Level::None && !matches!(r.contract, Some("vacuous" | "undefined")) {
+         run_tests(b, all, &i, o, ran, &mut r);
+     }
+     if !r.problems.is_empty() {
++        crate::solve::phase(3);
+         let fixes = repairs(b, all, &r, &i, hard, sv);
++        crate::solve::phase(4);
+         if let Some(p) = r.problems.iter_mut().find(|p| p.d.code.starts_with("E-")) {
+             p.repairs = fixes;
+         }
+@@ -224,7 +229,8 @@ fn run_tests(b: &Block, all: &[Block], i: &Inputs, o: &Opts, ran: Vec<Run>, r: &
+     // A run that also kept every `inv` and `dec` line counts. Any other is made again without them.
+     let good = |r: &Run| matches!(r, Some(Ok(d)) if !d.skipped);
+     let rest: Vec<Input> = i.all.iter().zip(&ran).filter(|x| !good(x.1)).map(|x| x.0.clone()).collect();
+-    let mut again = runs(b, &flow, &rest, false).into_iter();
++    // In turn, since the first that fails ends this, and so do a few endless ones.
++    let mut again = rest.chunks(RUN_CHUNK).flat_map(|c| run_chunk(b, &flow, c, false));
+     for (x, ran) in i.all.iter().zip(ran) {
+         let r = if good(&ran) { ran } else { again.next().unwrap() };
+         match r {
+@@ -599,6 +605,22 @@ fn runs(b: &Block, flow: &Flow, inputs: &[Input], proofs: bool) -> Vec<Run> {
+     let one = |k: usize| run_chunk(b, flow, pieces[k], proofs).collect::<Vec<Run>>();
+     in_parallel(pieces.len(), one).into_iter().flatten().collect()
+ }
++/// Do all runs end like this? The first that does not ends the work.
++fn all_runs(b: &Block, flow: &Flow, inputs: &[Input], good: impl Fn(&Run) -> bool + Sync) -> bool {
++    let pieces: Vec<&[Input]> = inputs.chunks(RUN_CHUNK).collect();
++    let bad = AtomicBool::new(false);
++    in_parallel(pieces.len(), |k| {
++        for r in run_chunk(b, flow, pieces[k], true) {
++            if !good(&r) {
++                bad.store(true, Ordering::Relaxed);
++            }
++            if bad.load(Ordering::Relaxed) {
++                return;
++            }
++        }
++    });
++    !bad.into_inner()
++}
+ /// The claims that runs show to be false, each with the smallest input that does. A run stops at the first.
+ fn broken(inputs: &[Input], runs: &[Run]) -> Vec<(Input, Fail)> {
+     let mut out: Vec<(Input, Fail)> = vec![];
+@@ -893,6 +915,27 @@ fn passes(b: &Block, all: &[Block], only: Option<(&Report, u64)>, sv: &mut Solve
+     if done.contains(&Err(true)) && !done.contains(&Err(false)) { None } else { Some(ok) }
+ }
+ 
++const SHARES: usize = 4;
++fn passes_share(b: &Block, all: &[Block], r: &Report, steps: u64, share: usize, sv: &mut Solver) -> Option<bool> {
++    let Ok(flow) = flow_of(b, all) else { return Some(false) };
++    sv.again = false;
++    sv.most = steps;
++    let e = symex::entry(b);
++    let Ok(obs) = symex::run(b, &flow, &e) else { return Some(false) };
++    let was = |o: &&Ob| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line));
++    let mut open = false;
++    for o in obs.iter().filter(was).skip(share).step_by(SHARES) {
++        if let Some(p) = discharge(b, &flow, &e, &[], o, sv, &mut false) {
++            if p.d.code != "E-UNKNOWN" {
++                return Some(false);
++            }
++            open = true;
++            break;
++        }
++    }
++    sv.stop();
++    if open { None } else { Some(true) }
++}
+ type Edit = (usize, String, String);
+ 
+ /// Single small body changes: another jump condition, or `<` for `<=` in an `inv`.
+@@ -953,18 +996,39 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, hard: bool, sv
+             return false;
+         }
+         // Only the small inputs must finish. A longer loop can hit the step limit.
+-        runs(b, &f, &inputs.small, true).iter().all(|r| matches!(r, Some(Ok(_))))
+-            && runs(b, &f, &inputs.all, true).iter().all(|r| !matches!(r, Some(Err(_))))
++        all_runs(b, &f, &inputs.small, |r| matches!(r, Some(Ok(_)))) && all_runs(b, &f, &inputs.all, |r| !matches!(r, Some(Err(_))))
+     });
+     // The first few that run well, and of those, the ones that mend what was wrong.
+     let some = |n: usize, from: &mut dyn Iterator<Item = (Vec<Edit>, Block)>, sv: &mut Solver| -> (usize, Vec<(Vec<Edit>, Block)>) {
+         let c: Vec<_> = from.filter(|x| runs_well(&x.1)).take(n).collect();
+-        let solvers = informed(c.len(), sv);
++        let solvers = informed(c.len() * SHARES, sv);
+         // A small budget is enough to see that most edits do not help.
+-        let mut mends = in_parallel(c.len(), |k| passes(&c[k].1, all, Some((r, MEND)), &mut solvers[k].lock().unwrap()));
+-        solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), true));
++        crate::solve::phase(31);
++        let halts: Vec<Arc<AtomicBool>> = c.iter().map(|_| Default::default()).collect();
++        let done = in_parallel(c.len() * SHARES, |j| {
++            let (share, k) = (j / c.len(), j % c.len());
++            if halts[k].load(Ordering::Relaxed) {
++                return Some(false);
++            }
++            let mut sv = solvers[j].lock().unwrap();
++            sv.halt = Some(halts[k].clone());
++            let v = passes_share(&c[k].1, all, r, MEND, share, &mut sv);
++            if v == Some(false) {
++                halts[k].store(true, Ordering::Relaxed);
++            }
++            sv.halt = None;
++            v
++        });
++        let mut mends: Vec<Option<bool>> = (0..c.len()).map(|k| {
++            let d: Vec<_> = (0..SHARES).map(|s| done[s * c.len() + k]).collect();
++            if d.contains(&Some(false)) { Some(false) } else if d.contains(&None) { None } else { Some(true) }
++        }).collect();
++        for (j, x) in solvers.into_iter().enumerate() {
++            sv.learn(x.into_inner().unwrap(), mends[j % c.len()] != Some(false));
++        }
+         // If none does, the first that was left open gets the whole one, unless that was too little for the block itself.
+         if let (false, false, Some(k)) = (hard, mends.contains(&Some(true)), mends.iter().position(|m| m.is_none())) {
++            crate::solve::phase(32);
+             mends[k] = passes(&c[k].1, all, Some((r, RLIMIT)), sv);
+         }
+         (c.len(), c.into_iter().zip(mends).filter(|x| x.1 == Some(true)).map(|x| x.0).collect())
+@@ -972,6 +1036,7 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, hard: bool, sv
+     let ones = edits(b);
+     let dry = sv.dry;
+     let (used, good) = some(TRIES, &mut ones.iter().map(|(e, n)| (vec![e.clone()], n.clone())), sv);
++    crate::solve::phase(33);
+     let fixes: Vec<Vec<Edit>> = good.into_iter().filter(|x| passes(&x.1, all, None, sv) == Some(true)).map(|x| x.0).collect();
+     if !fixes.is_empty() {
+         return fixes;
+@@ -984,6 +1049,7 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, hard: bool, sv
+         let later = edits(n).into_iter().filter(|(e2, _)| e2.0 > e1.0);
+         later.map(|(e2, m)| (vec![e1.clone(), e2], m))
+     });
++    crate::solve::phase(34);
+     // Only the first pair that passes is reported, so the later ones are not tried once it is found.
+     // The groups have the same size on every machine, and so the report is the same.
+     let mut left = TRIES - used;
+diff --git a/src/solve.rs b/src/solve.rs
+index b016f00..f26b5e1 100644
+--- a/src/solve.rs
++++ b/src/solve.rs
+@@ -312,6 +312,8 @@ impl Solver {
+             }
+         }
+         self.time += t.elapsed();
++        { let ph = PHASE.load(Ordering::Relaxed); let vv = match &v { Verdict::Proved => "P", Verdict::Refuted(_) => "R", _ => "U" };
++          eprintln!("Q {} {} {:.1} {} {} {}", ph, vv, t.elapsed().as_secs_f64()*1000., steps, key.0.len(), since()); }
+         if let Some(w) = whole.filter(|_| v == Verdict::Proved) {
+             self.seen.insert(w, Verdict::Proved);
+         }
+@@ -1265,3 +1267,8 @@ pub fn smt(asserts: &[T], show: &[T], steps: u64) -> (String, Vec<String>) {
+     }
+     (s + "(check-sat)\n", shown)
+ }
++
++pub static PHASE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++pub fn since() -> u128 { T0.get_or_init(Instant::now).elapsed().as_millis() }
++pub fn phase(n: usize) { PHASE.store(n, Ordering::Relaxed); eprintln!("PH {n} {}", since()); }

@@ -1262,3 +1262,14 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Would it have been sound?** Nothing spoke against it. 307 questions gave the same answer, values and number of steps in a new process and, three times, after others in a shared one. That is tested, not proven.
 - **Choice:** neither. (a) puts a filter for text written by others into trusted code, at the place where the reviewer once planted a false proof (D81). Soundness comes first, and 3 more edits in 180 are not worth that.
 - **When to look again:** if everyday blocks ask hundreds of short questions. The rest of the time is the solver at work on hard questions, so fewer or easier questions are what is left.
+
+## D126. The search for repairs stays as it is, and the work on 1 s per edit ends here
+
+- **Question:** what do the ordinary edits have in common that take over 1 s with `tenon serve`, and can they ask less?
+- **Measured** ([figures](evidence/speed/README.md#where-slow-ordinary-edits-spend-their-time-d126)): 34 of 180 edits took over 1 s in this run. For 21 of them the verdict was there within 1 s; the rest went into looking for repairs, and running tests again for them. The other 13 wait for the verdict itself: many questions about `hex_decode`, or one question of 1 to 3 s.
+- **Tried (a):** a trial repair's claims shared by four parts, where the first false one ends it, and test runs that stop at the first failure. All reports stayed the same. 147 instead of 146 edits took less than 1 s, which is noise. The patch is [here](evidence/speed/repairs-shared.patch).
+- **Tried (b):** as (a), with 6 instead of 12 repairs tried and 1 instead of 3 million steps for each question. 152 edits, but 3 of the 64 refusals that name a repair lost it.
+- **The most there is to gain:** without any search for repairs it would be 165 of 180.
+- **Choice:** neither. (a) is new trusted code for no visible gain. (b) takes help away from agents, and their success comes before speed. Leaving repairs out unless asked would do the same.
+- **What this means:** 81 % of ordinary edits are answered in 1 s, and the usual one in 0.2 s. The rest needs a faster solver or other questions for single hard claims, each a project of its own. Look again when a real program shows an edit that agents wait for often.
+- **Next, recommended:** a first real component of many blocks, such as an HTTP/1.1 request parser, built from `find_crlf`, `parse_u64` and an allocator, called from C and measured against Rust's `httparse`. Everything so far is single routines. This would test calls, contracts between blocks and edits in a larger file, and show which gaps matter. It needs no new instruction that we know of.

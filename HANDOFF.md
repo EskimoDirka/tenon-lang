@@ -1,7 +1,7 @@
 # Tenon development handoff
 
 Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision about speed is D125.
+decision about speed is D126.
 
 ## Where development stands
 
@@ -66,9 +66,13 @@ comparing repairs with a small budget: refusals of 32 to 170 s now take
 
 D125 tried one solver process for many questions of `tenon serve` and left
 it out: 149 instead of 146 of 180 ordinary edits under 1 s is too little for
-new trusted code. The cheap overheads are used up. Next, for the goal of 1 s
-per edit, take the ordinary edits that still take longer and look for fewer
-or easier questions. Start with `evidence/speed/serve_edits.py`.
+new trusted code. D126 then looked at the ordinary edits that take longer.
+Two thirds have their verdict within 1 s and spend the rest on repairs, and
+looking for fewer repairs loses some. The work on 1 s per edit ends here.
+
+Next, recommended in D126 and not started: a first real component of many
+blocks, such as an HTTP/1.1 request parser, called from C and measured
+against Rust's `httparse`.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
