@@ -1248,7 +1248,17 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Not done:**
   - Terms that are used once written where they are used: a third to a half less text, and 20 to 25 % less time for the two AVX2 searches. No gain elsewhere, and 6.7 s is as far from 1 s as 8.9. It would change the text of every question, so the margins of all hard proofs.
   - Solver state kept between questions (`push`, `pop`): answers would depend on the questions before, and remembered answers (D81) rely on that not being so.
-  - One solver process for many questions of `tenon serve`: first checks of the AVX2 copy and fill 1.8 s instead of 3.9. It needs a trusted check of each question's text (D81). The next thing to try for the 1 s goal.
+  - One solver process for many questions of `tenon serve`: first checks of the AVX2 copy and fill 1.8 s instead of 3.9. It needs a trusted check of each question's text (D81). Tried in D125.
 - **Result** (tested, one run each): 170 to 33 s, 32 to 2 s, 90 to 53 s for the three above, without a server, and 122 to 66 s for a search with a wrong jump. Right programs ask the same questions as before and take the same time.
 - **Same answers** (tested): on 91 blocks as they are and 293 edits of them, no verdict, message or repair differs from before. In 7 the example is another one. `insert_byte` and `reverse_bytes` are proved with four other solver seeds. Tests: `false_elsewhere_settles_the_claim`, `a_small_budget_shares_only_proofs`, `an_easy_block_gets_a_costly_repair`.
 - **What is lost:** a repair that needs more than the small budget, in a hard block or beside another edit left open. None was seen.
+
+## D125. Each question to `tenon serve` keeps a solver process of its own
+
+- **Question:** D124 named one process for many questions as the next step towards 1 s per edit. A process costs 8 ms, a fresh start inside one 1.7 ms.
+- **Tried (a):** a process goes on to the next question only if the text has exactly the form that `solve::smt` writes, one command a line, and the answer was clear. The patch is [here](evidence/speed/one-process.patch), about 60 lines.
+- **Tried (b):** a process for each question as now, but the next one started ahead of time. No gain, and an unchanged block took up to 0.4 s longer.
+- **Measured** ([figures](evidence/speed/README.md#one-solver-process-for-many-questions-d125)): with (a), 169 instead of 162 of 220 edits took less than 1 s. In ordinary programs it was 149 instead of 146 of 180, and the median edit took 6 % less time. The routines that copy and fill gain most, up to half, but they are finished.
+- **Would it have been sound?** Nothing spoke against it. 307 questions gave the same answer, values and number of steps in a new process and, three times, after others in a shared one. That is tested, not proven.
+- **Choice:** neither. (a) puts a filter for text written by others into trusted code, at the place where the reviewer once planted a false proof (D81). Soundness comes first, and 3 more edits in 180 are not worth that.
+- **When to look again:** if everyday blocks ask hundreds of short questions. The rest of the time is the solver at work on hard questions, so fewer or easier questions are what is left.

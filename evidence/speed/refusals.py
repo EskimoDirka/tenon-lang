@@ -74,4 +74,5 @@ def main(old, new, count, seed, *words):
     print(kinds, f"{total[0]:.0f} s, {total[1]:.0f} s")
 
 
-main(*sys.argv[1:])
+if __name__ == "__main__":
+    main(*sys.argv[1:])

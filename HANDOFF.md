@@ -1,7 +1,7 @@
 # Tenon development handoff
 
 Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision about speed is D124.
+decision about speed is D125.
 
 ## Where development stands
 
@@ -64,11 +64,11 @@ What helped most was not asking again about claims already shown false, and
 comparing repairs with a small budget: refusals of 32 to 170 s now take
 2 to 66 s. Compare two builds with `evidence/speed/refusals.py`.
 
-Next, for the goal of 1 s per edit: let `tenon serve` answer many questions
-with one solver process. That halves the first check of the AVX2 copy and
-fill. It needs a strict, trusted check of each question's text first, because
-the first version of the server let one question plant an answer for the
-next (D81). Send such a change to the reviewer early.
+D125 tried one solver process for many questions of `tenon serve` and left
+it out: 149 instead of 146 of 180 ordinary edits under 1 s is too little for
+new trusted code. The cheap overheads are used up. Next, for the goal of 1 s
+per edit, take the ordinary edits that still take longer and look for fewer
+or easier questions. Start with `evidence/speed/serve_edits.py`.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
