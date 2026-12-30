@@ -347,3 +347,34 @@ after removing only the top-level `stats` field. All 18 comparisons matched.
 The D113 binary was built from the code in PR #16. These timings cover
 `check` with Z3 alone. A separate `build` with Z3 and Bitwuzla 0.11.1
 verified all four AVX2 library blocks at L2.
+
+## Four positions per question after a bit scan
+
+**Tested** on a Ryzen 5 7600X. Same six inputs and timing procedure as D114
+above, including a fresh process per check and Z3 5.5.0. Build the baseline
+from `8943c10` and the candidate from D115, both with
+`cargo build --release --locked`. For each row run D115 then D114. Repeat
+the table in reverse version order, then in the original order. Times include
+launch and output. All 18 JSON comparisons matched after removing `stats`.
+
+| Check | D114 seconds | D115 seconds | Median reduction |
+|---|---|---|---|
+| Missing offset | 7.020, 6.563, 6.612 | 3.522, 3.243, 3.476 | 47.4% |
+| find_byte_avx2 | 7.919, 6.922, 7.118 | 3.858, 3.487, 3.346 | 51.0% |
+| find_difference_avx2 | 7.378, 7.036, 7.508 | 4.094, 3.629, 3.946 | 46.5% |
+| find_byte | 2.833, 2.694, 2.806 | 2.383, 2.373, 2.439 | 15.1% |
+| find_difference | 2.492, 2.530, 2.551 | 1.973, 2.004, 2.044 | 20.8% |
+| find_crlf | 0.952, 0.916, 0.970 | 0.831, 0.850, 0.909 | 10.7% |
+
+For the missing offset, the checker asked 702 questions instead of 1,043.
+The slowest path's claim about preceding bytes went from 129 questions to
+33 in profiling, including one for positions outside the load. The bound
+on the result took one question instead of 64. Separate instrumented trials
+using groups of 8 or 16 were slower. Those trials also grouped checks without
+a bit scan, so their timings are excluded from the table.
+
+The fallback test in `tests/vectors.rs` uses 19 positions. A complete set of
+load facts takes six questions. If byte 17 needs a quantified fact, it takes
+ten. This tests the extra work when a group fails on the last three positions.
+A separate build of `programs/bytes_avx2.tn` proved all four blocks at L2
+with Z3 and Bitwuzla 0.11.1.
