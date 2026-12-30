@@ -797,3 +797,46 @@ impl Machine {
         Ok(())
     }
 }
+
+/// Try a longer mutable byte buffer with the other arguments of a failing run.
+/// Rebuild every region (several can share a length) and recheck the header.
+pub(crate) fn wide_store(b: &Block, failed: &Input, size: u64) -> Option<Input> {
+    b.avx2?;
+    let rs = regions(b);
+    let len = rs.iter().find_map(|r| match &r.len {
+        Len::Name(n) if r.mutable && r.elem == 1 => Some(n),
+        _ => None,
+    })?;
+    let width = b.ins.iter().find(|x| x.name == *len)?.ty.number()?;
+    if low(size, width) != size {
+        return None;
+    }
+    let mut ints = failed.ints.clone();
+    ints.iter_mut().find(|(n, _)| n == len)?.1 = size;
+    // Cap total memory before allocation. A copy needs two 2 KiB buffers.
+    let bytes = rs.iter().try_fold(0usize, |sum, r| sum.checked_add(byte_len(r, &ints)?))?;
+    if bytes > 4096 {
+        return None;
+    }
+    let mem = fill(&rs, &ints, &mut Rng(1), 1)?;
+    let i = Input { ints, mem };
+    allowed(b, &rs, &i)?;
+    Some(i)
+}
+
+#[test]
+fn wide_store_respects_the_header() {
+    let source = include_str!("../programs/bytes_avx2.tn");
+    let copy = |src: &str| parse(src).unwrap().into_iter().find(|b| b.name == "copy_bytes_avx2").unwrap();
+    let b = copy(source);
+    let small = Input { ints: vec![("n".into(), 1)], mem: vec![vec![0], vec![1]] };
+    let long = wide_store(&b, &small, 2048).unwrap();
+    assert_eq!(long.mem.iter().map(Vec::len).collect::<Vec<_>>(), [2048, 2048]);
+    assert_ne!(long.mem[0], long.mem[1]);
+    assert!(wide_store(&b, &small, 2049).is_none());
+    let narrow = copy(&source.replace("rdx = n: u64", "dl = n: u8"));
+    assert!(wide_store(&narrow, &small, 257).is_none());
+    let bounded = copy(&source.replace("  give forall i in 0..n: dst[i] == src[i]", "  need n <= 256\n  give forall i in 0..n: dst[i] == src[i]"));
+    assert!(wide_store(&bounded, &small, 256).is_some());
+    assert!(wide_store(&bounded, &small, 257).is_none());
+}

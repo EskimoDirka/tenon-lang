@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #17 merged
-D114 at `93ad17b`. D115 builds on that revision.
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #18 merged
+D115 at `5718a62`. D116 builds on that revision.
 
 ## Where development stands
 
@@ -26,10 +26,14 @@ show a median of 3.48 s to reject the missing offset on one Ryzen, down from
 6.61 s on D114. Run the opt-in regression with
 `cargo test --locked --test broken_library missing_avx2_hit_offset -- --ignored`.
 
-Next, measure more faulty loops from the AVX2 library. The original slow
-inputs in D112 were not saved. Preserve each new input, compare reports
-excluding stats, and track extra questions when grouped proofs fail.
-`tests/vectors.rs` covers partial groups and the quantified fallback.
+D116 tries longer buffers after a failed AVX2 store. The [five new faults](evidence/speed/README.md#longer-buffers-for-faulty-stores)
+include a duplicated store and a wrong register, now rejected in 1.48 and
+3.41 seconds with concrete invariant failures. Run the opt-in test
+`cargo test --locked --test broken_library wide_store_counterexamples -- --ignored`.
+
+Next, profile `wrong-mask` in `find_difference_avx2` (about 13 seconds,
+2303 questions). Separate proof time from repair screening and compare
+reports with the D116 reproduction script. Keep the full proof fallback.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.

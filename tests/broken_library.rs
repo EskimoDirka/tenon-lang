@@ -93,3 +93,31 @@ fn missing_avx2_hit_offset() {
     let hit = input.mem[0].iter().position(|b| *b == want).unwrap();
     assert!(hit % 128 >= 64, "first hit at {hit}");
 }
+
+/// Short runs already fail at return. Taking the loop twice exposes the
+/// broken invariant, and a jump that hides it on short runs alone cannot fix it.
+#[test]
+#[ignore = "slow AVX2 rejection benchmark"]
+fn wide_store_counterexamples() {
+    for (name, from, to) in [
+        ("copy_bytes_avx2", "vmovdqu ymmword [rdi + rcx + 64], ymm2", "vmovdqu ymmword [rdi + rcx + 64], ymm1"),
+        ("fill_bytes_avx2", "vmovdqu ymmword [rdi + rcx + 64], ymm0", "vmovdqu ymmword [rdi + rcx + 32], ymm0"),
+    ] {
+        let good = block(name);
+        assert_eq!(good.matches(from).count(), 1);
+        let bad = good.replace(from, to);
+        let c = check(&bad);
+        let problems = &c.reports[0].problems;
+        assert!(!c.ok && problems.len() == 2, "{}", c.json);
+        assert_eq!((problems[0].d.code, problems[1].d.code), ("E-INV", "E-GIVE"));
+        assert!(c.json.to_string().contains("\"kind\":\"run\",\"in\":{\"n\":257"));
+        let [fix] = problems[0].repairs.as_slice() else { panic!("{}", c.json) };
+        assert_eq!(fix.len(), 2);
+        let mut lines: Vec<_> = bad.lines().map(String::from).collect();
+        for (line, old, new) in fix {
+            assert_eq!(lines[line - 1].trim(), old);
+            lines[line - 1] = format!("  {new}");
+        }
+        assert!(check(&(lines.join("\n") + "\n")).ok);
+    }
+}
