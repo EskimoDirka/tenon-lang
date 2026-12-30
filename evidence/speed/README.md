@@ -710,3 +710,96 @@ On the unchanged checker, `grouped_vector_proofs_cover_every_lane`,
 `E-GIVE` at line 11. A separate release build of `programs/bytes_avx2.tn`
 verified all four routines at L2 with Z3 5.5.0 and Bitwuzla 0.11.1.
 The temporary trace and trimmed binaries ran Z3 only.
+
+## Reusing variables in grouped prefix proofs
+
+D121 compares D120 (`1b00216`) with `9a51798` on a Ryzen 5 7600X,
+Rust 1.100.1, pinned Z3 5.5.0, default seed. The two searches and
+the missing-offset fault each exercise three prefix proofs. The short
+path has eight groups of four. Each wide path has 32 groups of four.
+
+### Reproduction
+
+Run from the repository root. Use two available logical CPUs. The
+instrumentation edits only temporary copies. Keep the solver requests
+local. The plain checks use separate binaries without instrumentation.
+
+```sh
+set -e
+work=$(mktemp -d)
+run() { nice -n 16 taskset -c 2,3 "$@"; }
+for rev in 1b00216 9a51798; do
+    mkdir "$work/$rev"
+    git archive "$rev" | tar -x -C "$work/$rev"
+    for mode in plain trace; do
+        if [ "$mode" = trace ]; then
+            python3 evidence/speed/prefix.py "$work/$rev/src/solve.rs"
+        fi
+        (cd "$work/$rev" && run cargo build --release --locked -j1)
+        cp "$work/$rev/target/release/tenon" "$work/$rev-$mode"
+    done
+done
+run python3 evidence/speed/compare_prefix.py "$work/1b00216-trace" "$work/9a51798-trace"
+run python3 evidence/speed/avx2_faults.py "$work/1b00216-plain" "$work/9a51798-plain" --scan
+run python3 evidence/speed/avx2_faults.py "$work/9a51798-plain" "$work/1b00216-plain" --scan
+```
+
+The trace copies the bytes at the write to the solver, including the
+echo marker. The comparison keys groups by run length, scanned half and
+group index because proofs can interleave. It checks the bit fact count,
+one successful query per group, the complete bytes without normalization,
+total query counts and reports excluding statistics. Selection starts
+before instantiating the four goals and ends before calling
+`proved_by_all`. Setup is timed once per prefix and precedes selection.
+Neither timer includes writing trace files.
+
+### Plain check times
+
+Seconds in paired order, D120 first in odd rounds. The last three rounds
+overlapped other work including local validation on a separate CPU and
+unrelated Rust builds. Keep them separate given the large swings in load.
+
+| Control | Rounds | D120 | D121 | Queries |
+|---|---|---|---|---:|
+| find_byte_avx2 | 1–3 | 8.328, 7.678, 7.200 | 7.891, 11.560, 7.208 | 864 |
+| find_difference_avx2 | 1–3 | 8.219, 7.572, 7.794 | 7.694, 7.604, 7.056 | 880 |
+| missing-offset | 1–3 | 7.159, 5.367, 5.314 | 8.872, 5.409, 5.457 | 702 |
+| find_byte_avx2 | 4–6 | 18.668, 19.622, 8.201 | 9.822, 7.819, 13.473 | 864 |
+| find_difference_avx2 | 4–6 | 21.902, 8.562, 8.228 | 23.951, 7.891, 7.934 | 880 |
+| missing-offset | 4–6 | 15.168, 6.275, 8.707 | 13.469, 8.842, 7.239 | 702 |
+
+All 18 pairs matched after removing statistics. D121 finished sooner in
+three byte searches, four comparisons and two fault checks. In the first
+three rounds median seconds went from 7.678 to 7.891, 7.794 to 7.604
+and 5.367 to 5.457 respectively. These timings do not establish a general
+wall time improvement.
+
+### Selection by prefix
+
+One complete traced pair per control, with a separate single-job test
+build running on another CPU. Milliseconds summed over all groups of
+each prefix. D120 setup rounds to zero. The last column includes setup.
+
+| Control | Bytes | Mask start | D120 | D121 setup | D121 total |
+|---|---:|---:|---:|---:|---:|
+| find_byte_avx2 | 32 | 0 | 2.049 | 0.061 | 0.406 |
+| find_byte_avx2 | 128 | 0 | 126.676 | 2.685 | 5.605 |
+| find_byte_avx2 | 128 | 64 | 176.684 | 1.997 | 4.551 |
+| find_difference_avx2 | 32 | 0 | 2.724 | 0.601 | 1.195 |
+| find_difference_avx2 | 128 | 0 | 229.596 | 3.199 | 7.178 |
+| find_difference_avx2 | 128 | 64 | 231.642 | 2.261 | 5.894 |
+| missing-offset | 32 | 0 | 1.579 | 0.059 | 0.394 |
+| missing-offset | 128 | 0 | 124.138 | 1.856 | 4.515 |
+| missing-offset | 128 | 64 | 120.500 | 1.987 | 4.823 |
+
+All 216 paired requests matched byte for byte, including the 24 groups
+on the short paths. Every group succeeded on its first query. Even eight
+groups amortized setup here. The test covers these inputs only. The sets
+retain variables for the duration of one prefix and may cost more for a
+prefix that fails early. Peak memory was not measured.
+
+The release build of `programs/bytes_avx2.tn` separately verified all four
+blocks at L2 with Z3 5.5.0 and Bitwuzla 0.11.1. The focused tests include
+`grouped_vector_proofs_find_nested_loads_across_groups`, the existing
+partial group and quantified fallback cases, and the opt-in
+`missing_avx2_hit_offset` regression.

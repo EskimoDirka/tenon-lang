@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #22 merged
-D119 at `9ad696c`. D120 records measurements on that revision.
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #23 merged
+D120 at `1b00216`. D121 reuses bit fact variables within a prefix.
 
 ## Where development stands
 
@@ -52,11 +52,15 @@ D120 [times individual groups](evidence/speed/README.md#timing-four-positions-af
 Z3 dominates within and after the mask. Before the mask, matching loads
 to bit facts took about 13 ms per group for the comparison, twice the wait.
 
-Next, test computing the variables mentioned by each vector bit fact once
-per prefix proof. Reuse them across groups in `prove_lanes`, preserving
-fact order. Compare the actual SMT input per group against D120 as well
-as selection and end-to-end times on both searches and the missing offset.
-Include the 32-byte path to check whether setup costs outweigh savings.
+D121 [compares grouped SMT input](evidence/speed/README.md#reusing-variables-in-grouped-prefix-proofs).
+All 216 requests matched D120. Selection improved on all nine prefixes,
+including setup. End-to-end results varied with load.
+
+Next, measure solver wait and query construction separately on D121 for
+both searches and the missing offset. Include 32-byte groups. Check how
+much of the repeated SMT text comes from shared subterms across adjacent
+groups before changing serialization or solver state. Keep D120's facts
+and independent query resets as the control.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
