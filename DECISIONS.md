@@ -1222,3 +1222,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
   `test_event_disagrees_with_current_association` cover both sources.
   GitHub returned empty association lists on closed PR 24. The helper rejects
   these records. A matching open PR after rollout remains to be tested.
+
+## D123. The online judge is always `main`
+
+- **Why:** `trust.yml` took the judge from the branch that the pull request aims at. Whoever may push could aim one at a planted branch whose scripts accept everything. By GitHub's documentation, aiming it at `main` afterwards starts no new run, and the green check stays on the commit. Found by the reviewer of D122. We replayed the job, and did not try it on GitHub. The merge helper of D122 refuses such a merge, an ordinary one does not.
+- **Options:** (a) run only for pull requests to `main`; (b) run again when the aim changes (`edited`); (c) always judge with `main`, and fail for any other aim. (c): with (a) no `trust` would be reported, and the tests of the other branch would stay green after the change of aim. (b) repeats all checks for each new title or text, and has a moment in which the old results still count. The merge helper would also refuse the second set of checks.
+- **After a change of aim** the check stays red, also when it is run again, since that repeats the old event. A new commit is needed, and then all seven checks run against `main`.
+- **A step fails, not an `if` on the job:** GitHub counts a skipped job as passed.
+- **Tested:** `tests/trust-job.py` plays the steps of the workflow as they stand for ten events. The version of D122 gets three of them wrong, the one before five. Not tested: GitHub itself, until the first pull request after this one.
+- **Not closed:** another workflow with a job of the same name. See GAPS.md.

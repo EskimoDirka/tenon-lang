@@ -39,6 +39,7 @@ jobs:
       - run: cargo build --locked --release
       - run: tests/check-trust.sh target/release/tenon
       - run: python3 -I tests/verified-merge.py
+      - run: python3 -I tests/trust-job.py
   # A job of its own, because the tests need no review and could replace the program that proves.
   programs:
     runs-on: ubuntu-latest

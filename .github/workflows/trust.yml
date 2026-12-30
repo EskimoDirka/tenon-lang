@@ -1,6 +1,6 @@
-# Judges a change with the files of the branch it wants to change (DECISIONS D51).
-# `pull_request_target` takes this workflow from there too. Nothing that the pull
-# request brings is run here: it is only read, with git.
+# Judges a change with the files of `main` (DECISIONS D51, D123). GitHub takes this
+# workflow from there too, whatever branch the pull request aims at. Nothing that the
+# pull request brings is run here: it is only read, with git.
 name: trust
 run-name: >-
   ${{ github.event.pull_request && format('Tenon PR {0} {1} {2}', github.event.number,
@@ -17,9 +17,17 @@ jobs:
     env:
       HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
+      # The verdict stays on the commit when the pull request is aimed at `main` later, without
+      # a new run. So it is red until a new commit comes, and all checks run again.
+      # Not an `if` of the job: a skipped job counts as passed.
+      - name: Only a pull request to main can pass
+        env:
+          AIM: ${{ github.event_name == 'push' && 'main' || github.event.pull_request.base.ref }}
+        run: test "$AIM" = main
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.ref }}
+          # Never a branch that the pull request names: that one could bring its own judge.
+          ref: ${{ github.event_name == 'push' && github.event.before || 'refs/heads/main' }}
           fetch-depth: 0
       - name: Verify the judge is the event's base revision
         if: github.event_name == 'pull_request_target'
