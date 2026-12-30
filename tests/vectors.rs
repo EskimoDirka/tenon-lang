@@ -466,10 +466,10 @@ fn a_wrong_byte_is_enough() {
     // All other places, the wrong byte with few facts and with all, and then the whole claim, for an example.
     assert_eq!(questions(Some(3), false), (false, 4));
     // A claim about more than was written fails before the 32 bytes are asked about.
-    assert_eq!(ask(None, false, false), (false, 5));
-    // Four bytes, the whole claim, and more.
+    assert_eq!(ask(None, false, false), (false, 2));
+    // Five to find the wrong byte, and more.
     let (proved, asked) = questions(Some(3), true);
-    assert!(!proved && asked > 6, "{asked}");
+    assert!(!proved && asked > 5, "{asked}");
 }
 
 /// What a loop forgets, looked at directly for the same reason.
@@ -573,4 +573,52 @@ fn grouped_vector_proofs_find_nested_loads_across_groups() {
     let mut sv = Solver::new().unwrap();
     assert_eq!(sv.prove(&facts, false, &goal, &bytes, &[]), Verdict::Proved);
     assert_eq!(sv.queries, 6, "no individual retry, including the last partial group");
+}
+
+/// A claim about all elements is split at the bytes just written. If it is false for the other places, it is
+/// false, so it is not asked again as a whole, and the values shown are those of that piece.
+#[test]
+fn false_elsewhere_settles_the_claim() {
+    let (a, t, n) = (arr_var(), var(64), var(64));
+    let seven = |m, i| eq(sel(m, i), bv(8, 7));
+    let below = |m| Formula { vars: vec![t], m: implies(ult(t, n), seven(m, t)), idx: vec![t] };
+    let written = |wrong: u64| (0..16).fold(a, |m, k| store(m, b64(k), bv(8, if k == wrong { 8 } else { 7 })));
+    let past = Fact::new(Formula { vars: vec![t], m: implies(conj(ule(b64(16), t), ult(t, n)), seven(a, t)), idx: vec![t] });
+    let ask = |facts: &[Fact], m| {
+        let mut sv = Solver::new().unwrap();
+        (sv.prove(facts, false, &below(m), &[], &[n]), sv.queries)
+    };
+    let all = [past.clone()];
+    assert_eq!(ask(&all, written(16)).0, Verdict::Proved);
+    // Nothing is known past the bytes written: few facts, then all.
+    let (v, asked) = ask(&[], written(16));
+    let Verdict::Refuted(at) = v else { panic!("{v:?}") };
+    assert!(at[0] > 16 && asked <= 2, "n = {at:?}, {asked} questions");
+    // One wrong byte, the first, one in the middle and the last.
+    for k in [0, 5, 15] {
+        let (v, asked) = ask(&all, written(k));
+        let Verdict::Refuted(at) = v else { panic!("{v:?}") };
+        assert!(at[0] > k, "n = {at:?}, byte {k}, {asked} questions");
+    }
+}
+
+/// Bytes moved by `rep movsb` and then loaded again. What is known about `d[i]` is a fact about `s[i + 8]`, which is
+/// tried for the claim as a whole, but not for a single byte that was loaded. So a byte that fails does not
+/// settle the claim. Found by the reviewer of D124, whose first version refused the right programs here.
+#[test]
+fn a_byte_that_fails_does_not_settle_the_claim() {
+    let program = |known: &str, end: &str| {
+        let head = "block t\n  in rdi = d: &mut [u8; n]\n  in rsi = s: &[u8; m]\n  in rdx = n: u64\n  in rcx = m: u64\n  clobber rcx, rsi, rdi, r8, xmm0, xmm1, flags\n  stack 0\n";
+        let need = format!("  need n >= 40\n  need n <= 1000\n  need m >= 8\n  need n <= m - 8\n  need forall i in {known}..m: s[i] == 7\n  give forall i in 0..n: d[i] == 7\n");
+        format!("{head}{need}{{\n  mov r8, rdi\n  add rsi, 8\n  mov rcx, rdx\n  rep movsb\n{end}  ret\n}}\n")
+    };
+    let load = "  movdqu xmm0, xmmword [r8]\n  movdqu xmm1, xmmword [r8 + 16]\n";
+    let store = "  movdqu xmm0, xmmword [r8 + 1]\n  movdqu xmm1, xmmword [r8 + 17]\n  movdqu xmmword [r8 + 2], xmm0\n";
+    for end in [load, store] {
+        let c = check_source(&program("0", end), &mut Solver::new().unwrap());
+        assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+        // The first byte that is copied may be another one.
+        let c = check_source(&program("9", end), &mut Solver::new().unwrap());
+        assert!(!c.ok && c.reports[0].problems.iter().any(|p| p.d.code == "E-GIVE"), "{}", c.json);
+    }
 }

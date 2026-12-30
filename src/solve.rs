@@ -23,6 +23,8 @@ const MOVES: usize = 32;
 pub const RLIMIT: u64 = 20_000_000;
 /// The budget of a first try with few facts.
 const SHORT: u64 = 2_000_000;
+/// The budget of each question while repairs are compared. Not `SHORT`, whose tries do not count as a budget that ran out.
+pub const MEND: u64 = 3_000_000;
 /// For a claim that has failed, but maybe only for want of the right elements. Simple loops need about 5 million.
 const SHIFTED: u64 = 10_000_000;
 /// Backstop for a hung solver. It can only turn an answer into "unknown".
@@ -88,8 +90,12 @@ pub struct Solver {
     pub remembered: usize,
     /// The step budget of the next question.
     steps: u64,
+    /// The whole budget of a question. Less than `RLIMIT` can only turn an answer into "unknown".
+    pub most: u64,
     /// How many questions ran out of the whole budget.
     pub dry: usize,
+    /// How many ran out in the first of their two forms.
+    pub hard: usize,
     /// Ask a failed claim once more with lines about `d[p + i]`? Not in the search for repairs, where it takes too long.
     pub again: bool,
 }
@@ -134,7 +140,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, dry: 0, again: true })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, again: true })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -165,7 +171,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, dry: 0, again: true }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, again: true }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -182,6 +188,7 @@ impl Solver {
         self.time += other.time;
         self.remembered += other.remembered;
         if answers {
+            self.hard += other.hard;
             self.seen.extend(other.seen);
         }
     }
@@ -257,9 +264,10 @@ impl Solver {
         // Bytes as an array are mostly the quicker question, but not always: ring buffers need the other one.
         let mut v = self.sat_with(asserts, show, false);
         if v == Verdict::out_of_steps() {
+            self.hard += (self.steps >= self.most) as usize;
             v = self.sat_with(asserts, show, true);
         }
-        self.dry += (self.steps == RLIMIT && v == Verdict::out_of_steps()) as usize;
+        self.dry += (self.steps >= self.most && v == Verdict::out_of_steps()) as usize;
         v
     }
 
@@ -272,10 +280,17 @@ impl Solver {
         if asserts.iter().any(|a| as_bool(*a) == Some(false)) {
             return Verdict::Proved;
         }
-        let (mut text, names) = smt(&asserts, &show, self.steps);
+        let steps = self.steps.min(self.most);
+        let (mut text, names) = smt(&asserts, &show, steps);
         if let Some(n) = self.seed {
             let set = format!("(reset)\n(set-option :smt.random_seed {n})\n(set-option :sat.random_seed {n})\n");
             text = text.replacen("(reset)\n", &set, 1);
+        }
+        // The same question with the whole budget. A proof found with less is one for it too, and one found for it counts here.
+        let whole = (steps == self.most && steps < RLIMIT)
+            .then(|| (text.replacen(&format!(":rlimit {steps})"), &format!(":rlimit {RLIMIT})"), 1), names.clone()));
+        if whole.as_ref().is_some_and(|w| [&self.seen, &*self.before].iter().any(|k| k.get(w) == Some(&Verdict::Proved))) {
+            return Verdict::Proved;
         }
         let key = (text, names);
         if let Some(v) = self.seen.get(&key) {
@@ -297,6 +312,9 @@ impl Solver {
             }
         }
         self.time += t.elapsed();
+        if let Some(w) = whole.filter(|_| v == Verdict::Proved) {
+            self.seen.insert(w, Verdict::Proved);
+        }
         self.seen.insert(key, v.clone());
         v
     }
@@ -358,11 +376,16 @@ impl Solver {
     /// indexes in play, which can miss a proof but never invent one.
     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
         // By what was written first: after a copy, going by what was read asks about twice as many bytes.
-        let written = self.prove_written(facts, l0, goal, cands);
+        let written = self.prove_written(facts, l0, goal, cands, show);
         // If one of those bytes fails, the bytes read cannot help. The values of `bsf` still could.
-        let more = written.is_none() || facts.iter().any(|f| f.small.is_some());
-        if written == Some(true) || more && self.prove_cases(facts, l0, goal, cands) {
-            return Verdict::Proved;
+        let found = match written {
+            Some(v) if v == Verdict::Proved || !facts.iter().any(|f| f.small.is_some()) => Some(v),
+            _ => self.prove_cases(facts, l0, goal, cands, show),
+        };
+        // If other places than those written or read are false with all facts, so is the claim, and nothing else is asked.
+        match found {
+            Some(v) if !matches!(v, Verdict::Unknown(_)) => return v,
+            _ => {}
         }
         // Fewer facts never prove more, but they can be the easier question.
         let all = self.prove_at(facts, l0, goal, cands, show, Use::All);
@@ -374,14 +397,14 @@ impl Solver {
 
     /// For one place at a time: a short try with few facts, then all facts, then few again with the whole budget: neither
     /// question is always the easier one. Fewer facts never prove more.
-    fn prove_few_first(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> Verdict {
+    fn prove_few_first(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
         self.steps = SHORT;
         let short = self.prove_at(facts, l0, goal, cands, &[], Use::Own);
-        self.steps = RLIMIT;
+        self.steps = self.most;
         if short == Verdict::Proved {
             return short;
         }
-        let all = self.prove_at(facts, l0, goal, cands, &[], Use::All);
+        let all = self.prove_at(facts, l0, goal, cands, show, Use::All);
         let again = [&short, &all].iter().all(|v| **v == Verdict::out_of_steps());
         if again && self.prove_at(facts, l0, goal, cands, &[], Use::Own) == Verdict::Proved {
             return Verdict::Proved;
@@ -390,8 +413,9 @@ impl Solver {
     }
 
     /// A claim after 16 bytes at a time were read, in pieces: the solver runs out of its
-    /// budget when it has to find these cases itself.
-    fn prove_cases(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> bool {
+    /// budget when it has to find these cases itself. `None` if this way does not fit or does
+    /// not decide the claim.
+    fn prove_cases(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Option<Verdict> {
         let usable = |f: &&Fact| !(l0 && f.mem);
         let small = facts.iter().filter(usable).rev().filter_map(|f| f.small).find(|s| mentions(goal.m, s.0));
         let runs = if goal.vars.len() == 1 && facts.iter().any(|f| f.vector) { runs(cands) } else { vec![] };
@@ -405,10 +429,12 @@ impl Solver {
             let rest = Formula { vars: vec![t], m: disj(inside, g.m), idx: g.idx };
             // What was read there says nothing about other places. Fewer facts never prove more.
             let few: Vec<Fact> = facts.iter().filter(|f| !f.vector).cloned().collect();
-            let mut ask = |facts: &[Fact], g: &Formula| self.prove_at(facts, l0, g, cands, &[], Use::All) == Verdict::Proved;
             // Most claims that fail do so here, and this is one question instead of one for each byte.
-            if !ask(&few, &rest) && !ask(facts, &rest) {
-                return false;
+            if self.prove_at(&few, l0, &rest, cands, &[], Use::All) != Verdict::Proved {
+                let v = self.prove_at(facts, l0, &rest, cands, show, Use::All);
+                if v != Verdict::Proved {
+                    return Some(v);
+                }
             }
             // A byte that was just read often needs only the facts without
             // forall. Try those first, without instantiating loop invariants
@@ -421,27 +447,33 @@ impl Solver {
             // Keep ground order and duplicates. Only membership is shared across groups.
             let bits: Vec<_> = ground.iter().filter(|f| group && f.vector && !f.mem)
                 .map(|f| (f, variables(f.f.m, |n| matches!(n, N::Var(..))))).collect();
-            return runs.concat().chunks(if group { 4 } else { 1 }).all(|chunk| {
+            for chunk in runs.concat().chunks(if group { 4 } else { 1 }) {
                 let bytes: Vec<_> = chunk.iter().map(|j| goal.at(&[*j])).collect();
                 if group && self.prove_lanes(&ground, &bits, &bytes) {
-                    return true;
+                    continue;
                 }
-                bytes.iter().all(|byte| {
-                    quick && self.proved_by_all(&ground, byte, &[])
-                        || self.prove_at(facts, l0, byte, cands, &[], Use::All) == Verdict::Proved
-                })
-            });
+                for byte in &bytes {
+                    if quick && self.proved_by_all(&ground, byte, &[]) {
+                        continue;
+                    }
+                    // Not the last word if it is false: a fact about `i + 8` is tried for the whole claim, not for one byte.
+                    if self.prove_at(facts, l0, byte, cands, &[], Use::All) != Verdict::Proved {
+                        return None;
+                    }
+                }
+            }
+            return Some(Verdict::Proved);
         }
         // Each value of a number that `bsf` found. The fact says that it is below `n`.
-        let Some((r, n)) = small else { return false };
+        let (r, n) = small?;
         // For a bound on the result, the range alone often suffices.
         if !reads_memory(goal.m) {
             let bounds: Vec<_> = facts.iter().filter(usable).filter(|f| !f.vector).cloned().collect();
             if self.proved_by_all(&bounds, goal, &[]) {
-                return true;
+                return Some(Verdict::Proved);
             }
         }
-        (0..n).all(|k| {
+        let every = (0..n).all(|k| {
             let mut to = HashMap::from([(r, bv(width(r), k as u64))]);
             let mut put = |t: T| subst(t, &mut to);
             let mut with = |f: &Formula| Formula { vars: f.vars.clone(), m: put(f.m), idx: f.idx.iter().map(|i| put(*i)).collect() };
@@ -449,7 +481,8 @@ impl Solver {
             let facts: Vec<Fact> = facts.iter().filter(usable).map(|f| Fact { f: with(&f.f), small: None, ..f.clone() }).collect();
             let cands: Vec<T> = cands.iter().map(|c| put(*c)).collect();
             facts.iter().any(|f| as_bool(f.f.m) == Some(false)) || self.prove_at(&facts, l0, &goal, &cands, &[], Use::All) == Verdict::Proved
-        })
+        });
+        every.then_some(Verdict::Proved)
     }
 
     /// Only drops premises. Every position in the group remains in the goal.
@@ -469,9 +502,9 @@ impl Solver {
 
     /// A claim about every element, right after bytes were written in one or two runs: ask
     /// for each written byte alone, then for all other places. The solver runs
-    /// out of its budget when it has to find these cases itself. `Some(false)` if one of the
-    /// written bytes fails, `None` if this way does not fit or does not decide the claim.
-    fn prove_written(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> Option<bool> {
+    /// out of its budget when it has to find these cases itself. Refuted if the other places are, unknown
+    /// if only a written byte fails, `None` if this way does not fit or does not decide the other places.
+    fn prove_written(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Option<Verdict> {
         if goal.vars.len() != 1 {
             return None;
         }
@@ -492,7 +525,7 @@ impl Solver {
         if at.len() < 8 && runs.len() != 2 || runs.len() > 2 {
             return None;
         }
-        let mut ask = |g: &Formula| self.prove_few_first(facts, l0, g, cands) == Verdict::Proved;
+        let mut ask = |g: &Formula, show: &[T]| self.prove_few_first(facts, l0, g, cands, show);
         // A run is every number from its first to first + len - 1, also past 2^64. So where
         // `inside` is false, `t` is in none of the runs before, and no read sees their writes.
         let mut inside = bool(false);
@@ -505,10 +538,14 @@ impl Solver {
         }
         // All other places first: one question, and most claims that fail do so here.
         let rest = Formula { vars: vec![t], m: disj(inside, without(g.m, t, &read, &past)), idx: g.idx };
-        if !ask(&rest) {
-            return None;
+        match ask(&rest, show) {
+            Verdict::Proved => {}
+            Verdict::Unknown(_) => return None,
+            v => return Some(v),
         }
-        Some(runs.iter().zip(&left).all(|(run, now)| run.iter().all(|j| ask(&now.at(&[*j])))))
+        // A byte that fails is not the last word, as in `prove_cases`.
+        let each = runs.iter().zip(&left).all(|(run, now)| run.iter().all(|j| ask(&now.at(&[*j]), &[]) == Verdict::Proved));
+        Some(if each { Verdict::Proved } else { Verdict::Unknown("a byte that was written".into()) })
     }
 
     /// `prove`, but a goal about numbers alone is first tried without the facts
@@ -559,7 +596,7 @@ impl Solver {
     fn within(&mut self, steps: u64, facts: &[Fact], goal: &Formula, cands: &[T], pick: Use) -> bool {
         self.steps = steps;
         let v = self.prove_at(facts, false, goal, cands, &[], pick);
-        self.steps = RLIMIT;
+        self.steps = self.most;
         v == Verdict::Proved
     }
 

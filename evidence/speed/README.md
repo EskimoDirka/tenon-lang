@@ -803,3 +803,60 @@ blocks at L2 with Z3 5.5.0 and Bitwuzla 0.11.1. The focused tests include
 `grouped_vector_proofs_find_nested_loads_across_groups`, the existing
 partial group and quantified fallback cases, and the opt-in
 `missing_avx2_hit_offset` regression.
+
+## Where a check spends its time (D124)
+
+**Tested** on 2026-12-30: four cores of an Intel Xeon at 2.1 GHz, Z3 5.5.0, Z3 alone, no server. Don't compare these times with those from the Ryzen above.
+
+### Whole checks with and without D121
+
+Build `1b00216` (D120, twice under two names) and `6dab6f7` (D121). Twelve rounds, the order drawn anew each time. All reports were the same. Seconds are medians. Ratios are the median of the twelve ratios to D120, with a 95 % bootstrap interval.
+
+| Check | D120 | D121 | D121 / D120 | D120 against itself |
+|---|---|---|---|---|
+| `find_byte_avx2` | 8.40 | 8.00 | 0.95 (0.91 to 1.02) | 1.02 (0.90 to 1.09) |
+| `find_difference_avx2` | 9.67 | 9.49 | 0.97 (0.94 to 1.02) | 0.98 (0.96 to 1.05) |
+| missing offset | 5.93 | 6.28 | 1.04 (0.95 to 1.09) | 1.04 (0.98 to 1.06) |
+
+Tenon's own CPU time fell by about 0.4 s of 2.3 to 4.1 s in a second run with counters, spread over four cores.
+
+### Parts of a check
+
+CPU seconds over all threads, D121, `parts.py`. "Own" is all that Tenon does itself, tests and mutants too.
+
+| Check | Questions | Text | Own | of it simplify, print | Solver |
+|---|---|---|---|---|---|
+| `find_byte_avx2` | 864 | 41 MB | 3.4 | 0.41, 0.61 | 20.7 |
+| `find_difference_avx2` | 880 | 53 MB | 3.5 | 0.49, 0.75 | 23.1 |
+| missing offset | 702 | 25 MB | 1.9 | 0.25, 0.39 | 17.3 |
+| `copy_bytes_avx2` | 937 | 2.2 MB | 0.8 | 0.02, 0.04 | 2.9 |
+| `parse_u64` | 59 | 0.2 MB | 0.1 | 0.00, 0.00 | 1.4 |
+
+### Reading
+
+`reading.py` sends the same questions again, to one solver for each part of the check, and once more without `(check-sat)`. "Repeated" is the share of the text whose terms were in the question before, whatever their number. All groups of four are in it, those of the 32-byte paths too. "Short" writes each term that is used once where it is used.
+
+| Check | Answer | Read only | Repeated | Short: text, answer, read |
+|---|---|---|---|---|
+| `find_byte_avx2` | 24.9 s | 8.0 s | 85 % | 18 MB, 22.3 s, 4.6 s |
+| `find_difference_avx2` | 24.3 s | 9.8 s | 88 % | 26 MB, 20.8 s, 5.4 s |
+| missing offset | 16.9 s | 5.7 s | 87 % | 10 MB, 18.9 s, 3.1 s |
+| `copy_bytes` | 2.5 s | 1.2 s | 75 % | 0.6 MB, 2.2 s, 1.1 s |
+| `parse_u64` | 1.6 s | 0.2 s | 24 % | 0.1 MB, 1.8 s, 0.2 s |
+
+After `(reset)`, the first declaration makes Z3 build its solver again, 1.7 ms each time. A process of its own for a question, as in `tenon serve`, takes 8 ms.
+
+A trial build with short text took 6.7 instead of 8.9 s for `find_byte_avx2` and 6.9 instead of 9.0 s for `find_difference_avx2`, medians of three. For 18 other blocks the differences went both ways.
+
+### Slow refusals
+
+Seconds before (`d71b25b`) and with D124, one run each on a quiet machine:
+
+| Wrong edit | Before | D124 |
+|---|---|---|
+| `copy_bytes_avx2`, first `inv forall i in 0..rcx` left out | 170.1 | 33.2 |
+| `fill_bytes_avx2`, the same | 89.7 | 53.0 |
+| `copy_bytes`, `inv forall i in n - 64..n` left out | 31.9 | 1.8 |
+| `bsf_of_zero.tn`, last `jne @found` as `je` | 121.6 | 66.3 |
+
+`python3 evidence/speed/refusals.py OLD NEW 2 11`, and the same with `2 23`, check 91 blocks as they are and 293 edits of them. 377 reports were the same, 7 had another example, none another verdict, message or repair; 84 offer a repair. Most edits were never slow: 729 and 682 s in all for the first, 963 and 768 s for the second, both running at once.

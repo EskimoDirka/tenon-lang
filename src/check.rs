@@ -6,7 +6,7 @@ use crate::interp::{self, Fail, Input, V};
 use crate::json::{obj, s, J};
 use crate::log::State;
 use crate::mutate::{self, Score};
-use crate::solve::{Solver, Verdict};
+use crate::solve::{Solver, Verdict, MEND, RLIMIT};
 use crate::symex::{self, Entry, Fact, Ob};
 use crate::syntax::*;
 use crate::term::*;
@@ -142,12 +142,14 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
             }
         }
     }
+    let hard = sv.hard;
     let (mut r, ran) = verdict(b, all, &i, sv);
+    let hard = sv.hard > hard;
     if r.level != Level::None && !matches!(r.contract, Some("vacuous" | "undefined")) {
         run_tests(b, all, &i, o, ran, &mut r);
     }
     if !r.problems.is_empty() {
-        let fixes = repairs(b, all, &r, &i, sv);
+        let fixes = repairs(b, all, &r, &i, hard, sv);
         if let Some(p) = r.problems.iter_mut().find(|p| p.d.code.starts_with("E-")) {
             p.repairs = fixes;
         }
@@ -861,32 +863,34 @@ fn informed(n: usize, sv: &mut Solver) -> Vec<Mutex<Solver>> {
 }
 
 /// Is every claim about this body proved, or with `only`, every claim that `only` had failed
-/// before? For a block whose contract is fine and whose runs went well. The first claim that
-/// fails ends the work.
-fn passes(b: &Block, all: &[Block], only: Option<&Report>, sv: &mut Solver) -> bool {
-    let Ok(flow) = flow_of(b, all) else { return false };
+/// before, each question with this budget? `None` if the solver ran out of it. For a block whose
+/// contract is fine and whose runs went well. The first claim that fails ends the work.
+fn passes(b: &Block, all: &[Block], only: Option<(&Report, u64)>, sv: &mut Solver) -> Option<bool> {
+    let Ok(flow) = flow_of(b, all) else { return Some(false) };
     let solvers = informed(PARTS, sv);
+    // How many claims there are and how many were proved, or whether one was left open.
     let done = in_parallel(if only.is_some() { 1 } else { PARTS }, |k| {
         let mut sv = solvers[k].lock().unwrap();
         sv.again = false;
+        sv.most = only.map_or(RLIMIT, |o| o.1);
         let e = symex::entry(b);
-        let obs = symex::run(b, &flow, &e).ok()?;
-        let was = |o: &&Ob| only.is_none_or(|r| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));
+        let obs = symex::run(b, &flow, &e).map_err(|_| false)?;
+        let was = |o: &&Ob| only.is_none_or(|(r, _)| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));
         let mine: Vec<&Ob> = obs.iter().filter(was).skip(k).step_by(if only.is_some() { 1 } else { PARTS }).collect();
         for o in &mine {
-            if discharge(b, &flow, &e, &[], o, &mut sv, &mut false).is_some() {
-                return None;
+            if let Some(p) = discharge(b, &flow, &e, &[], o, &mut sv, &mut false) {
+                return Err(p.d.code == "E-UNKNOWN");
             }
         }
-        Some((obs.len(), mine.len()))
+        Ok((obs.len(), mine.len()))
     });
     let sum: usize = done.iter().flatten().map(|c| c.1).sum();
-    let ok = done.iter().all(|c| c.is_some_and(|c| only.is_some() || c.0 == sum));
+    let ok = done.iter().all(|c| c.is_ok_and(|c| only.is_some() || c.0 == sum));
     // No part stops another, so what they asked, and whether it ran out of steps, is the same on every machine.
     for x in solvers {
         sv.learn(x.into_inner().unwrap(), true);
     }
-    ok
+    if done.contains(&Err(true)) && !done.contains(&Err(false)) { None } else { Some(ok) }
 }
 
 type Edit = (usize, String, String);
@@ -925,8 +929,9 @@ fn edits(b: &Block) -> Vec<(Edit, Block)> {
     out
 }
 
-/// One or two edits after which the whole block passes. Headers are never touched.
-fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solver) -> Vec<Vec<Edit>> {
+/// One or two edits after which the whole block passes. Headers are never touched. `hard` if a
+/// question about the block as it is ran out of the whole budget.
+fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, hard: bool, sv: &mut Solver) -> Vec<Vec<Edit>> {
     const TRIES: usize = 12;
     const GROUP: usize = 4;
     let body_codes = ["E-BOUNDS", "E-NULL", "E-INV", "E-DEC", "E-GIVE", "E-CALL"];
@@ -955,14 +960,19 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
     let some = |n: usize, from: &mut dyn Iterator<Item = (Vec<Edit>, Block)>, sv: &mut Solver| -> (usize, Vec<(Vec<Edit>, Block)>) {
         let c: Vec<_> = from.filter(|x| runs_well(&x.1)).take(n).collect();
         let solvers = informed(c.len(), sv);
-        let mends = in_parallel(c.len(), |k| passes(&c[k].1, all, Some(r), &mut solvers[k].lock().unwrap()));
+        // A small budget is enough to see that most edits do not help.
+        let mut mends = in_parallel(c.len(), |k| passes(&c[k].1, all, Some((r, MEND)), &mut solvers[k].lock().unwrap()));
         solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), true));
-        (c.len(), c.into_iter().zip(mends).filter(|x| x.1).map(|x| x.0).collect())
+        // If none does, the first that was left open gets the whole one, unless that was too little for the block itself.
+        if let (false, false, Some(k)) = (hard, mends.contains(&Some(true)), mends.iter().position(|m| m.is_none())) {
+            mends[k] = passes(&c[k].1, all, Some((r, RLIMIT)), sv);
+        }
+        (c.len(), c.into_iter().zip(mends).filter(|x| x.1 == Some(true)).map(|x| x.0).collect())
     };
     let ones = edits(b);
     let dry = sv.dry;
     let (used, good) = some(TRIES, &mut ones.iter().map(|(e, n)| (vec![e.clone()], n.clone())), sv);
-    let fixes: Vec<Vec<Edit>> = good.into_iter().filter(|x| passes(&x.1, all, None, sv)).map(|x| x.0).collect();
+    let fixes: Vec<Vec<Edit>> = good.into_iter().filter(|x| passes(&x.1, all, None, sv) == Some(true)).map(|x| x.0).collect();
     if !fixes.is_empty() {
         return fixes;
     }
@@ -979,7 +989,7 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
     let mut left = TRIES - used;
     while left > 0 {
         let (n, good) = some(left.min(GROUP), &mut twos, sv);
-        if let Some(x) = good.into_iter().find(|x| passes(&x.1, all, None, sv)) {
+        if let Some(x) = good.into_iter().find(|x| passes(&x.1, all, None, sv) == Some(true)) {
             return vec![x.0];
         }
         if n < GROUP {

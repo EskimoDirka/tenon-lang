@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #23 merged
-D120 at `1b00216`. D121 reuses bit fact variables within a prefix.
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). The newest
+decision about speed is D124.
 
 ## Where development stands
 
@@ -56,11 +56,19 @@ D121 [compares grouped SMT input](evidence/speed/README.md#reusing-variables-in-
 All 216 requests matched D120. Selection improved on all nine prefixes,
 including setup. End-to-end results varied with load.
 
-Next, measure solver wait and query construction separately on D121 for
-both searches and the missing offset. Include 32-byte groups. Check how
-much of the repeated SMT text comes from shared subterms across adjacent
-groups before changing serialization or solver state. Keep D120's facts
-and independent query resets as the control.
+D124 [measures whole checks](evidence/speed/README.md#where-a-check-spends-its-time-d124).
+D121 made none of them faster by an amount that shows. The solver takes
+about 85% of the CPU time, a third of it reading text that mostly repeats.
+Shorter text and solver state kept between questions were not adopted.
+What helped most was not asking again about claims already shown false, and
+comparing repairs with a small budget: refusals of 32 to 170 s now take
+2 to 66 s. Compare two builds with `evidence/speed/refusals.py`.
+
+Next, for the goal of 1 s per edit: let `tenon serve` answer many questions
+with one solver process. That halves the first check of the AVX2 copy and
+fill. It needs a strict, trusted check of each question's text first, because
+the first version of the server let one question plant an answer for the
+next (D81). Send such a change to the reviewer early.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
