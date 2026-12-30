@@ -28,6 +28,48 @@ fn refused(src: &str, from: &str, to: &str) {
     assert!(!c.ok && !codes.contains(&"E-UNKNOWN"), "{from} -> {to}: {}", c.json);
 }
 
+/// Three results in memory, each defined by the one before, and `r` by all of them.
+#[test]
+fn elements_that_build_on_each_other_are_fixed() {
+    let all = program("three_ends");
+    proven("three_ends", &all);
+    // Without one of the lines, or with one that says less, the contract no longer fixes a result.
+    for (line, less) in [
+        ("  give o[0] < n => !(b[o[0]] >= 48 && b[o[0]] <= 57)\n", ""),
+        ("  give o[1] < n => !(b[o[1]] == 32 || b[o[1]] == 9)\n", ""),
+        ("  give forall k in o[1]..o[2]: b[k] >= 48 && b[k] <= 57\n", ""),
+        ("  give o[2] < n => !(b[o[2]] >= 48 && b[o[2]] <= 57)\n", ""),
+        ("give r == (if o[2] == n then o[2] - o[1] else 0)", "give r <= n"),
+    ] {
+        assert!(all.contains(line), "{line}");
+        let c = check(&all.replacen(line, less, 1));
+        assert_eq!(codes(&c), ["C-WEAK"], "{line}: {}", c.json);
+    }
+    refused(&all, "  cmp rcx, 9\n  ja @end\n", "  cmp rcx, 8\n  ja @end\n");
+}
+/// Every element of a short region counts, and `loose` frees only those that it names.
+#[test]
+fn each_element_of_a_short_region_must_be_fixed() {
+    let strong = |len: u64, give: &str, loose: &str| {
+        let give: String = give.split(" / ").map(|g| format!("  give {g}\n")).collect();
+        let c = check(&format!("block f\n  in rdi = d: &mut [u16; {len}]\n  clobber none\n  stack 0\n{give}{loose}{{\n  ret\n}}\n"));
+        c.reports[0].contract.unwrap()
+    };
+    // At the limit for one element at a time, and past it.
+    for len in [1, 2, 16, 17] {
+        let last = len - 1;
+        // Two results are only looked for in regions of up to 16 elements.
+        let weak = if len > 16 { "unknown" } else { "weak" };
+        assert_eq!(strong(len, &format!("forall i in 0..{len}: d[i] == old d[i]"), ""), "strong", "{len}");
+        assert_eq!(strong(len, &format!("d[{last}] <= 1 / forall i in 0..{last}: d[i] == old d[i]"), ""), weak, "{len}");
+        assert_eq!(strong(len, &format!("d[0] <= 1 / forall i in 1..{len}: d[i] == old d[i]"), ""), weak, "{len}");
+    }
+    assert_eq!(strong(3, "d[0] == 7 / d[2] == d[0]", "  loose d[1..2]\n"), "strong");
+    assert_eq!(strong(3, "d[0] == 7 / d[2] == d[1]", "  loose d[1..2]\n"), "weak");
+    assert_eq!(strong(3, "d[0] == d[1] / d[1] == d[2] / d[2] == 7", ""), "strong");
+    assert_eq!(strong(3, "d[0] == d[1] / d[1] == d[2] / d[2] == d[0]", ""), "weak");
+}
+
 #[test]
 fn a_sorted_insert_is_proven_for_every_element_size() {
     let wide = program("insert_sorted");

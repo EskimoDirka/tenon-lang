@@ -37,6 +37,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | A callee's promise about all elements is used at the places that the claim and the code name, also when the two see the memory in elements of different size (D103). A claim that needs it anywhere else is refused, although it is true | When a real routine hits it: a step of the caller that reads the place is enough |
+| A list whose length is only known at the end, each entry starting where the one before ended, such as all headers of a request, cannot have a contract that counts as strong: that needs induction (D127) | Return one entry for each call, as the HTTP parser does. Revisit if callers need the list |
 | Nothing is proved about all elements of a sequence by induction, nor about elements more than 8 steps apart (D53) | Accepted: state it as an `inv` |
 | `exists` stands alone on a line or after `=>`, not under a `forall` and with no `forall` inside. The solver finds the element only among the indices that the code used (D97) | Accepted: both cover the uses we know, "the buffers differ" and "a zero is there". Deeper nesting is where solvers stop giving answers |
 | `div` takes 64-bit numbers with `rdx` = 0, so it cannot divide a longer number, and contracts have no division of wide numbers (D99). Dividing by a constant through a multiplication, as compilers do, is not proven: neither solver manages it in 40 s | When a routine needs one of them |
@@ -94,6 +95,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| A contract with several results in memory, each defined by the one before, was refused with `E-UNKNOWN` | D127, for regions of up to 16 elements. Test: `elements_that_build_on_each_other_are_fixed` |
 | The online check for signed reviews took its judge from the branch that a pull request aims at. A planted branch with a judge that accepts everything gave a green check, which by GitHub's rules stays when the pull request is aimed at `main` later (D51, D86). It took the right to push. Replayed, not tried on GitHub | D123: `main` is always the judge, and no other aim passes. Test: `tests/trust-job.py` |
 | An unfinished boundary case was counted as a mandatory small input after the first D118 correction | D118. Test `search_probe_can_be_unfinished` retains L2 on a proven loop |
 | Solver proposals could move a boundary test past the unfinished-run cutoff in the first D118 proposal | D118 correction. Test `search_before_unfinished_draws` with seed 5 |
