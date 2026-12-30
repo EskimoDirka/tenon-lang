@@ -725,8 +725,17 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
     }
 
     // 3. Strong.
-    let goals = one_result(b, e, &b.loose.iter().collect::<Vec<_>>(), [(&na, &ma), (&nb, &mb)]);
+    let mut goals = one_result(b, e, &b.loose.iter().collect::<Vec<_>>(), [(&na, &ma), (&nb, &mb)]);
     let outs: Vec<T> = b.outs.iter().flat_map(|o| [na[&o.name], nb[&o.name]]).collect();
+    // An `out` can depend on single elements, or they on it. So first the elements that are fixed without it.
+    goals.retain(|(_, g)| {
+        let short = g.vars.is_empty() && !g.idx.is_empty();
+        let fixed = short && sv.prove(&facts, false, g, &outs, &[]) == Verdict::Proved;
+        if fixed {
+            facts.push(Fact::new(g.clone()));
+        }
+        !fixed
+    });
     for (name, g) in goals {
         let why = match sv.prove_shifted(&facts, &g, &outs) {
             Verdict::Proved => {
@@ -768,6 +777,8 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
 
 type Side<'a> = (&'a HashMap<String, T>, &'a Vec<T>);
 
+/// Regions of at most so many elements are shown to be fixed one element at a time.
+const SHORT_REGION: u64 = 16;
 /// For each result, by name: two worlds that both satisfy the contract agree on it, except where
 /// `loose` frees it in both.
 fn one_result(b: &Block, e: &Entry, loose: &[&Loose], [(na, ma), (nb, mb)]: [Side; 2]) -> Vec<(String, Formula)> {
@@ -777,20 +788,27 @@ fn one_result(b: &Block, e: &Entry, loose: &[&Loose], [(na, ma), (nb, mb)]: [Sid
         goals.push((o.name.clone(), Formula::plain(eq(na[&o.name], nb[&o.name]))));
     }
     for (k, r) in e.regions.iter().enumerate().filter(|(_, r)| r.mutable && !all_loose(&r.name)) {
-        let i = var(64);
-        // Loose only where both results say so.
-        let mut fixed = ult(i, len_term(&r.len, &e.names));
-        for l in loose.iter().filter(|l| l.name == r.name) {
-            let (lo, hi) = l.range.as_ref().unwrap();
-            let within = |names: &HashMap<String, T>, now: &Vec<T>| {
-                let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem, view: &[] };
-                conj(ule(cx.int(lo).0, i), ult(i, cx.int(hi).0))
-            };
-            fixed = conj(fixed, not(conj(within(na, ma), within(nb, mb))));
+        // The elements of a short region one by one: what is fixed helps to show the next.
+        let each: Vec<Option<u64>> = match r.len {
+            Len::Num(n) if n <= SHORT_REGION => (0..n).map(Some).collect(),
+            _ => vec![None],
+        };
+        for one in each {
+            let i = one.map_or_else(|| var(64), b64);
+            // Loose only where both results say so.
+            let mut fixed = ult(i, len_term(&r.len, &e.names));
+            for l in loose.iter().filter(|l| l.name == r.name) {
+                let (lo, hi) = l.range.as_ref().unwrap();
+                let within = |names: &HashMap<String, T>, now: &Vec<T>| {
+                    let cx = Cx { b, regions: &e.regions, names, reg: &|_| unreachable!(), now, entry: &e.mem, view: &[] };
+                    conj(ule(cx.int(lo).0, i), ult(i, cx.int(hi).0))
+                };
+                fixed = conj(fixed, not(conj(within(na, ma), within(nb, mb))));
+            }
+            let at = |m: T| load(m, elem_off(i, r.elem), r.elem);
+            let m = implies(fixed, eq(at(ma[k]), at(mb[k])));
+            goals.push((r.name.clone(), Formula { vars: if one.is_some() { vec![] } else { vec![i] }, m, idx: vec![i] }));
         }
-        let at = |m: T| load(m, elem_off(i, r.elem), r.elem);
-        let m = implies(fixed, eq(at(ma[k]), at(mb[k])));
-        goals.push((r.name.clone(), Formula { vars: vec![i], m, idx: vec![i] }));
     }
     goals
 }
