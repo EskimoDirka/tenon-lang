@@ -378,3 +378,41 @@ load facts takes six questions. If byte 17 needs a quantified fact, it takes
 ten. This tests the extra work when a group fails on the last three positions.
 A separate build of `programs/bytes_avx2.tn` proved all four blocks at L2
 with Z3 and Bitwuzla 0.11.1.
+
+## Longer buffers for faulty stores
+
+D116, Ryzen 5 7600X, Z3 5.5.0, default seed. Build D115 (`5f4fe92`)
+and D116 with `cargo build --release --locked`, keeping a separate binary
+for each. From the repository root run
+`python3 evidence/speed/avx2_faults.py PATH_TO_D115 PATH_TO_D116`.
+The script makes five single-block files from `programs/bytes_avx2.tn`
+in a temporary directory. Each check starts a fresh process with `--stats`.
+Wall times include launch and output. The second pair reverses version order.
+
+| Check | D115 seconds | D116 seconds | Questions D115 → D116 |
+|---|---|---|---|
+| missed-store | 13.941, 12.981, 13.938 | 1.448, 1.480, 1.493 | 634 → 1445 |
+| wrong-store | 13.539, 13.379, 13.646 | 3.430, 3.353, 3.406 | 750 → 1613 |
+| fill_bytes_avx2 | 0.646, 0.649, 0.637 | 0.646, 0.641, 0.638 | 917 → 917 |
+| copy_bytes_avx2 | 1.243, 1.230, 1.144 | 1.167, 1.194, 1.168 | 937 → 937 |
+| skip-byte | 5.898, 6.076, 5.783 | 5.962, 5.931, 5.580 | 611 → 611 |
+| wrong-load | 6.308, 6.371, 5.976 | 6.285, 6.370, 6.247 | 823 → 823 |
+| wrong-mask | 12.848, 13.797, 13.355 | 13.331, 13.763, 13.191 | 2303 → 2303 |
+
+Median time fell 89.4% for the fill with a duplicated store and 74.8% for
+the copy with the wrong register. Both versions reject both blocks. In each
+report the first diagnostic changes from `E-UNKNOWN` to `E-INV` at the
+second loop head with `n = 257` and `rcx = 128`. This lets the checker look
+for repairs, which explains the higher question counts. In a separate trial
+with just the 257-byte probe, disproving an inverted jump took about 9–10 s.
+With the 2048-byte screen the checker finds a checked two-jump alternative
+that bypasses the faulty path. Its speed as executable code was not measured.
+
+All other fields match after excluding statistics and those first diagnostics.
+Run `cargo test --locked --test broken_library wide_store_counterexamples -- --ignored`
+to apply both suggestions in memory and check the resulting blocks again.
+The three search faults and two valid routines are controls. These measurements
+give no evidence of a general speedup on valid programs.
+
+Separate release builds with Z3 5.5.0 and Bitwuzla 0.11.1 proved all four
+original AVX2 routines and both repaired single-block files at L2.

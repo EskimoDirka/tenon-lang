@@ -298,7 +298,17 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
     }
     let flow = flow_of(b, all);
     let ran = flow.as_ref().map_or(vec![], |f| runs(b, f, &inputs.all, true));
-    let seen = broken(&inputs.all, &ran);
+    let mut seen = broken(&inputs.all, &ran);
+    // A bad store in an unrolled loop can break a loop invariant only
+    // on a back edge, even when shorter runs already fail at return.
+    // 257 bytes leave a byte past two 128-byte chunks.
+    if let (Ok(f), Some((failed, _))) = (&flow, seen.first()) {
+        if let Some(input) = interp::wide_store(b, failed, 257) {
+            if let Some(Err(fail)) = interp::run(b, f, &input) {
+                seen.push((input, *fail));
+            }
+        }
+    }
     // Part 0 checks the contract, the next ones whether the body is safe, and the last ones
     // everything else, each a share of the claims. The number of parts is fixed, and each has a
     // solver of its own, so the answers are the same on every machine. Terms belong to one
@@ -904,8 +914,14 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
     // may loop on earlier inputs, so respect the same cutoff as runs().
     let failed = r.tests.as_ref().and_then(|t| t.failed.as_ref());
     let first = failed.and_then(|(_, x)| inputs.all.chunks(RUN_CHUNK).find(|chunk| chunk.contains(x)));
+    // A changed jump can send every short test to the long-buffer path.
+    // Check the other side too before trying a proof of the repair.
+    let long = failed.and_then(|(_, x)| interp::wide_store(b, x, 2048));
     let runs_well = |b: &Block| flow_of(b, all).is_ok_and(|f| {
         if first.is_some_and(|chunk| run_chunk(b, &f, chunk, true).any(|r| matches!(r, Some(Err(_))))) {
+            return false;
+        }
+        if long.as_ref().is_some_and(|x| matches!(interp::run(b, &f, x), Some(Err(_)))) {
             return false;
         }
         // Only the small inputs must finish. A longer loop can hit the step limit.
