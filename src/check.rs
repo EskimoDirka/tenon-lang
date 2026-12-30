@@ -103,7 +103,7 @@ fn hash(t: &str) -> String {
 /// Inputs that depend only on the header.
 struct Inputs {
     small: Vec<Input>,
-    /// `small`, then the ones drawn from the seed.
+    /// Small, generated, solver-proposed and comparison inputs in that order.
     all: Vec<Input>,
 }
 
@@ -117,6 +117,11 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
         // A block without any `need` has inputs enough.
         if i.all.len() < FEW && !b.need.is_empty() {
             proposed(b, &mut i, sv);
+        }
+        for x in interp::comparison_inputs(b) {
+            if !i.all.contains(&x) {
+                i.all.push(x);
+            }
         }
     }
     let (mut r, ran) = verdict(b, all, &i, sv);

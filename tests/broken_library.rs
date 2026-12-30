@@ -121,3 +121,28 @@ fn wide_store_counterexamples() {
         assert!(check(&(lines.join("\n") + "\n")).ok);
     }
 }
+
+/// Each missing operand can hide a mismatch anywhere in one 32-byte vector.
+#[test]
+#[ignore = "slow AVX2 rejection benchmark"]
+fn missing_avx2_comparison_operand() {
+    let good = block("find_difference_avx2");
+    for (k, (dst, left, right, keep)) in [(1, 0, 2, 2), (1, 0, 2, 0), (3, 4, 6, 6), (3, 4, 6, 4)].into_iter().enumerate() {
+        let from = format!("vpand ymm{dst}, ymm{left}, ymm{right}");
+        let to = format!("vpand ymm{dst}, ymm{keep}, ymm{keep}");
+        assert_eq!(good.matches(&from).count(), 1);
+        let c = check(&good.replace(&from, &to));
+        let r = &c.reports[0];
+        assert!(!c.ok && !r.tested && !r.holds, "{}", c.json);
+        let mut errors: Vec<_> = r.problems.iter().map(|p| (p.d.code, p.d.line)).collect();
+        errors.sort();
+        assert_eq!(errors, [("E-GIVE", 10), ("E-INV", 24)]);
+        assert!(r.problems.iter().all(|p| p.repairs.is_empty()));
+        let (line, input) = r.tests.as_ref().unwrap().failed.as_ref().unwrap();
+        assert_eq!(*line, 10);
+        assert_eq!(input.mem[0].len(), 128);
+        let first = input.mem[0].iter().zip(&input.mem[1]).position(|(a, b)| a != b);
+        assert_eq!(first, Some(32 * (k + 1) - 1));
+        assert!(c.json.to_string().contains("\"kind\":\"run\",\"in\":{\"n\":256}"));
+    }
+}
