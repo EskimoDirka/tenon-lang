@@ -136,6 +136,17 @@ No task asks for a copy, and no run used `rep`. In the full comparison haiku got
 
 No task asks for a vector. The second haiku runs of `find_header_end` were left out to stay below the token limit.
 
+## Can agents write code with 32-byte registers?
+
+36 agent runs, two per task, model and version (D111; rows in `avx2-agents.jsonl`, where `tenon-avx2` is the new version). `python3 bench/ratio.py tenon-avx2 tenon evidence/speed/avx2-agents.jsonl`:
+
+| Model | 16-byte tasks right, old / new | At the first attempt, old / new | Tokens, new / old | 32-byte tasks right | At the first attempt |
+|---|---|---|---|---|---|
+| `claude-opus-5-6` | 6 of 6 / 6 of 6 | 6 / 6 | 1.01 (0.98 to 1.03) | 6 of 6 | 6 |
+| `claude-haiku-5-5` | 6 of 6 / 6 of 6 | 5 / 4 | 1.01 (0.68 to 1.51) | 6 of 6 | 6 |
+
+Tasks without vectors were not run again: agents see the same text byte for byte, and both versions gave the same reports on all older programs.
+
 ## Time to check an edit
 
 `python3 evidence/speed/scale.py`: one small block in a file of similar blocks.
