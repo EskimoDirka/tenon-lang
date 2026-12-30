@@ -66,3 +66,10 @@ The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
 Check the actual proposal and approval in `programs/trusted.log` before merging.
 Keep CI within the zero budget described in [AGENTS.md](AGENTS.md).
+
+## Routine merge rollout (D122)
+
+Keep D121 independent. Reconcile with current main before signing D122.
+The merge helper is itself a trusted change. It needs a certified proposal,
+independent approval and ordinary review before installation. Follow
+[MERGING.md](MERGING.md). Never use this helper to merge its own rollout.
