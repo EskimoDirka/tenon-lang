@@ -4,6 +4,14 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 **Rule:** a change that finds or leaves a gap adds it here in the same pull request. A fix moves its line to "Closed", with the test that shows it. Before a milestone is called done, every gap planned for it is closed or moved, with the reason. Milestone 4 moved what it left open to milestone 5; the reasons are in D48.
 
+## Routine merges
+
+- D122 tests the merge request with simulated GitHub responses. A real merge
+  through the installed helper still needs verification after independent review.
+  GitHub checks the head atomically and enforces its branch rules, but an API
+  client cannot freeze check reruns, PR metadata or administrator settings.
+  Keep policy changes separate and stop automation during ruleset maintenance.
+
 ## Could let something wrong through
 
 | Gap | Plan |

@@ -1196,3 +1196,20 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Choice.** Keep D120's premises. Collect each ground vector bit fact's scalar variables once when grouping. Keep a list in ground order, including duplicates. Use each set only for membership. Discard the list after this prefix.
 - **Reasoning.** Selected loads are scalar variables. Walking the same children as `mentions` and collecting every scalar variable answers the same membership question for each load. No set iteration determines premise order. The goal, load selection, individual retries and solver budgets stay unchanged.
 - **Tested.** [Paired checks](evidence/speed/README.md#reusing-variables-in-grouped-prefix-proofs) matched all 216 grouped Z3 requests byte for byte. Selection including setup was cheaper on all nine prefixes, including the 32-byte paths. Wall times were mixed. Keep the local saving without assuming a general speedup or constant memory cost.
+
+## D122. Merge only the checked Tenon head
+
+- **Choice.** Require all seven existing GitHub Actions jobs directly on an
+  up-to-date branch. Keep the force-push block and no bypass actors. The helper
+  also requires literal success for each job. No extra runner or write-enabled
+  workflow is needed. Keep GitHub auto-merge off.
+- **Signatures.** D51, D93 and D108 still apply. The base trust checker alone
+  determines whether the trusted fingerprint changed. Evidence alone needs no
+  new trusted-code signatures. It still needs all seven jobs. Never infer a
+  signature exception from a label, title or list of evidence paths.
+- **Tested.** PR 23's seven job records matched the expected workflows. The CLI
+  tests intercept GitHub requests, including the SHA-bound merge. The installed
+  Codex policy evaluator accepts trailing options on a command prefix, so only
+  an independently installed helper with a closed argument list is eligible.
+- **Limits.** A local policy cannot be the server's branch protection. See
+  [the operator guide](MERGING.md) for activation, assumptions and rollback.
