@@ -854,9 +854,9 @@ Seconds before (`d71b25b`) and with D124, one run each on a quiet machine:
 
 | Wrong edit | Before | D124 |
 |---|---|---|
-| `copy_bytes_avx2`, first `inv forall i in 0..rcx` left out | 170.1 | 35.4 |
-| `fill_bytes_avx2`, the same | 89.7 | 54.2 |
-| `copy_bytes`, `inv forall i in n - 64..n` left out | 31.9 | 2.1 |
-| `bsf_of_zero.tn`, last `jne @found` as `je` | 121.6 | 60.4 |
+| `copy_bytes_avx2`, first `inv forall i in 0..rcx` left out | 170.1 | 33.2 |
+| `fill_bytes_avx2`, the same | 89.7 | 53.0 |
+| `copy_bytes`, `inv forall i in n - 64..n` left out | 31.9 | 1.8 |
+| `bsf_of_zero.tn`, last `jne @found` as `je` | 121.6 | 66.3 |
 
-`python3 evidence/speed/refusals.py OLD NEW 3 11` checks 92 blocks as they are and 265 edits of them. 343 reports were the same, 14 had another example, none another verdict, message or repair; 86 offer a repair. In all 838 and 820 s: most edits were never slow.
+`python3 evidence/speed/refusals.py OLD NEW 2 11`, and the same with `2 23`, check 91 blocks as they are and 293 edits of them. 377 reports were the same, 7 had another example, none another verdict, message or repair; 84 offer a repair. Most edits were never slow: 729 and 682 s in all for the first, 963 and 768 s for the second, both running at once.

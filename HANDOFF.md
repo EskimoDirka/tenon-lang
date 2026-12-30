@@ -62,7 +62,7 @@ about 85% of the CPU time, a third of it reading text that mostly repeats.
 Shorter text and solver state kept between questions were not adopted.
 What helped most was not asking again about claims already shown false, and
 comparing repairs with a small budget: refusals of 32 to 170 s now take
-2 to 60 s. Compare two builds with `evidence/speed/refusals.py`.
+2 to 66 s. Compare two builds with `evidence/speed/refusals.py`.
 
 Next, for the goal of 1 s per edit: let `tenon serve` answer many questions
 with one solver process. That halves the first check of the AVX2 copy and
