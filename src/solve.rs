@@ -407,7 +407,19 @@ impl Solver {
             let few: Vec<Fact> = facts.iter().filter(|f| !f.vector).cloned().collect();
             let mut ask = |facts: &[Fact], g: &Formula| self.prove_at(facts, l0, g, cands, &[], Use::All) == Verdict::Proved;
             // Most claims that fail do so here, and this is one question instead of one for each byte.
-            return (ask(&few, &rest) || ask(facts, &rest)) && runs.concat().iter().all(|j| ask(facts, &goal.at(&[*j])));
+            if !ask(&few, &rest) && !ask(facts, &rest) {
+                return false;
+            }
+            // A byte that was just read often needs only the facts without
+            // forall. Try those first, without instantiating loop invariants
+            // at every vector lane. A failed shortcut proves nothing.
+            let ground: Vec<_> = facts.iter().filter(|f| f.f.vars.is_empty()).cloned().collect();
+            let quick = !l0 && ground.len() < facts.len();
+            return runs.concat().iter().all(|j| {
+                let byte = goal.at(&[*j]);
+                quick && self.proved_by_all(&ground, &byte, &[])
+                    || self.prove_at(facts, l0, &byte, cands, &[], Use::All) == Verdict::Proved
+            });
         }
         // Each value of a number that `bsf` found. The fact says that it is below `n`.
         let Some((r, n)) = small else { return false };

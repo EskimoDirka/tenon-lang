@@ -496,3 +496,25 @@ fn loops_know_what_they_write() {
         assert_eq!(looped(x), (regs, regions), "{x}");
     }
 }
+
+/// A lane missing from the load facts is known only through a quantified
+/// promise. The quick question cannot prove it. The full question must.
+#[test]
+fn vector_lane_needs_a_quantified_fact() {
+    let (a, t) = (arr_var(), var(64));
+    let at = |i| eq(sel(a, i), bv(8, 7));
+    let bytes: Vec<_> = (0..32).map(b64).collect();
+    let mut facts: Vec<_> = bytes.iter().copied().filter(|&i| i != b64(17))
+        .map(|i| Fact { vector: true, ..Fact::new(Formula::plain(at(i))) }).collect();
+    let goal = Formula { vars: vec![t], m: implies(ult(t, b64(32)), at(t)), idx: vec![t] };
+    let proved = |facts: &[Fact], l0| {
+        let mut sv = Solver::new().unwrap();
+        let result = sv.prove(facts, l0, &goal, &bytes, &[]) == Verdict::Proved;
+        (result, sv.queries)
+    };
+    assert!(!proved(&facts, false).0);
+    facts.push(Fact::new(Formula { vars: vec![t], m: implies(eq(t, b64(17)), at(t)), idx: vec![t] }));
+    // One question for the rest, one per byte, and a retry for byte 17.
+    assert_eq!(proved(&facts, false), (true, 34));
+    assert!(!proved(&facts, true).0, "memory contents cannot prove safety");
+}

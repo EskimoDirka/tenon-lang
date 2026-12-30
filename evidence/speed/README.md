@@ -315,3 +315,35 @@ time target/release/tenon check target/missing-offset.tn > target/missing-offset
 
 The corresponding regression can be run separately with
 `cargo test --locked --test broken_library missing_avx2_hit_offset -- --ignored`.
+
+## Fewer facts for vector reads
+
+**Tested** on the same Ryzen 5 7600X with Rust 1.100.1 and Z3 5.5.0.
+A profile of D113 on the missing-offset example above attributed 15.59 s of a
+16.13 s check to proving that no earlier byte matched on one return path.
+That claim used 129 questions, one for positions outside the load and one per
+byte read. Grouping four bytes per question took 9.47 s for the whole check
+in a trial. Groups of 8, 16 and 32 took 16.74, 19.58 and 21.38 s respectively.
+
+D114 keeps individual byte checks. It tries each byte without quantified facts
+before using the full question. On the broken example both versions asked
+1,043 questions. The first pass proved the loaded bytes with less work.
+
+| Check | D113 seconds | D114 seconds | Median reduction |
+|---|---|---|---|
+| Missing offset | 16.564, 17.277, 16.884 | 6.573, 6.977, 6.352 | 61.1% |
+| find_byte_avx2 | 15.053, 16.850, 16.652 | 6.714, 7.070, 7.468 | 57.5% |
+| find_difference_avx2 | 16.728, 17.630, 18.514 | 7.019, 7.398, 7.630 | 58.0% |
+| find_byte | 3.907, 3.870, 4.445 | 2.555, 2.747, 3.480 | 29.7% |
+| find_difference | 4.069, 4.286, 4.460 | 2.514, 2.366, 2.643 | 41.3% |
+| find_crlf | 1.554, 1.706, 1.625 | 0.923, 0.938, 0.959 | 42.3% |
+
+For each pair, time a fresh release process from launch to exit, with no
+server. Use `tenon check FILE BLOCK --stats` for the named blocks in
+`programs/bytes_avx2.tn` or `programs/bytes.tn`. For the fault use the file
+generated above with no block name. Run each pair in table order with D114
+first, repeat with D113 first, then repeat with D114 first. Compare the JSON
+after removing only the top-level `stats` field. All 18 comparisons matched.
+The D113 binary was built from the code in PR #16. These timings cover
+`check` with Z3 alone. A separate `build` with Z3 and Bitwuzla 0.11.1
+verified all four AVX2 library blocks at L2.
