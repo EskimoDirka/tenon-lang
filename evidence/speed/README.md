@@ -459,3 +459,54 @@ To omit each of the four vectors in turn, run
 
 A separate release build proved all four routines in `programs/bytes_avx2.tn`
 at L2 with Z3 5.5.0 and Bitwuzla 0.11.1.
+
+## Single matches at AVX2 search boundaries
+
+On a Ryzen 5 7600X, build D117 (`5e9f5e7`) and D118 with
+`cargo build --release --locked`. From the repo root run
+`python3 evidence/speed/avx2_faults.py PATH_TO_D117 PATH_TO_D118 --search`.
+Each time includes a fresh process and its output, with Z3 5.5.0 and the
+default seed. The second pair reverses the order of the binaries.
+The first four rows were rerun after the first ordering correction.
+The six controls below them are from the initial D118 run. Their headers
+do not select the search probes. The final correction moves solver proposals
+ahead of the probes. None of these ten cases needs solver-proposed inputs.
+
+| Check | D117 seconds | D118 seconds | Questions D117 → D118 |
+|---|---|---|---|
+| skip-byte | 6.007, 5.819, 5.980 | 1.954, 1.896, 1.980 | 611 → 366 |
+| wrong-load | 6.304, 6.414, 6.373 | 1.507, 1.503, 1.502 | 823 → 368 |
+| find_byte_avx2 | 3.476, 3.556, 3.515 | 3.324, 3.446, 3.890 | 864 → 864 |
+| missing-offset | 3.146, 3.473, 3.382 | 3.091, 3.223, 3.325 | 702 → 702 |
+| wrong-mask | 1.935, 2.092, 2.032 | 1.932, 2.119, 2.061 | 384 → 384 |
+| find_difference_avx2 | 3.940, 4.282, 4.066 | 4.006, 4.153, 4.038 | 880 → 880 |
+| missed-store | 1.401, 1.568, 1.550 | 1.414, 1.622, 1.578 | 1445 → 1445 |
+| wrong-store | 3.291, 3.840, 3.467 | 3.269, 3.747, 3.173 | 1613 → 1613 |
+| fill_bytes_avx2 | 0.583, 0.701, 0.587 | 0.592, 0.694, 0.583 | 917 → 917 |
+| copy_bytes_avx2 | 1.087, 1.243, 1.094 | 1.104, 1.295, 1.077 | 937 → 937 |
+
+Median rejection time fell 67.3% for a 129-byte step and 76.4% for
+a duplicated load. In a separate instrumented D117 run the initial
+verdict and repair search took 3.70 and 1.80 seconds for the skipped
+byte, 2.64 and 3.33 for the wrong load. A trial with just the four
+inputs below needed no solver queries for repairs on either fault.
+
+- At length 129 the skipped match at offset 128 leads to a return of 129.
+  At length 257 it breaks the invariant. D117 stopped after five unfinished
+  tests. D118 reports a failed test and retains the decrease error.
+- With the wrong load, the only match at offset 64 is missed at length
+  128. At length 256 it breaks the invariant. The report falls from L1
+  to L0 because the tests now expose the error.
+
+Both faults still fail with the same diagnostic codes and lines. The
+examples now come from runs, diagnostic order can change and mutation
+testing is skipped. The older missing-offset case gets a different failed
+input. The correct search passes 304 tests instead of 294 and took 2.0%
+less time at the median. All other reports matched after removing statistics.
+Three pairs on one machine do not establish a speed change on correct code.
+
+Run `cargo test --locked --test broken_library avx2_search_boundary_faults -- --ignored`
+to check both failures and the longer invariant examples.
+
+A separate release build proved the four AVX2 routines at L2 with Z3
+5.5.0 and Bitwuzla 0.11.1.

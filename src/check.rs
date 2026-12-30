@@ -103,7 +103,7 @@ fn hash(t: &str) -> String {
 /// Inputs that depend only on the header.
 struct Inputs {
     small: Vec<Input>,
-    /// Small, generated, solver-proposed and comparison inputs in that order.
+    /// All test inputs in execution order.
     all: Vec<Input>,
 }
 
@@ -113,10 +113,28 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
     if resolve(b).is_ok() {
         i.small = interp::small_inputs(b);
         i.all = i.small.clone();
+        // proposed() can grow i.small later, without growing this prefix.
+        let prefix = i.all.len();
         i.all.extend(interp::generated(b, o.seed, o.tests).into_iter().filter(|x| !i.small.contains(x)));
         // A block without any `need` has inputs enough.
         if i.all.len() < FEW && !b.need.is_empty() {
             proposed(b, &mut i, sv);
+        }
+        // A broken search may exhaust the unfinished-run limit before a
+        // late match is tried. Keep these cases ahead of the random draws.
+        let search = interp::search_inputs(b);
+        if !search.is_empty() {
+            // The cross-check and mutation score expect every small input
+            // first. Move solver proposals ahead of the random draws too.
+            i.all[prefix..].rotate_right(i.small.len() - prefix);
+            let mut rest = i.all.split_off(i.small.len());
+            for x in search {
+                if !i.all.contains(&x) {
+                    i.all.push(x);
+                }
+            }
+            rest.retain(|x| !i.all[i.small.len()..].contains(x));
+            i.all.extend(rest);
         }
         for x in interp::comparison_inputs(b) {
             if !i.all.contains(&x) {

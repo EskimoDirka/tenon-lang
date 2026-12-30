@@ -223,6 +223,42 @@ pub fn generated(b: &Block, seed: u64, want: usize) -> Vec<Input> {
     out
 }
 
+/// A single match at a vector boundary in a 128-byte search step, or just
+/// beyond it. Try both a return and a second iteration after the first step.
+pub(crate) fn search_inputs(b: &Block) -> Vec<Input> {
+    let mut out = vec![];
+    if b.avx2.is_none() || b.ins.len() != 3 {
+        return out;
+    }
+    let rs = regions(b);
+    let [buf] = rs.as_slice() else { return out };
+    let Len::Name(n) = &buf.len else { return out };
+    if buf.mutable || buf.elem != 1 {
+        return out;
+    }
+    let Some(width) = b.ins.iter().find(|x| x.name == *n).and_then(|x| x.ty.number()) else { return out };
+    if !b.ins.iter().any(|x| x.name != *n && x.ty == Ty::Int(8)) {
+        return out;
+    }
+    for step in [128, 256] {
+        for at in [0, 32, 64, 96, 128] {
+            let len = step + u64::from(at == 128);
+            if low(len, width) != len {
+                continue;
+            }
+            let ints = b.ins.iter().filter(|x| x.ty.number().is_some())
+                .map(|x| (x.name.clone(), if x.name == *n { len } else { 1 })).collect();
+            let mut bytes = vec![0; len as usize];
+            bytes[at] = 1;
+            let i = Input { ints, mem: vec![bytes] };
+            if allowed(b, &rs, &i).is_some() {
+                out.push(i);
+            }
+        }
+    }
+    out
+}
+
 /// Random byte buffers usually differ immediately. For two read-only byte
 /// regions sharing their only scalar input, isolate each 32-byte comparison
 /// in a 128-byte step. A second step also exercises the loop invariant.
@@ -893,4 +929,31 @@ fn comparison_inputs_obey_the_header() {
     assert!(inputs(&source.replace("b: &[u8; n]", "b: &mut [u8; n]")).is_empty());
     assert!(inputs(&source.replace("b: &[u8; n]", "b: &[u8; 128]")).is_empty());
     assert!(inputs(&source.replace("  cpu avx2\n", "")).is_empty());
+}
+
+#[test]
+fn search_inputs_obey_the_header() {
+    let source = include_str!("../programs/bytes_avx2.tn");
+    let inputs = |src: &str| {
+        let b = parse(src).unwrap().into_iter().find(|b| b.name == "find_byte_avx2").unwrap();
+        search_inputs(&b)
+    };
+    let cases = inputs(source);
+    assert_eq!(cases.len(), 10);
+    for (k, i) in cases.iter().enumerate() {
+        let at = 32 * (k % 5);
+        let n = 128 * (1 + k / 5) + usize::from(at == 128);
+        assert_eq!(i.ints, [("n".into(), n as u64), ("want".into(), 1)]);
+        let mut expected = vec![0; n];
+        expected[at] = 1;
+        assert_eq!(i.mem, [expected]);
+    }
+    assert_eq!(inputs(&source.replace("rsi = n: u64", "sil = n: u8")), cases[..5]);
+    assert_eq!(inputs(&source.replace("  give r <= n", "  need n > 129\n  give r <= n")), cases[5..]);
+    assert!(inputs(&source.replace("buf: &[u8; n]", "buf: &mut [u8; n]")).is_empty());
+    assert!(inputs(&source.replace("dl = want: u8", "edx = want: u32")).is_empty());
+    assert!(inputs(&source.replace("  cpu avx2\n", "")).is_empty());
+    let reordered = source.replace("  in rsi = n: u64\n  in dl = want: u8", "  in dl = key: u8\n  in rsi = n: u64")
+        .replace("want", "key");
+    assert_eq!(inputs(&reordered)[0].ints, [("key".into(), 1), ("n".into(), 128)]);
 }

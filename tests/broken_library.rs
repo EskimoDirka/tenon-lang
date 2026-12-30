@@ -146,3 +146,105 @@ fn missing_avx2_comparison_operand() {
         assert!(c.json.to_string().contains("\"kind\":\"run\",\"in\":{\"n\":256}"));
     }
 }
+
+/// A unique match at the skipped position must be reported even when
+/// other inputs run until the step limit.
+#[test]
+#[ignore = "slow AVX2 rejection benchmark"]
+fn avx2_search_boundary_faults() {
+    let good = block("find_byte_avx2");
+    for (from, to, n, at) in [
+        ("add rax, 128", "add rax, 129", 129, 128),
+        ("vmovdqu ymm3, ymmword [rdi + rax + 64]", "vmovdqu ymm3, ymmword [rdi + rax + 32]", 128, 64),
+    ] {
+        assert_eq!(good.matches(from).count(), 1);
+        let c = check(&good.replace(from, to));
+        let r = &c.reports[0];
+        assert!(!c.ok && !r.tested && !r.holds, "{}", c.json);
+        let mut errors: Vec<_> = r.problems.iter().map(|p| (p.d.code, p.d.line)).collect();
+        errors.sort();
+        let mut expected = vec![("E-GIVE", 10), ("E-INV", 27)];
+        if at == 128 {
+            expected.insert(0, ("E-DEC", 28));
+        }
+        assert_eq!(errors, expected);
+        assert!(r.problems.iter().all(|p| p.repairs.is_empty()));
+        let (line, input) = r.tests.as_ref().unwrap().failed.as_ref().unwrap();
+        assert_eq!(*line, 10);
+        assert_eq!(input.ints, [("n".into(), n as u64), ("want".into(), 1)]);
+        let mut buf = vec![0; n];
+        buf[at] = 1;
+        assert_eq!(input.mem, [buf]);
+        assert!(c.json.to_string().contains(&format!("\"kind\":\"run\",\"in\":{{\"n\":{},", n + 128)));
+    }
+}
+
+fn check_search_order(branches: &str) -> Checked {
+    use tenon::check::{check_logged, Opts};
+    let src = format!("block order
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber flags
+  stack 0
+  cpu avx2
+  need n >= 6
+  need n <= 16 || n == 128
+  need want == 1
+  need buf[0] == 1
+  give r == n
+{{
+{branches}
+  xor eax, eax
+loop @l
+  inv rax < 0x186a0
+  dec 0x186a0 - rax
+  add rax, 1
+  cmp rax, 0x186a0
+  jb @l
+  mov rax, rsi
+@done:
+  vzeroupper
+  ret
+}}
+");
+    check_logged(&src, None, &Opts { seed: 5, ..Opts::default() }, &mut Solver::new().unwrap())
+}
+
+/// Seed 5 gives fewer than ten inputs and triggers solver proposals. Five
+/// generated runs hit the step limit before a misplaced boundary test.
+#[test]
+fn search_before_unfinished_draws() {
+    let c = check_search_order("  xor eax, eax
+  cmp rsi, 128
+  je @done
+  mov rax, rsi
+  cmp rsi, 8
+  je @spin
+  cmp rsi, 11
+  je @spin
+  cmp rsi, 12
+  je @spin
+  cmp rsi, 15
+  jne @done
+@spin:");
+    let tests = c.reports[0].tests.as_ref().unwrap();
+    assert_eq!(tests.unfinished, 0);
+    let (line, input) = tests.failed.as_ref().unwrap();
+    assert_eq!(*line, 13);
+    assert_eq!(input.mem[0].len(), 128);
+    assert_eq!(input.mem[0][0], 1);
+}
+
+/// A long boundary run can time out on a proven block. Solver proposals
+/// count as small cases, but the inserted 128-byte input must not.
+#[test]
+fn search_probe_can_be_unfinished() {
+    let c = check_search_order("  mov rax, rsi
+  cmp rsi, 128
+  jne @done");
+    assert!(c.ok, "{}", c.json);
+    assert_eq!(c.reports[0].level, tenon::check::Level::Proven);
+    assert!(c.reports[0].tests.as_ref().unwrap().unfinished > 0);
+}
