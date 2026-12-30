@@ -1,4 +1,4 @@
-"""Reproduce D116 or D117 (--mask). Run from the repo root with two release binaries."""
+"""Reproduce D116, D117 (--mask) or D118 (--search). Run from the repo root with two release binaries."""
 import json
 import os
 from pathlib import Path
@@ -9,6 +9,7 @@ import time
 
 LIBRARY = Path("programs/bytes_avx2.tn")
 FAULTS = {
+    "missing-offset": ("find_byte", "  add rax, 64\n", ""),
     "missed-store": ("fill_bytes", "vmovdqu ymmword [rdi + rcx + 64], ymm0", "vmovdqu ymmword [rdi + rcx + 32], ymm0"),
     "wrong-store": ("copy_bytes", "vmovdqu ymmword [rdi + rcx + 64], ymm2", "vmovdqu ymmword [rdi + rcx + 64], ymm1"),
     "skip-byte": ("find_byte", "add rax, 128", "add rax, 129"),
@@ -47,7 +48,43 @@ def compare_masks(report, name, candidate):
                 assert example["in"] == {"n": length}
 
 
-def check(binary, name, directory, candidate, mask):
+def compare_search(report, name, candidate):
+    block = report["blocks"][0]
+    if name == "find_byte_avx2":
+        assert block["tests"].pop("passed") == (304 if candidate else 294)
+    if name not in ("skip-byte", "wrong-load", "missing-offset"):
+        return
+    tests = block.pop("tests")
+    skip = name == "skip-byte"
+    offset = name == "missing-offset"
+    if candidate:
+        length, at = (129, 128) if skip else (128, 64)
+        failed = tests["failed"]
+        assert failed["line"] == (11 if offset else 10)
+        assert failed["in"] == {"n": length, "want": 1}
+        assert failed["mem"] == {"buf": "00" * at + "01" + "00" * (length - at - 1)}
+    elif skip:
+        assert tests["unfinished"] == 5
+    elif offset:
+        assert tests["failed"]["line"] == 11
+    else:
+        assert tests["passed"] == 294
+    if not offset:
+        assert (block.pop("mutants") is None) == candidate
+    if name == "wrong-load":
+        assert block.pop("level") == ("L0" if candidate else "L1")
+    block["errors"].sort(key=lambda e: e["line"])
+    for e in block["errors"]:
+        if e["code"] == "E-DEC":
+            continue
+        example = e.pop("example")
+        assert example["kind"] == ("run" if candidate or offset else "step")
+        if candidate:
+            n = length + (128 if e["code"] == "E-INV" else 0)
+            assert example["in"] == {"n": n, "want": 1}
+
+
+def check(binary, name, directory, candidate, mode):
     args = [directory / f"{name}.tn"] if name in FAULTS else [LIBRARY, name]
     env = dict(os.environ, TENON_Z3=str(Path("tools/z3").resolve()))
     start = time.monotonic()
@@ -58,7 +95,9 @@ def check(binary, name, directory, candidate, mask):
     stats = report.pop("stats")
     print(name, binary, round(seconds, 3), stats["queries"], flush=True)
     assert report["ok"] == (name not in FAULTS)
-    if mask:
+    if mode == "--search":
+        compare_search(report, name, candidate)
+    elif mode == "--mask":
         compare_masks(report, name, candidate)
     elif name.endswith("-store"):
         errors = report["blocks"][0]["errors"]
@@ -75,13 +114,16 @@ def check(binary, name, directory, candidate, mask):
 
 
 def main(base, candidate, mode=None):
-    assert mode in (None, "--mask")
+    assert mode in (None, "--mask", "--search")
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         plant(directory)
         cases = ["missed-store", "wrong-store", "fill_bytes_avx2", "copy_bytes_avx2",
                  "skip-byte", "wrong-load", "wrong-mask"]
-        if mode:
+        if mode == "--search":
+            cases = ["skip-byte", "wrong-load", "find_byte_avx2", "missing-offset",
+                     "wrong-mask", "find_difference_avx2", *cases[:4]]
+        elif mode == "--mask":
             cases = ["wrong-mask", "find_difference_avx2", *cases[:-1]]
         for order in [(base, candidate), (candidate, base), (base, candidate)]:
             for name in cases:

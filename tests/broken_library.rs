@@ -146,3 +146,35 @@ fn missing_avx2_comparison_operand() {
         assert!(c.json.to_string().contains("\"kind\":\"run\",\"in\":{\"n\":256}"));
     }
 }
+
+/// A unique match at the skipped position must be reported even when
+/// other inputs run until the step limit.
+#[test]
+#[ignore = "slow AVX2 rejection benchmark"]
+fn avx2_search_boundary_faults() {
+    let good = block("find_byte_avx2");
+    for (from, to, n, at) in [
+        ("add rax, 128", "add rax, 129", 129, 128),
+        ("vmovdqu ymm3, ymmword [rdi + rax + 64]", "vmovdqu ymm3, ymmword [rdi + rax + 32]", 128, 64),
+    ] {
+        assert_eq!(good.matches(from).count(), 1);
+        let c = check(&good.replace(from, to));
+        let r = &c.reports[0];
+        assert!(!c.ok && !r.tested && !r.holds, "{}", c.json);
+        let mut errors: Vec<_> = r.problems.iter().map(|p| (p.d.code, p.d.line)).collect();
+        errors.sort();
+        let mut expected = vec![("E-GIVE", 10), ("E-INV", 27)];
+        if at == 128 {
+            expected.insert(0, ("E-DEC", 28));
+        }
+        assert_eq!(errors, expected);
+        assert!(r.problems.iter().all(|p| p.repairs.is_empty()));
+        let (line, input) = r.tests.as_ref().unwrap().failed.as_ref().unwrap();
+        assert_eq!(*line, 10);
+        assert_eq!(input.ints, [("n".into(), n as u64), ("want".into(), 1)]);
+        let mut buf = vec![0; n];
+        buf[at] = 1;
+        assert_eq!(input.mem, [buf]);
+        assert!(c.json.to_string().contains(&format!("\"kind\":\"run\",\"in\":{{\"n\":{},", n + 128)));
+    }
+}

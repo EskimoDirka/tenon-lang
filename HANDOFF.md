@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #19 merged
-D116 at `4612550`. D117 builds on that revision.
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #20 merged
+D117 at `e6639eb`. D118 builds on that revision.
 
 ## Where development stands
 
@@ -37,9 +37,16 @@ fell from 13.83 to 1.95 seconds. Run
 `cargo test --locked --test broken_library missing_avx2_comparison_operand -- --ignored`
 to check all four omissions.
 
-Next, profile `skip-byte` and `wrong-load` in `find_byte_avx2`. Both still
-take about six seconds. Separate proof and repair costs. Check whether
-inputs with a single late match reach the faulty paths.
+D118 tries single matches at vector boundaries before random draws.
+The [paired checks](evidence/speed/README.md#single-matches-at-avx2-search-boundaries)
+show median rejection times of 2.00 s for `skip-byte` and 1.64 s for
+`wrong-load`. Run
+`cargo test --locked --test broken_library avx2_search_boundary_faults -- --ignored`
+to reproduce the concrete failures.
+
+Next, profile the bit-scan proofs shared by correct searches and the
+missing-offset case. The ten new tests did not reduce their solver
+query counts. Measure full-proof retries as well as wall time.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.

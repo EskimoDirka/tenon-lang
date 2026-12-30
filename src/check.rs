@@ -103,7 +103,7 @@ fn hash(t: &str) -> String {
 /// Inputs that depend only on the header.
 struct Inputs {
     small: Vec<Input>,
-    /// Small, generated, solver-proposed and comparison inputs in that order.
+    /// All test inputs in execution order.
     all: Vec<Input>,
 }
 
@@ -118,6 +118,11 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
         if i.all.len() < FEW && !b.need.is_empty() {
             proposed(b, &mut i, sv);
         }
+        // A broken search may exhaust the unfinished-run limit before a
+        // late match is tried. Keep these cases ahead of the random draws.
+        let search: Vec<_> = interp::search_inputs(b).into_iter().filter(|x| !i.all.contains(x)).collect();
+        let start = i.small.len();
+        i.all.splice(start..start, search);
         for x in interp::comparison_inputs(b) {
             if !i.all.contains(&x) {
                 i.all.push(x);
