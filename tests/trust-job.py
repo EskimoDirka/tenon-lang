@@ -15,8 +15,9 @@ import tempfile
 from pathlib import Path
 
 FILE = Path(sys.argv[1] if sys.argv[1:] else Path(__file__).resolve().parents[1] / ".github/workflows/trust.yml")
-REAL = "#!/bin/sh\n# Refuses a change of `code`, as the real one does without a review.\nfor head in \"$@\"; do case $head in check|target/*) ;; *) last=$head ;; esac; done\ngit diff --quiet HEAD \"$last\" -- code\n"
-PLANTED = "#!/bin/sh\nexit 0\n"
+# Each refuses a change of one file, as the real ones refuse unreviewed code and mixed commits.
+REAL = {name: f"#!/bin/sh\nfor a in \"$@\"; do case $a in check|target/*) ;; *) last=$a ;; esac; done\ngit diff --quiet HEAD \"$last\" -- {file}\n" for name, file in [("check-trust.py", "code"), ("check-commits.py", "mixed")]}
+PLANTED = dict.fromkeys(REAL, "#!/bin/sh\nexit 0\n")
 
 
 def values(event):
@@ -85,13 +86,14 @@ def main():
         def git(*a):
             return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *a], cwd=origin, check=True, capture_output=True, text=True).stdout.strip()
 
-        def commit(judge, code, notes):
-            for name in ("check-trust.py", "check-commits.py"):
+        def commit(judge, code, notes, mixed="1"):
+            for name in judge:
                 f = origin / "tools" / name
-                f.write_text(judge)
+                f.write_text(judge[name])
                 f.chmod(0o755)
             (origin / "code").write_text(code)
             (origin / "notes").write_text(notes)
+            (origin / "mixed").write_text(mixed)
             git("add", "-A")
             git("commit", "-qm", "x")
             return git("rev-parse", "HEAD")
@@ -107,6 +109,9 @@ def main():
         harmless = commit(REAL, "1", "2")
         git("checkout", "-qb", "bad", "main")
         bad = commit(REAL, "2", "1")
+        git("checkout", "-qb", "mixed", "main")
+        mixed = commit(REAL, "1", "1", "2")
+        git("checkout", "-q", "bad")
         # The new code comes with its own judge.
         worse = commit(PLANTED, "2", "1")
 
@@ -116,6 +121,7 @@ def main():
         cases = [
             (True, "a harmless change", pr(harmless, "main", first)),
             (False, "unreviewed code", pr(bad, "main", first)),
+            (False, "only the rule for commits is broken", pr(mixed, "main", first)),
             (False, "unreviewed code with a judge of its own", pr(worse, "main", first)),
             (False, "unreviewed code, aimed at a planted judge", pr(bad, "planted", planted)),
             (False, "a harmless change, aimed at a planted judge", pr(harmless, "planted", planted)),
