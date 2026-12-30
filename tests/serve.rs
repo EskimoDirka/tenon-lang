@@ -56,6 +56,15 @@ impl Drop for Run {
     }
 }
 
+/// Writes a program that is run afterwards, in a process of its own. If this one held the file open, a process
+/// that another test starts at that moment would hold it too, and running it would fail with "Text file busy".
+fn copy_program(from: &str, to: &Path) {
+    assert!(Command::new("cp").arg(from).arg(to).status().unwrap().success());
+}
+fn add_a_byte(to: &Path) {
+    assert!(Command::new("sh").args(["-c", "printf '\\0' >> \"$0\""]).arg(to).status().unwrap().success());
+}
+
 fn wrong() -> [String; 3] {
     let change = |from: &str, to: &str| {
         assert!(RIGHT.contains(from));
@@ -177,10 +186,8 @@ fn every_build_has_its_own_server() {
     let r = Run::new("builds");
     r.tenon(&["serve"]);
     let other = r.0.with_extension("exe");
-    let mut text = std::fs::read(env!("CARGO_BIN_EXE_tenon")).unwrap();
-    text.push(0);
-    std::fs::write(&other, text).unwrap();
-    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o700)).unwrap();
+    copy_program(env!("CARGO_BIN_EXE_tenon"), &other);
+    add_a_byte(&other);
     let ask = |how: &[&str]| String::from_utf8(Command::new(&other).args(how).env("TENON_RUN", &r.0).output().unwrap().stdout).unwrap();
     assert!(ask(&["serve", "--stop"]).contains("\"stopped\":false"));
     assert!(ask(&["serve"]).contains("\"started\":true"));
@@ -216,7 +223,7 @@ fn another_solver_has_its_own_server() {
     let r = Run::new("solver");
     let own = r.0.with_extension("z3");
     let from = std::env::var("TENON_Z3").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/z3").into());
-    std::fs::copy(from, &own).unwrap();
+    copy_program(&from, &own);
     let serve = |how: &[&str]| String::from_utf8(Command::new(env!("CARGO_BIN_EXE_tenon")).args(how).env("TENON_RUN", &r.0).env("TENON_Z3", &own).output().unwrap().stdout).unwrap();
     assert!(serve(&["serve"]).contains("\"started\":true"));
     assert!(!r.check(RIGHT).1, "this is the usual solver");
@@ -228,7 +235,7 @@ fn another_solver_has_its_own_server() {
     };
     assert_eq!(ask(1).unwrap(), (Verdict::Proved, false));
     // The file is replaced while the server runs. It gives no new answer, and ends.
-    std::fs::File::options().append(true).open(&own).unwrap().write_all(b"\0").unwrap();
+    add_a_byte(&own);
     assert!(serve(&["serve", "--stop"]).contains("\"stopped\":false"));
     assert!(ask(2).is_err() && ask(1).is_err());
     let _ = std::fs::remove_file(own);
