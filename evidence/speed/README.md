@@ -79,6 +79,19 @@ From 1024 bytes on, before D84 from 512 on, `copy_bytes` and `fill_bytes` use `r
 
 `==` only answers yes or no, `find_difference` says where. **Correction:** the AVX2 copy above (1.07) was timed with buffers that happened to be well aligned. With others it takes 3 times as long as Rust. So `rep movsb` comes first (D70).
 
+With 32-byte registers (`programs/bytes_avx2.tn`, D112), measured beside the versions above on 2026-12-30, with `SKEW` 0, 1 and 16 and both Rust builds. Rows are in `results-avx2-library.txt`:
+
+| Routine | 8 | 32 | 100 | 200 | 500 | 1000 | 2000 | 16 KB |
+|---|---|---|---|---|---|---|---|---|
+| `find_byte_avx2` against `memchr` | 0.42 to 0.50 | 0.47 to 0.53 | 0.71 to 0.72 | 0.59 to 0.66 | 0.65 to 0.72 | 0.67 to 0.75 | 0.83 to 0.97 | 0.93 to 1.2 |
+| `find_byte` | 0.42 to 0.54 | 0.53 to 0.70 | 0.73 to 0.77 | 1.0 to 1.1 | 1.4 to 1.6 | 1.8 to 2.0 | 2.4 to 2.6 | 3.3 to 3.6 |
+| `find_difference_avx2` against `==` | 0.90 to 1.0 | 0.90 | 0.97 to 1.0 | 0.95 to 1.0 | 0.97 to 1.2 | 0.97 to 1.3 | 1.0 to 1.4 | 1.0 to 1.5 |
+| `find_difference` | 0.83 to 0.90 | 1.1 to 1.2 | 1.2 to 1.3 | 1.3 to 1.6 | 1.6 to 1.8 | 2.0 to 2.2 | 2.5 to 2.6 | 3.0 to 3.3 |
+| `copy_bytes_avx2` against Rust | 0.81 to 0.84 | 0.90 | 0.97 to 1.1 | 0.93 to 1.0 | 1.0 to 1.3 | 1.0 to 1.4 | 1.4 to 1.5 | 0.96 to 1.0 |
+| `copy_bytes` | 0.81 to 0.84 | 0.80 to 0.81 | 1.0 to 1.2 | 1.1 to 1.2 | 1.7 to 1.8 | 1.9 to 2.4 | 1.4 to 1.5 | 0.97 to 1.0 |
+| `fill_bytes_avx2` against Rust | 0.75 to 0.82 | 0.82 to 0.90 | 0.85 to 0.99 | 0.92 to 0.95 | 0.95 to 1.3 | 1.1 to 1.8 | 1.5 to 1.6 | 0.99 to 1.0 |
+| `fill_bytes` | 0.75 to 0.82 | 0.82 to 0.91 | 0.78 to 1.0 | 0.91 to 1.2 | 1.2 to 1.7 | 1.5 to 2.3 | 1.5 to 1.6 | 0.99 to 1.0 |
+
 ## On an AMD processor
 
 The same library (commit 2963fc1) on a Ryzen 5 7600X, a desktop PC: **tested** with the same program, lengths 8 to 16384, three alignments and two Rust builds. The times are the lowest of three runs, because the PC was in use: the runs differed by 0.7 % at the median and by up to 24 % for 95 of 100 measurements. `results-amd.txt` has the times behind this table.

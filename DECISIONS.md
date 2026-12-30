@@ -1109,3 +1109,24 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
   - Code with 32-byte instructions: 12 of 12 right, all at the first attempt.
   - Cost: 1.70 of the 3.5 million tokens, plus a short question to three agents afterwards. Four haiku agents made one call besides the benchmark's commands, all after their program was accepted, by their own account.
   - **What it does not show:** the tasks have fixed lengths and no loops. A loop with 32-byte registers over any length, as in the library, is harder.
+
+## D112. The library with 32-byte registers
+
+- **`programs/bytes_avx2.tn`** has `copy_bytes_avx2`, `fill_bytes_avx2`, `find_byte_avx2` and `find_difference_avx2`: the contracts of D69 and D78, plus `cpu avx2`. All are L2 with both solvers.
+- **Where. Options:** (a) use AVX2 in the old blocks; (b) new blocks in `bytes.tn`; (c) a file of its own. (c): with (a) every caller would need `cpu avx2`, and with (b) every report about `bytes.tn` would list `cpu-has-avx2` as assumed. The caller chooses the version, because Tenon does not look at the CPU by itself (D110).
+- **How:** 128 bytes per pass, for shorter regions 32, below that the code of `bytes.tn`. The last bytes go through the same loop again, or are copied first.
+- **How the proof shaped the code** (tested): the first version left the 128-byte loop into the 32-byte loop at four places, and two claims ran out of steps. Each way into a loop is proven separately, with all facts of the loop before it. Now nothing leads from one loop into the other, and a hit is found from the four masks. That is proven in about 50 s for each search, and copies in 2 s.
+- **Margins:** proven with four other seeds of Z3, and with half of the step budget. The copy and the fill were tried with one other seed only.
+- **Mistakes:** 14 planted ones are refused. Eight took 32 to 233 s, so only quick ones are in `tests/broken_library.rs`.
+- **The limit for `rep`** is 1536 here, 1024 in `bytes.tn`. If the destination starts at a multiple of 32, the loop is faster up to about 3000 bytes. If not, `rep` is faster from about 1300 on. A block cannot see which it is (D70).
+- **Result** (tested, one Intel CPU, three alignments, two Rust builds), time divided by that of the best Rust function. In brackets: the same for `bytes.tn` in the same session.
+
+  | Routine | 32 bytes | 100 | 1000 | 16 KB |
+  |---|---|---|---|---|
+  | search, `memchr` | 0.47 to 0.53 (0.53 to 0.70) | 0.71 to 0.72 (0.73 to 0.77) | 0.67 to 0.75 (1.8 to 2.0) | 0.93 to 1.2 (3.3 to 3.6) |
+  | compare, `==` | 0.90 (1.1 to 1.2) | 0.97 to 1.0 (1.2 to 1.3) | 0.97 to 1.3 (2.0 to 2.2) | 1.0 to 1.5 (3.0 to 3.3) |
+  | copy | 0.90 (0.80) | 0.97 to 1.1 (1.0 to 1.2) | 1.0 to 1.4 (1.9 to 2.4) | 0.96 to 1.0 (same) |
+  | fill | 0.82 to 0.90 (same) | 0.85 to 0.99 (0.78 to 1.0) | 1.1 to 1.8 (1.5 to 2.3) | 0.99 to 1.0 (same) |
+
+  The higher numbers belong to regions that do not start at a multiple of 32.
+- **Not done:** `find_crlf`, `insert_byte` and `reverse_bytes`. The first two could use the same instructions. Reversing needs one that Tenon lacks (`vpshufb`).

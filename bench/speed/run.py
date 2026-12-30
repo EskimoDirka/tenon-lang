@@ -2,13 +2,15 @@
 
 Builds the Rust side twice: for any x86-64 CPU, and for CPUs with AVX2.
 The first lines give the level of each block. TENON names another checker binary,
-TENON_Z3 its solver.
+TENON_Z3 its solver. SIZES, SKEW and ONLY (names of routines) choose what is timed.
+A block that did not change since the last time is not proven again.
 """
-import json, os, pathlib, subprocess, sys, tempfile
+import hashlib, json, os, pathlib, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).parent
 SAMPLES = ["samples/copy.tn", "samples/fill.tn", "samples/find_byte.tn"]
 LIBRARY = [("programs/bytes.tn", n) for n in ("copy_bytes", "fill_bytes", "find_byte", "find_difference", "find_crlf", "reverse_bytes", "insert_byte")]
+LIBRARY += [("programs/bytes_avx2.tn", f"{n}_avx2") for n in ("copy_bytes", "fill_bytes", "find_byte", "find_difference")]
 SOLVED = [f"bench/solutions/tenon/{n}.tn" for n in ("find_crlf", "reverse", "insert_byte", "add192")]
 TENON = os.environ.get("TENON", "target/release/tenon")
 
@@ -19,13 +21,22 @@ cpus = ["x86-64", "x86-64-v3"] if V3 <= set(flags) else ["x86-64"]
 
 lines = []
 files = [*SAMPLES, *SOLVED, *sorted(map(str, (HERE / "tenon").glob("*.tn")))]
+known = pathlib.Path("target/speed/known.json")  # what was checked before, by the checker and the text
+seen = json.loads(known.read_text()) if known.exists() else {}
+checker = hashlib.sha256(pathlib.Path(TENON).read_bytes()).hexdigest()
 for f, name in [*((f, pathlib.Path(f).stem) for f in files), *LIBRARY]:
-    out = json.loads(subprocess.run([TENON, "list", f, name], capture_output=True, text=True).stdout)
-    if "code" not in out:
-        sys.exit(f"{f}: {out}")
-    report = json.loads(subprocess.run([TENON, "check", f, name], capture_output=True, text=True).stdout)
-    print(f"# {os.path.relpath(f)} {name}: {report['blocks'][0]['level']}")
-    lines.append(("lib_" if f.startswith("programs/") else "") + name + " " + "".join(i["bytes"] for i in out["code"]))
+    key = f"{checker} {hashlib.sha256(pathlib.Path(f).read_bytes()).hexdigest()} {name}"
+    if key not in seen:
+        out = json.loads(subprocess.run([TENON, "list", f, name], capture_output=True, text=True).stdout)
+        if "code" not in out:
+            sys.exit(f"{f}: {out}")
+        report = json.loads(subprocess.run([TENON, "check", f, name], capture_output=True, text=True).stdout)
+        seen[key] = [report["blocks"][0]["level"], "".join(i["bytes"] for i in out["code"])]
+        known.parent.mkdir(parents=True, exist_ok=True)
+        known.write_text(json.dumps(seen))
+    level, code = seen[key]
+    print(f"# {os.path.relpath(f)} {name}: {level}")
+    lines.append(("lib_" if f.startswith("programs/") else "") + name + " " + code)
 with tempfile.TemporaryDirectory() as d:
     code = pathlib.Path(d) / "code.txt"
     code.write_text("\n".join(lines))

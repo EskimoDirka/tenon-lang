@@ -1,5 +1,5 @@
-//! `programs/bytes.tn`, the library of fast routines: proven, called from C and from
-//! other blocks. `broken_library.rs` breaks it.
+//! `programs/bytes.tn` and `programs/bytes_avx2.tn`, the libraries of fast routines: proven,
+//! called from C and from other blocks. `broken_library.rs` breaks it.
 use std::path::Path;
 use std::process::Command;
 use tenon::check::{check_source, Checked};
@@ -17,22 +17,32 @@ fn block(name: &str) -> String {
 }
 
 /// `build` proves the file with both solvers. C then compares every routine with its own
-/// functions, for lengths up to 300, around 512 and 1024 and near 4096, and each offset up to 8, against pages that may not be touched.
+/// functions, for lengths up to 300, around 512, 1024 and 1536 and near 4096, and each offset up to 8, against pages that may not be touched.
 #[test]
 fn c_calls_the_library() {
-    let d = std::env::temp_dir().join(format!("tenon-library-{}", std::process::id()));
+    from_c("bytes", &[]);
+}
+#[test]
+fn c_calls_the_avx2_library() {
+    from_c("bytes_avx2", &["-DAVX2"]);
+}
+fn from_c(name: &str, define: &[&str]) {
+    let programs = Path::new(FILE).parent().unwrap();
+    let d = std::env::temp_dir().join(format!("tenon-library-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let run = |c: &mut Command| {
         let o = c.output().unwrap();
         assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         o.stdout
     };
-    run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build", FILE]).arg(d.join("bytes")));
+    run(Command::new(env!("CARGO_BIN_EXE_tenon")).arg("build").arg(programs.join(name).with_extension("tn")).arg(d.join(name)));
     let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library.c");
     let exe = d.join("main");
     for extra in [&[][..], &["-DTENON_CHECK"]] {
-        run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(&main).arg(d.join("bytes.s")).args(extra));
-        assert_eq!(run(&mut Command::new(&exe)), b"all right\n");
+        run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(&main).arg(d.join(name).with_extension("s")).args(define).args(extra));
+        let said = run(&mut Command::new(&exe));
+        let skipped = !define.is_empty() && !std::is_x86_feature_detected!("avx2") && said == b"no AVX2\n";
+        assert!(skipped || said == b"all right\n");
     }
     std::fs::remove_dir_all(&d).unwrap();
 }

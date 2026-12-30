@@ -1,0 +1,681 @@
+# SKEW=0
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+copy	8	rust	3.56	1.00
+copy	8	tenon library	2.94	0.83
+copy	8	tenon library avx2	2.95	0.83
+find_byte	8	rust	5.60	1.00
+find_byte	8	rust memchr	7.06	1.26
+find_byte	8	tenon library	2.95	0.53
+find_byte	8	tenon library avx2	2.94	0.53
+fill_bytes	8	rust	3.55	1.00
+fill_bytes	8	tenon library	2.65	0.75
+fill_bytes	8	tenon library avx2	2.65	0.75
+difference	8	rust	5.13	1.00
+difference	8	rust ==	3.23	0.63
+difference	8	tenon library	2.86	0.56
+difference	8	tenon library avx2	2.91	0.57
+copy	32	rust	2.95	1.00
+copy	32	tenon library	2.36	0.80
+copy	32	tenon library avx2	2.65	0.90
+find_byte	32	rust	11.52	1.00
+find_byte	32	rust memchr	5.60	0.49
+find_byte	32	tenon library	2.96	0.26
+find_byte	32	tenon library avx2	2.65	0.23
+fill_bytes	32	rust	3.24	1.00
+fill_bytes	32	tenon library	2.65	0.82
+fill_bytes	32	tenon library avx2	2.65	0.82
+difference	32	rust	13.68	1.00
+difference	32	rust ==	2.95	0.22
+difference	32	tenon library	3.28	0.24
+difference	32	tenon library avx2	2.65	0.19
+copy	100	rust	3.84	1.00
+copy	100	tenon library	4.37	1.14
+copy	100	tenon library avx2	3.89	1.01
+find_byte	100	rust	31.61	1.00
+find_byte	100	rust memchr	6.15	0.19
+find_byte	100	tenon library	4.47	0.14
+find_byte	100	tenon library avx2	4.43	0.14
+fill_bytes	100	rust	3.87	1.00
+fill_bytes	100	tenon library	3.02	0.78
+fill_bytes	100	tenon library avx2	3.28	0.85
+difference	100	rust	35.78	1.00
+difference	100	rust ==	4.39	0.12
+difference	100	tenon library	5.42	0.15
+difference	100	tenon library avx2	4.39	0.12
+copy	200	rust	6.41	1.00
+copy	200	tenon library	7.69	1.20
+copy	200	tenon library avx2	6.28	0.98
+find_byte	200	rust	79.18	1.00
+find_byte	200	rust memchr	7.25	0.09
+find_byte	200	tenon library	7.31	0.09
+find_byte	200	tenon library avx2	4.35	0.05
+fill_bytes	200	rust	3.94	1.00
+fill_bytes	200	tenon library	4.76	1.21
+fill_bytes	200	tenon library avx2	3.62	0.92
+difference	200	rust	73.29	1.00
+difference	200	rust ==	5.51	0.08
+difference	200	tenon library	8.28	0.11
+difference	200	tenon library avx2	5.26	0.07
+copy	500	rust	7.56	1.00
+copy	500	tenon library	13.18	1.74
+copy	500	tenon library avx2	7.87	1.04
+find_byte	500	rust	166.41	1.00
+find_byte	500	rust memchr	10.08	0.06
+find_byte	500	tenon library	14.42	0.09
+find_byte	500	tenon library avx2	6.56	0.04
+fill_bytes	500	rust	5.45	1.00
+fill_bytes	500	tenon library	8.88	1.63
+fill_bytes	500	tenon library avx2	5.25	0.96
+difference	500	rust	161.20	1.00
+difference	500	rust ==	9.29	0.06
+difference	500	tenon library	16.31	0.10
+difference	500	tenon library avx2	9.00	0.06
+copy	1000	rust	11.55	1.00
+copy	1000	tenon library	22.32	1.93
+copy	1000	tenon library avx2	12.15	1.05
+find_byte	1000	rust	322.29	1.00
+find_byte	1000	rust memchr	15.91	0.05
+find_byte	1000	tenon library	28.80	0.09
+find_byte	1000	tenon library avx2	10.69	0.03
+fill_bytes	1000	rust	8.82	1.00
+fill_bytes	1000	tenon library	14.87	1.69
+fill_bytes	1000	tenon library avx2	9.74	1.10
+difference	1000	rust	316.43	1.00
+difference	1000	rust ==	14.55	0.05
+difference	1000	tenon library	31.17	0.10
+difference	1000	tenon library avx2	14.10	0.04
+copy	2000	rust	16.95	1.00
+copy	2000	tenon library	24.01	1.42
+copy	2000	tenon library avx2	24.04	1.42
+find_byte	2000	rust	607.11	1.00
+find_byte	2000	rust memchr	22.33	0.04
+find_byte	2000	tenon library	53.96	0.09
+find_byte	2000	tenon library avx2	18.46	0.03
+fill_bytes	2000	rust	13.24	1.00
+fill_bytes	2000	tenon library	20.16	1.52
+fill_bytes	2000	tenon library avx2	20.14	1.52
+difference	2000	rust	607.92	1.00
+difference	2000	rust ==	23.97	0.04
+difference	2000	tenon library	59.78	0.10
+difference	2000	tenon library avx2	23.87	0.04
+copy	16384	rust	93.05	1.00
+copy	16384	tenon library	90.65	0.97
+copy	16384	tenon library avx2	90.50	0.97
+find_byte	16384	rust	4840.45	1.00
+find_byte	16384	rust memchr	132.90	0.03
+find_byte	16384	tenon library	437.95	0.09
+find_byte	16384	tenon library avx2	125.80	0.03
+fill_bytes	16384	rust	85.65	1.00
+fill_bytes	16384	tenon library	85.50	1.00
+fill_bytes	16384	tenon library avx2	85.50	1.00
+difference	16384	rust	5258.45	1.00
+difference	16384	rust ==	158.00	0.03
+difference	16384	tenon library	482.20	0.09
+difference	16384	tenon library avx2	164.40	0.03
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+copy	8	rust	3.53	1.00
+copy	8	tenon library	2.94	0.83
+copy	8	tenon library avx2	2.95	0.83
+find_byte	8	rust	4.42	1.00
+find_byte	8	rust memchr	7.08	1.60
+find_byte	8	tenon library	3.83	0.87
+find_byte	8	tenon library avx2	3.53	0.80
+fill_bytes	8	rust	3.24	1.00
+fill_bytes	8	tenon library	2.65	0.82
+fill_bytes	8	tenon library avx2	2.65	0.82
+difference	8	rust	4.71	1.00
+difference	8	rust ==	2.94	0.62
+difference	8	tenon library	2.65	0.56
+difference	8	tenon library avx2	2.94	0.62
+copy	32	rust	2.95	1.00
+copy	32	tenon library	2.37	0.80
+copy	32	tenon library avx2	2.65	0.90
+find_byte	32	rust	11.48	1.00
+find_byte	32	rust memchr	5.31	0.46
+find_byte	32	tenon library	3.54	0.31
+find_byte	32	tenon library avx2	2.65	0.23
+fill_bytes	32	rust	3.04	1.00
+fill_bytes	32	tenon library	2.76	0.91
+fill_bytes	32	tenon library avx2	2.74	0.90
+difference	32	rust	13.87	1.00
+difference	32	rust ==	3.04	0.22
+difference	32	tenon library	3.64	0.26
+difference	32	tenon library avx2	2.73	0.20
+copy	100	rust	3.99	1.00
+copy	100	tenon library	4.17	1.05
+copy	100	tenon library avx2	4.35	1.09
+find_byte	100	rust	31.62	1.00
+find_byte	100	rust memchr	6.20	0.20
+find_byte	100	tenon library	4.72	0.15
+find_byte	100	tenon library avx2	4.43	0.14
+fill_bytes	100	rust	3.56	1.00
+fill_bytes	100	tenon library	3.58	1.00
+fill_bytes	100	tenon library avx2	3.53	0.99
+difference	100	rust	33.50	1.00
+difference	100	rust ==	4.13	0.12
+difference	100	tenon library	5.31	0.16
+difference	100	tenon library avx2	4.18	0.12
+copy	200	rust	5.78	1.00
+copy	200	tenon library	7.15	1.24
+copy	200	tenon library avx2	5.48	0.95
+find_byte	200	rust	78.70	1.00
+find_byte	200	rust memchr	6.96	0.09
+find_byte	200	tenon library	7.17	0.09
+find_byte	200	tenon library avx2	4.58	0.06
+fill_bytes	200	rust	4.57	1.00
+fill_bytes	200	tenon library	4.91	1.07
+fill_bytes	200	tenon library avx2	4.30	0.94
+difference	200	rust	74.58	1.00
+difference	200	rust ==	5.39	0.07
+difference	200	tenon library	8.15	0.11
+difference	200	tenon library avx2	5.20	0.07
+copy	500	rust	7.37	1.00
+copy	500	tenon library	13.25	1.80
+copy	500	tenon library avx2	7.50	1.02
+find_byte	500	rust	168.72	1.00
+find_byte	500	rust memchr	9.55	0.06
+find_byte	500	tenon library	14.51	0.09
+find_byte	500	tenon library avx2	6.57	0.04
+fill_bytes	500	rust	5.64	1.00
+fill_bytes	500	tenon library	8.59	1.52
+fill_bytes	500	tenon library avx2	5.37	0.95
+difference	500	rust	160.70	1.00
+difference	500	rust ==	9.02	0.06
+difference	500	tenon library	16.35	0.10
+difference	500	tenon library avx2	8.90	0.06
+copy	1000	rust	11.66	1.00
+copy	1000	tenon library	22.10	1.90
+copy	1000	tenon library avx2	12.36	1.06
+find_byte	1000	rust	313.72	1.00
+find_byte	1000	rust memchr	14.85	0.05
+find_byte	1000	tenon library	27.80	0.09
+find_byte	1000	tenon library avx2	10.51	0.03
+fill_bytes	1000	rust	8.64	1.00
+fill_bytes	1000	tenon library	13.85	1.60
+fill_bytes	1000	tenon library avx2	9.21	1.07
+difference	1000	rust	360.34	1.00
+difference	1000	rust ==	14.45	0.04
+difference	1000	tenon library	31.04	0.09
+difference	1000	tenon library avx2	14.05	0.04
+copy	2000	rust	16.75	1.00
+copy	2000	tenon library	24.03	1.43
+copy	2000	tenon library avx2	24.03	1.43
+find_byte	2000	rust	605.34	1.00
+find_byte	2000	rust memchr	21.99	0.04
+find_byte	2000	tenon library	53.68	0.09
+find_byte	2000	tenon library avx2	18.23	0.03
+fill_bytes	2000	rust	14.14	1.00
+fill_bytes	2000	tenon library	21.20	1.50
+fill_bytes	2000	tenon library avx2	21.20	1.50
+difference	2000	rust	639.71	1.00
+difference	2000	rust ==	25.57	0.04
+difference	2000	tenon library	63.70	0.10
+difference	2000	tenon library avx2	25.59	0.04
+copy	16384	rust	93.80	1.00
+copy	16384	tenon library	91.10	0.97
+copy	16384	tenon library avx2	90.50	0.96
+find_byte	16384	rust	4833.75	1.00
+find_byte	16384	rust memchr	128.95	0.03
+find_byte	16384	tenon library	437.85	0.09
+find_byte	16384	tenon library avx2	119.45	0.02
+fill_bytes	16384	rust	85.65	1.00
+fill_bytes	16384	tenon library	85.40	1.00
+fill_bytes	16384	tenon library avx2	85.40	1.00
+difference	16384	rust	5629.60	1.00
+difference	16384	rust ==	158.20	0.03
+difference	16384	tenon library	484.80	0.09
+difference	16384	tenon library avx2	164.50	0.03
+# SKEW=1
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+copy	8	rust	3.66	1.00
+copy	8	tenon library	2.96	0.81
+copy	8	tenon library avx2	2.96	0.81
+find_byte	8	rust	5.61	1.00
+find_byte	8	rust memchr	7.06	1.26
+find_byte	8	tenon library	3.04	0.54
+find_byte	8	tenon library avx2	3.04	0.54
+fill_bytes	8	rust	3.53	1.00
+fill_bytes	8	tenon library	2.65	0.75
+fill_bytes	8	tenon library avx2	2.65	0.75
+difference	8	rust	5.30	1.00
+difference	8	rust ==	2.94	0.56
+difference	8	tenon library	2.60	0.49
+difference	8	tenon library avx2	2.65	0.50
+copy	32	rust	2.95	1.00
+copy	32	tenon library	2.37	0.80
+copy	32	tenon library avx2	2.65	0.90
+find_byte	32	rust	11.87	1.00
+find_byte	32	rust memchr	5.42	0.46
+find_byte	32	tenon library	3.04	0.26
+find_byte	32	tenon library avx2	2.70	0.23
+fill_bytes	32	rust	3.24	1.00
+fill_bytes	32	tenon library	2.66	0.82
+fill_bytes	32	tenon library avx2	2.65	0.82
+difference	32	rust	13.68	1.00
+difference	32	rust ==	2.95	0.22
+difference	32	tenon library	3.29	0.24
+difference	32	tenon library avx2	2.65	0.19
+copy	100	rust	4.02	1.00
+copy	100	tenon library	4.64	1.15
+copy	100	tenon library avx2	3.88	0.97
+find_byte	100	rust	33.61	1.00
+find_byte	100	rust memchr	6.52	0.19
+find_byte	100	tenon library	4.81	0.14
+find_byte	100	tenon library avx2	4.70	0.14
+fill_bytes	100	rust	4.11	1.00
+fill_bytes	100	tenon library	3.79	0.92
+fill_bytes	100	tenon library avx2	3.48	0.85
+difference	100	rust	37.47	1.00
+difference	100	rust ==	4.54	0.12
+difference	100	tenon library	5.59	0.15
+difference	100	tenon library avx2	4.39	0.12
+copy	200	rust	6.61	1.00
+copy	200	tenon library	8.22	1.24
+copy	200	tenon library avx2	6.59	1.00
+find_byte	200	rust	74.14	1.00
+find_byte	200	rust memchr	7.00	0.09
+find_byte	200	tenon library	7.36	0.10
+find_byte	200	tenon library avx2	4.15	0.06
+fill_bytes	200	rust	5.03	1.00
+fill_bytes	200	tenon library	5.93	1.18
+fill_bytes	200	tenon library avx2	4.73	0.94
+difference	200	rust	72.90	1.00
+difference	200	rust ==	6.27	0.09
+difference	200	tenon library	9.09	0.12
+difference	200	tenon library avx2	6.00	0.08
+copy	500	rust	7.91	1.00
+copy	500	tenon library	14.02	1.77
+copy	500	tenon library avx2	9.59	1.21
+find_byte	500	rust	165.14	1.00
+find_byte	500	rust memchr	9.92	0.06
+find_byte	500	tenon library	14.93	0.09
+find_byte	500	tenon library avx2	7.15	0.04
+fill_bytes	500	rust	6.28	1.00
+fill_bytes	500	tenon library	10.64	1.69
+fill_bytes	500	tenon library avx2	8.27	1.32
+difference	500	rust	161.68	1.00
+difference	500	rust ==	9.88	0.06
+difference	500	tenon library	17.19	0.11
+difference	500	tenon library avx2	11.37	0.07
+copy	1000	rust	11.82	1.00
+copy	1000	tenon library	28.36	2.40
+copy	1000	tenon library avx2	15.41	1.30
+find_byte	1000	rust	331.68	1.00
+find_byte	1000	rust memchr	16.34	0.05
+find_byte	1000	tenon library	31.32	0.09
+find_byte	1000	tenon library avx2	11.80	0.04
+fill_bytes	1000	rust	9.19	1.00
+fill_bytes	1000	tenon library	21.34	2.32
+fill_bytes	1000	tenon library avx2	16.30	1.77
+difference	1000	rust	326.11	1.00
+difference	1000	rust ==	15.52	0.05
+difference	1000	tenon library	34.45	0.11
+difference	1000	tenon library avx2	19.54	0.06
+copy	2000	rust	17.03	1.00
+copy	2000	tenon library	25.51	1.50
+copy	2000	tenon library avx2	25.51	1.50
+find_byte	2000	rust	607.00	1.00
+find_byte	2000	rust memchr	22.37	0.04
+find_byte	2000	tenon library	57.70	0.10
+find_byte	2000	tenon library avx2	21.05	0.03
+fill_bytes	2000	rust	13.49	1.00
+fill_bytes	2000	tenon library	20.13	1.49
+fill_bytes	2000	tenon library avx2	20.11	1.49
+difference	2000	rust	605.53	1.00
+difference	2000	rust ==	24.76	0.04
+difference	2000	tenon library	64.52	0.11
+difference	2000	tenon library avx2	33.18	0.05
+copy	16384	rust	93.10	1.00
+copy	16384	tenon library	93.25	1.00
+copy	16384	tenon library avx2	93.40	1.00
+find_byte	16384	rust	4839.65	1.00
+find_byte	16384	rust memchr	133.45	0.03
+find_byte	16384	tenon library	468.90	0.10
+find_byte	16384	tenon library avx2	155.45	0.03
+fill_bytes	16384	rust	87.00	1.00
+fill_bytes	16384	tenon library	86.35	0.99
+fill_bytes	16384	tenon library avx2	86.70	1.00
+difference	16384	rust	5971.05	1.00
+difference	16384	rust ==	158.95	0.03
+difference	16384	tenon library	520.80	0.09
+difference	16384	tenon library avx2	234.65	0.04
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+copy	8	rust	3.53	1.00
+copy	8	tenon library	2.94	0.83
+copy	8	tenon library avx2	2.95	0.84
+find_byte	8	rust	4.42	1.00
+find_byte	8	rust memchr	7.07	1.60
+find_byte	8	tenon library	3.53	0.80
+find_byte	8	tenon library avx2	3.24	0.73
+fill_bytes	8	rust	3.24	1.00
+fill_bytes	8	tenon library	2.66	0.82
+fill_bytes	8	tenon library avx2	2.66	0.82
+difference	8	rust	4.71	1.00
+difference	8	rust ==	2.94	0.63
+difference	8	tenon library	2.45	0.52
+difference	8	tenon library avx2	2.65	0.56
+copy	32	rust	2.95	1.00
+copy	32	tenon library	2.38	0.81
+copy	32	tenon library avx2	2.65	0.90
+find_byte	32	rust	11.48	1.00
+find_byte	32	rust memchr	5.04	0.44
+find_byte	32	tenon library	3.26	0.28
+find_byte	32	tenon library avx2	2.65	0.23
+fill_bytes	32	rust	2.95	1.00
+fill_bytes	32	tenon library	2.68	0.91
+fill_bytes	32	tenon library avx2	2.66	0.90
+difference	32	rust	14.30	1.00
+difference	32	rust ==	3.13	0.22
+difference	32	tenon library	3.76	0.26
+difference	32	tenon library avx2	2.82	0.20
+copy	100	rust	3.99	1.00
+copy	100	tenon library	4.30	1.08
+copy	100	tenon library avx2	4.45	1.12
+find_byte	100	rust	31.63	1.00
+find_byte	100	rust memchr	6.18	0.20
+find_byte	100	tenon library	4.73	0.15
+find_byte	100	tenon library avx2	4.43	0.14
+fill_bytes	100	rust	3.54	1.00
+fill_bytes	100	tenon library	3.27	0.92
+fill_bytes	100	tenon library avx2	3.32	0.94
+difference	100	rust	33.50	1.00
+difference	100	rust ==	4.14	0.12
+difference	100	tenon library	5.28	0.16
+difference	100	tenon library avx2	4.13	0.12
+copy	200	rust	6.31	1.00
+copy	200	tenon library	7.75	1.23
+copy	200	tenon library avx2	5.85	0.93
+find_byte	200	rust	76.24	1.00
+find_byte	200	rust memchr	6.82	0.09
+find_byte	200	tenon library	7.00	0.09
+find_byte	200	tenon library avx2	4.45	0.06
+fill_bytes	200	rust	4.73	1.00
+fill_bytes	200	tenon library	5.63	1.19
+fill_bytes	200	tenon library avx2	4.45	0.94
+difference	200	rust	80.76	1.00
+difference	200	rust ==	5.85	0.07
+difference	200	tenon library	9.14	0.11
+difference	200	tenon library avx2	5.99	0.07
+copy	500	rust	7.98	1.00
+copy	500	tenon library	14.66	1.84
+copy	500	tenon library avx2	9.44	1.18
+find_byte	500	rust	172.93	1.00
+find_byte	500	rust memchr	10.00	0.06
+find_byte	500	tenon library	15.57	0.09
+find_byte	500	tenon library avx2	6.90	0.04
+fill_bytes	500	rust	6.12	1.00
+fill_bytes	500	tenon library	10.65	1.74
+fill_bytes	500	tenon library avx2	8.21	1.34
+difference	500	rust	170.76	1.00
+difference	500	rust ==	10.09	0.06
+difference	500	tenon library	17.53	0.10
+difference	500	tenon library avx2	11.10	0.07
+copy	1000	rust	11.93	1.00
+copy	1000	tenon library	25.87	2.17
+copy	1000	tenon library avx2	15.56	1.30
+find_byte	1000	rust	316.62	1.00
+find_byte	1000	rust memchr	15.43	0.05
+find_byte	1000	tenon library	30.13	0.10
+find_byte	1000	tenon library avx2	11.48	0.04
+fill_bytes	1000	rust	8.80	1.00
+fill_bytes	1000	tenon library	20.39	2.32
+fill_bytes	1000	tenon library avx2	15.49	1.76
+difference	1000	rust	371.52	1.00
+difference	1000	rust ==	15.51	0.04
+difference	1000	tenon library	33.84	0.09
+difference	1000	tenon library avx2	19.38	0.05
+copy	2000	rust	16.85	1.00
+copy	2000	tenon library	25.51	1.51
+copy	2000	tenon library avx2	25.51	1.51
+find_byte	2000	rust	622.24	1.00
+find_byte	2000	rust memchr	22.52	0.04
+find_byte	2000	tenon library	59.15	0.10
+find_byte	2000	tenon library avx2	21.84	0.04
+fill_bytes	2000	rust	13.68	1.00
+fill_bytes	2000	tenon library	20.91	1.53
+fill_bytes	2000	tenon library avx2	20.92	1.53
+difference	2000	rust	620.67	1.00
+difference	2000	rust ==	25.43	0.04
+difference	2000	tenon library	66.29	0.11
+difference	2000	tenon library avx2	34.01	0.05
+copy	16384	rust	92.65	1.00
+copy	16384	tenon library	93.50	1.01
+copy	16384	tenon library avx2	93.30	1.01
+find_byte	16384	rust	4834.55	1.00
+find_byte	16384	rust memchr	130.45	0.03
+find_byte	16384	tenon library	471.65	0.10
+find_byte	16384	tenon library avx2	155.05	0.03
+fill_bytes	16384	rust	89.10	1.00
+fill_bytes	16384	tenon library	88.70	1.00
+fill_bytes	16384	tenon library avx2	88.70	1.00
+difference	16384	rust	6050.90	1.00
+difference	16384	rust ==	164.25	0.03
+difference	16384	tenon library	538.85	0.09
+difference	16384	tenon library avx2	243.50	0.04
+# SKEW=16
+# Rust built for x86-64: routine, bytes or elements, version, ns per call, time / Rust's time
+copy	8	rust	3.53	1.00
+copy	8	tenon library	2.95	0.83
+copy	8	tenon library avx2	2.94	0.83
+find_byte	8	rust	5.77	1.00
+find_byte	8	rust memchr	7.28	1.26
+find_byte	8	tenon library	3.04	0.53
+find_byte	8	tenon library avx2	3.03	0.53
+fill_bytes	8	rust	3.55	1.00
+fill_bytes	8	tenon library	2.65	0.75
+fill_bytes	8	tenon library avx2	2.65	0.75
+difference	8	rust	4.45	1.00
+difference	8	rust ==	2.94	0.66
+difference	8	tenon library	2.60	0.58
+difference	8	tenon library avx2	2.65	0.60
+copy	32	rust	2.95	1.00
+copy	32	tenon library	2.38	0.81
+copy	32	tenon library avx2	2.66	0.90
+find_byte	32	rust	11.52	1.00
+find_byte	32	rust memchr	5.32	0.46
+find_byte	32	tenon library	2.95	0.26
+find_byte	32	tenon library avx2	2.65	0.23
+fill_bytes	32	rust	3.24	1.00
+fill_bytes	32	tenon library	2.65	0.82
+fill_bytes	32	tenon library avx2	2.66	0.82
+difference	32	rust	13.71	1.00
+difference	32	rust ==	2.95	0.22
+difference	32	tenon library	3.31	0.24
+difference	32	tenon library avx2	2.65	0.19
+copy	100	rust	4.40	1.00
+copy	100	tenon library	4.53	1.03
+copy	100	tenon library avx2	4.26	0.97
+find_byte	100	rust	32.08	1.00
+find_byte	100	rust memchr	6.14	0.19
+find_byte	100	tenon library	4.60	0.14
+find_byte	100	tenon library avx2	4.43	0.14
+fill_bytes	100	rust	3.86	1.00
+fill_bytes	100	tenon library	3.28	0.85
+fill_bytes	100	tenon library avx2	3.27	0.85
+difference	100	rust	36.05	1.00
+difference	100	rust ==	4.27	0.12
+difference	100	tenon library	5.06	0.14
+difference	100	tenon library avx2	4.13	0.11
+copy	200	rust	6.57	1.00
+copy	200	tenon library	7.49	1.14
+copy	200	tenon library avx2	6.58	1.00
+find_byte	200	rust	74.19	1.00
+find_byte	200	rust memchr	7.01	0.09
+find_byte	200	tenon library	7.14	0.10
+find_byte	200	tenon library avx2	4.16	0.06
+fill_bytes	200	rust	5.04	1.00
+fill_bytes	200	tenon library	4.87	0.97
+fill_bytes	200	tenon library avx2	4.74	0.94
+difference	200	rust	73.31	1.00
+difference	200	rust ==	6.28	0.09
+difference	200	tenon library	8.27	0.11
+difference	200	tenon library avx2	5.99	0.08
+copy	500	rust	7.82	1.00
+copy	500	tenon library	13.18	1.69
+copy	500	tenon library avx2	10.16	1.30
+find_byte	500	rust	165.21	1.00
+find_byte	500	rust memchr	10.36	0.06
+find_byte	500	tenon library	14.52	0.09
+find_byte	500	tenon library avx2	6.96	0.04
+fill_bytes	500	rust	7.50	1.00
+fill_bytes	500	tenon library	9.61	1.28
+fill_bytes	500	tenon library avx2	9.08	1.21
+difference	500	rust	189.05	1.00
+difference	500	rust ==	10.95	0.06
+difference	500	tenon library	17.98	0.10
+difference	500	tenon library avx2	12.45	0.07
+copy	1000	rust	11.99	1.00
+copy	1000	tenon library	22.61	1.89
+copy	1000	tenon library avx2	15.57	1.30
+find_byte	1000	rust	311.66	1.00
+find_byte	1000	rust memchr	15.36	0.05
+find_byte	1000	tenon library	28.00	0.09
+find_byte	1000	tenon library avx2	11.07	0.04
+fill_bytes	1000	rust	8.64	1.00
+fill_bytes	1000	tenon library	13.82	1.60
+fill_bytes	1000	tenon library avx2	15.33	1.77
+difference	1000	rust	308.68	1.00
+difference	1000	rust ==	15.06	0.05
+difference	1000	tenon library	31.20	0.10
+difference	1000	tenon library avx2	18.94	0.06
+copy	2000	rust	17.10	1.00
+copy	2000	tenon library	25.49	1.49
+copy	2000	tenon library avx2	25.51	1.49
+find_byte	2000	rust	607.04	1.00
+find_byte	2000	rust memchr	22.09	0.04
+find_byte	2000	tenon library	53.84	0.09
+find_byte	2000	tenon library avx2	20.52	0.03
+fill_bytes	2000	rust	13.25	1.00
+fill_bytes	2000	tenon library	20.71	1.56
+fill_bytes	2000	tenon library avx2	20.13	1.52
+difference	2000	rust	610.91	1.00
+difference	2000	rust ==	24.09	0.04
+difference	2000	tenon library	59.90	0.10
+difference	2000	tenon library avx2	32.57	0.05
+copy	16384	rust	93.40	1.00
+copy	16384	tenon library	94.25	1.01
+copy	16384	tenon library avx2	93.40	1.00
+find_byte	16384	rust	4841.95	1.00
+find_byte	16384	rust memchr	132.45	0.03
+find_byte	16384	tenon library	439.25	0.09
+find_byte	16384	tenon library avx2	155.85	0.03
+fill_bytes	16384	rust	86.50	1.00
+fill_bytes	16384	tenon library	86.35	1.00
+fill_bytes	16384	tenon library avx2	86.45	1.00
+difference	16384	rust	5927.60	1.00
+difference	16384	rust ==	158.80	0.03
+difference	16384	tenon library	483.85	0.08
+difference	16384	tenon library avx2	233.90	0.04
+# Rust built for x86-64-v3: routine, bytes or elements, version, ns per call, time / Rust's time
+copy	8	rust	3.53	1.00
+copy	8	tenon library	2.95	0.83
+copy	8	tenon library avx2	2.95	0.83
+find_byte	8	rust	4.42	1.00
+find_byte	8	rust memchr	7.06	1.60
+find_byte	8	tenon library	3.54	0.80
+find_byte	8	tenon library avx2	3.24	0.73
+fill_bytes	8	rust	3.24	1.00
+fill_bytes	8	tenon library	2.65	0.82
+fill_bytes	8	tenon library avx2	2.65	0.82
+difference	8	rust	5.30	1.00
+difference	8	rust ==	2.94	0.56
+difference	8	tenon library	2.65	0.50
+difference	8	tenon library avx2	2.94	0.56
+copy	32	rust	3.04	1.00
+copy	32	tenon library	2.47	0.81
+copy	32	tenon library avx2	2.74	0.90
+find_byte	32	rust	11.53	1.00
+find_byte	32	rust memchr	5.06	0.44
+find_byte	32	tenon library	3.54	0.31
+find_byte	32	tenon library avx2	2.65	0.23
+fill_bytes	32	rust	2.95	1.00
+fill_bytes	32	tenon library	2.68	0.91
+fill_bytes	32	tenon library avx2	2.65	0.90
+difference	32	rust	13.46	1.00
+difference	32	rust ==	2.95	0.22
+difference	32	tenon library	3.53	0.26
+difference	32	tenon library avx2	2.65	0.20
+copy	100	rust	3.99	1.00
+copy	100	tenon library	4.10	1.03
+copy	100	tenon library avx2	4.45	1.12
+find_byte	100	rust	31.62	1.00
+find_byte	100	rust memchr	6.18	0.20
+find_byte	100	tenon library	4.72	0.15
+find_byte	100	tenon library avx2	4.43	0.14
+fill_bytes	100	rust	3.83	1.00
+fill_bytes	100	tenon library	3.86	1.01
+fill_bytes	100	tenon library avx2	3.33	0.87
+difference	100	rust	33.55	1.00
+difference	100	rust ==	4.13	0.12
+difference	100	tenon library	5.31	0.16
+difference	100	tenon library avx2	4.15	0.12
+copy	200	rust	6.72	1.00
+copy	200	tenon library	7.69	1.15
+copy	200	tenon library avx2	6.26	0.93
+find_byte	200	rust	75.29	1.00
+find_byte	200	rust memchr	6.81	0.09
+find_byte	200	tenon library	7.18	0.10
+find_byte	200	tenon library avx2	4.44	0.06
+fill_bytes	200	rust	5.60	1.00
+fill_bytes	200	tenon library	5.09	0.91
+fill_bytes	200	tenon library avx2	5.31	0.95
+difference	200	rust	80.78	1.00
+difference	200	rust ==	5.86	0.07
+difference	200	tenon library	8.13	0.10
+difference	200	tenon library avx2	5.99	0.07
+copy	500	rust	7.71	1.00
+copy	500	tenon library	12.97	1.68
+copy	500	tenon library avx2	9.28	1.20
+find_byte	500	rust	168.00	1.00
+find_byte	500	rust memchr	10.39	0.06
+find_byte	500	tenon library	14.57	0.09
+find_byte	500	tenon library avx2	6.93	0.04
+fill_bytes	500	rust	7.62	1.00
+fill_bytes	500	tenon library	8.78	1.15
+fill_bytes	500	tenon library avx2	9.11	1.20
+difference	500	rust	165.70	1.00
+difference	500	rust ==	10.01	0.06
+difference	500	tenon library	16.92	0.10
+difference	500	tenon library avx2	10.99	0.07
+copy	1000	rust	11.92	1.00
+copy	1000	tenon library	22.94	1.92
+copy	1000	tenon library avx2	16.45	1.38
+find_byte	1000	rust	316.18	1.00
+find_byte	1000	rust memchr	14.92	0.05
+find_byte	1000	tenon library	27.80	0.09
+find_byte	1000	tenon library avx2	11.15	0.04
+fill_bytes	1000	rust	9.22	1.00
+fill_bytes	1000	tenon library	13.80	1.50
+fill_bytes	1000	tenon library avx2	15.91	1.73
+difference	1000	rust	308.02	1.00
+difference	1000	rust ==	15.11	0.05
+difference	1000	tenon library	31.04	0.10
+difference	1000	tenon library avx2	18.80	0.06
+copy	2000	rust	17.27	1.00
+copy	2000	tenon library	25.48	1.48
+copy	2000	tenon library avx2	25.49	1.48
+find_byte	2000	rust	604.53	1.00
+find_byte	2000	rust memchr	21.91	0.04
+find_byte	2000	tenon library	53.71	0.09
+find_byte	2000	tenon library avx2	20.59	0.03
+fill_bytes	2000	rust	13.82	1.00
+fill_bytes	2000	tenon library	21.89	1.58
+fill_bytes	2000	tenon library avx2	21.89	1.58
+difference	2000	rust	602.09	1.00
+difference	2000	rust ==	23.94	0.04
+difference	2000	tenon library	59.86	0.10
+difference	2000	tenon library avx2	32.39	0.05
+copy	16384	rust	92.65	1.00
+copy	16384	tenon library	92.85	1.00
+copy	16384	tenon library avx2	94.10	1.02
+find_byte	16384	rust	4833.70	1.00
+find_byte	16384	rust memchr	130.65	0.03
+find_byte	16384	tenon library	438.10	0.09
+find_byte	16384	tenon library avx2	155.05	0.03
+fill_bytes	16384	rust	89.65	1.00
+fill_bytes	16384	tenon library	88.65	0.99
+fill_bytes	16384	tenon library avx2	88.55	0.99
+difference	16384	rust	5955.80	1.00
+difference	16384	rust ==	164.30	0.03
+difference	16384	tenon library	496.40	0.08
+difference	16384	tenon library avx2	240.90	0.04
