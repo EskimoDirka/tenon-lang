@@ -284,3 +284,34 @@ Vector blocks again on 2026-12-29, after D83 to D90, four random edits each, wit
 
 - Blood's own speed. Its claims in D61 are **sourced**. We read its source, but its compiler was not run: the session's safety check blocked that.
 - Other CPU models and data that is not in the cache.
+
+## Rejecting a wrong AVX2 search
+
+**Tested**, Ryzen 5 7600X, Rust 1.100.1 release builds, Z3 5.5.0.
+Remove the 64-byte offset for a hit in the second half of a 128-byte step.
+This is a new reproduction of a slow rejection. The exact eight slow inputs
+from D112 were not recorded. Compare `af5096a` with D113 in separate processes
+without a solver server. Three pairs ran in the order new/old, old/new, new/old.
+
+| Seconds for one check | Pair 1 | Pair 2 | Pair 3 | Median |
+|---|---|---|---|---|
+| Before | 16.273 | 16.378 | 16.645 | 16.378 |
+| D113 | 15.242 | 14.799 | 14.787 | 14.799 |
+
+All six reports were byte-for-byte identical. Each rejected the block with
+`E-GIVE` on line 11 and no proposed repair. For the reported input of length
+186, the first occurrence of byte 20 is at offset 100. The routine returned 36.
+Median time fell by 9.6%. Most time still goes into the original verdict.
+
+From the repository root, repeat with each release binary and compare the
+saved JSON reports. Each check should exit 1.
+
+```sh
+cargo build --locked --release
+sed -n '/^block find_byte_avx2$/,/^}$/p' programs/bytes_avx2.tn |
+  sed '/^  add rax, 64$/d' > target/missing-offset.tn
+time target/release/tenon check target/missing-offset.tn > target/missing-offset.json
+```
+
+The corresponding regression can be run separately with
+`cargo test --locked --test broken_library missing_avx2_hit_offset -- --ignored`.
