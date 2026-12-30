@@ -382,7 +382,7 @@ impl Solver {
             Some(v) if v == Verdict::Proved || !facts.iter().any(|f| f.small.is_some()) => Some(v),
             _ => self.prove_cases(facts, l0, goal, cands, show),
         };
-        // A piece that is false with all facts makes the claim false, so nothing else is asked.
+        // If other places than those written or read are false with all facts, so is the claim, and nothing else is asked.
         match found {
             Some(v) if !matches!(v, Verdict::Unknown(_)) => return v,
             _ => {}
@@ -456,9 +456,9 @@ impl Solver {
                     if quick && self.proved_by_all(&ground, byte, &[]) {
                         continue;
                     }
-                    let v = self.prove_at(facts, l0, byte, cands, show, Use::All);
-                    if v != Verdict::Proved {
-                        return Some(v);
+                    // Not the last word if it is false: a fact about `i + 8` is tried for the whole claim, not for one byte.
+                    if self.prove_at(facts, l0, byte, cands, &[], Use::All) != Verdict::Proved {
+                        return None;
                     }
                 }
             }
@@ -502,8 +502,8 @@ impl Solver {
 
     /// A claim about every element, right after bytes were written in one or two runs: ask
     /// for each written byte alone, then for all other places. The solver runs
-    /// out of its budget when it has to find these cases itself. The verdict on the first piece
-    /// that is not proved, `None` if this way does not fit or does not decide the other places.
+    /// out of its budget when it has to find these cases itself. Refuted if the other places are, unknown
+    /// if only a written byte fails, `None` if this way does not fit or does not decide the other places.
     fn prove_written(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Option<Verdict> {
         if goal.vars.len() != 1 {
             return None;
@@ -525,7 +525,7 @@ impl Solver {
         if at.len() < 8 && runs.len() != 2 || runs.len() > 2 {
             return None;
         }
-        let mut ask = |g: &Formula| self.prove_few_first(facts, l0, g, cands, show);
+        let mut ask = |g: &Formula, show: &[T]| self.prove_few_first(facts, l0, g, cands, show);
         // A run is every number from its first to first + len - 1, also past 2^64. So where
         // `inside` is false, `t` is in none of the runs before, and no read sees their writes.
         let mut inside = bool(false);
@@ -538,13 +538,14 @@ impl Solver {
         }
         // All other places first: one question, and most claims that fail do so here.
         let rest = Formula { vars: vec![t], m: disj(inside, without(g.m, t, &read, &past)), idx: g.idx };
-        match ask(&rest) {
+        match ask(&rest, show) {
             Verdict::Proved => {}
             Verdict::Unknown(_) => return None,
             v => return Some(v),
         }
-        let mut each = runs.iter().zip(&left).flat_map(|(run, now)| run.iter().map(|j| now.at(&[*j])));
-        Some(each.find_map(|g| Some(ask(&g)).filter(|v| *v != Verdict::Proved)).unwrap_or(Verdict::Proved))
+        // A byte that fails is not the last word, as in `prove_cases`.
+        let each = runs.iter().zip(&left).all(|(run, now)| run.iter().all(|j| ask(&now.at(&[*j]), &[]) == Verdict::Proved));
+        Some(if each { Verdict::Proved } else { Verdict::Unknown("a byte that was written".into()) })
     }
 
     /// `prove`, but a goal about numbers alone is first tried without the facts

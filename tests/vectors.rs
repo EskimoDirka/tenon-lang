@@ -463,8 +463,8 @@ fn a_wrong_byte_is_enough() {
     };
     let questions = |wrong, small| ask(wrong, small, true);
     assert!(questions(None, false).0 && questions(None, true).0);
-    // All other places, the wrong byte with few facts and with all. That gives the example too (D124).
-    assert_eq!(questions(Some(3), false), (false, 3));
+    // All other places, the wrong byte with few facts and with all, and then the whole claim, for an example.
+    assert_eq!(questions(Some(3), false), (false, 4));
     // A claim about more than was written fails before the 32 bytes are asked about.
     assert_eq!(ask(None, false, false), (false, 2));
     // Five to find the wrong byte, and more.
@@ -575,10 +575,10 @@ fn grouped_vector_proofs_find_nested_loads_across_groups() {
     assert_eq!(sv.queries, 6, "no individual retry, including the last partial group");
 }
 
-/// A claim about all elements is split at the bytes just written. A piece that is false makes the
-/// claim false, so the claim is not asked again as a whole, and the values shown are those of the piece.
+/// A claim about all elements is split at the bytes just written. If it is false for the other places, it is
+/// false, so it is not asked again as a whole, and the values shown are those of that piece.
 #[test]
-fn a_false_piece_settles_the_claim() {
+fn false_elsewhere_settles_the_claim() {
     let (a, t, n) = (arr_var(), var(64), var(64));
     let seven = |m, i| eq(sel(m, i), bv(8, 7));
     let below = |m| Formula { vars: vec![t], m: implies(ult(t, n), seven(m, t)), idx: vec![t] };
@@ -599,5 +599,26 @@ fn a_false_piece_settles_the_claim() {
         let (v, asked) = ask(&all, written(k));
         let Verdict::Refuted(at) = v else { panic!("{v:?}") };
         assert!(at[0] > k, "n = {at:?}, byte {k}, {asked} questions");
+    }
+}
+
+/// Bytes moved by `rep movsb` and then loaded again. What is known about `d[i]` is a fact about `s[i + 8]`, which is
+/// tried for the claim as a whole, but not for a single byte that was loaded. So a byte that fails does not
+/// settle the claim. Found by the reviewer of D124, whose first version refused the right programs here.
+#[test]
+fn a_byte_that_fails_does_not_settle_the_claim() {
+    let program = |known: &str, end: &str| {
+        let head = "block t\n  in rdi = d: &mut [u8; n]\n  in rsi = s: &[u8; m]\n  in rdx = n: u64\n  in rcx = m: u64\n  clobber rcx, rsi, rdi, r8, xmm0, xmm1, flags\n  stack 0\n";
+        let need = format!("  need n >= 40\n  need n <= 1000\n  need m >= 8\n  need n <= m - 8\n  need forall i in {known}..m: s[i] == 7\n  give forall i in 0..n: d[i] == 7\n");
+        format!("{head}{need}{{\n  mov r8, rdi\n  add rsi, 8\n  mov rcx, rdx\n  rep movsb\n{end}  ret\n}}\n")
+    };
+    let load = "  movdqu xmm0, xmmword [r8]\n  movdqu xmm1, xmmword [r8 + 16]\n";
+    let store = "  movdqu xmm0, xmmword [r8 + 1]\n  movdqu xmm1, xmmword [r8 + 17]\n  movdqu xmmword [r8 + 2], xmm0\n";
+    for end in [load, store] {
+        let c = check_source(&program("0", end), &mut Solver::new().unwrap());
+        assert!(c.ok && c.reports[0].level == Level::Proven, "{}", c.json);
+        // The first byte that is copied may be another one.
+        let c = check_source(&program("9", end), &mut Solver::new().unwrap());
+        assert!(!c.ok && c.reports[0].problems.iter().any(|p| p.d.code == "E-GIVE"), "{}", c.json);
     }
 }
