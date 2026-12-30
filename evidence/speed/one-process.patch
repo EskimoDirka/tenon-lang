@@ -1,0 +1,75 @@
+diff --git a/src/serve.rs b/src/serve.rs
+index 51c021c..e0d2308 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -118,6 +118,58 @@ struct Memory {
+     size: usize,
+ }
+ 
++/// The answer that a new process would give. A question is text for the solver and may hold any
++/// command, also one that prints an answer or changes how later ones are found. So a process
++/// goes on to the next question only if this one is `plain` and has a clear answer. A plain
++/// question begins with `(reset)`, as those of a check without a server do.
++fn answer_alone(sv: &mut Solver, q: &Question) -> Verdict {
++    let plain = plain(q);
++    if !plain {
++        sv.stop();
++    }
++    let mut v = sv.ask(&q.0, &q.1);
++    if !matches!(v, Verdict::Unknown(_)) && plain {
++        return v;
++    }
++    sv.stop();
++    // Ran out of steps, or something went wrong, maybe with an old process.
++    if plain && v != Verdict::out_of_steps() {
++        v = sv.ask(&q.0, &q.1);
++        sv.stop();
++    }
++    v
++}
++
++/// Is this text of the form that `solve::smt` writes, and nothing else? One command a line: `(reset)`,
++/// a budget, a logic, then only declarations, definitions and claims, and one `(check-sat)` at the end.
++/// No strings, comments, quoted names or `:` options, so a line cannot hide another command.
++pub fn plain((text, names): &Question) -> bool {
++    let word = |w: &str| !w.is_empty() && w.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'#');
++    let Some(rest) = text.strip_prefix("(reset)\n(set-option :rlimit ") else { return false };
++    let Some((steps, rest)) = rest.split_once(")\n(set-logic ") else { return false };
++    let Some((logic, rest)) = rest.split_once(")\n") else { return false };
++    let Some(lines) = rest.strip_suffix("(check-sat)\n") else { return false };
++    steps.parse::<u64>().is_ok_and(|n| n.to_string() == steps && n > 0)
++        && ["QF_ABV", "QF_BV", "QF_AUFBV", "QF_UFBV"].contains(&logic)
++        && (lines.is_empty() || lines.ends_with('\n'))
++        && lines.split_terminator('\n').all(one_command)
++        && names.iter().all(|n| word(n))
++}
++/// One whole command that only declares, defines or claims something.
++fn one_command(line: &str) -> bool {
++    let known = ["(declare-const ", "(declare-fun ", "(define-fun ", "(assert "].iter().any(|c| line.starts_with(c));
++    let mut open = 0u32;
++    for (i, c) in line.bytes().enumerate() {
++        match c {
++            b'(' => open += 1,
++            b')' if open > 1 || open == 1 && i + 1 == line.len() => open -= 1,
++            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'#' | b'=' | b'-' => {}
++            _ => return false,
++        }
++    }
++    known && open == 0 && !line.contains("--")
++}
++
+ /// One client, which is one solver of a check. It waits for each answer before it asks again.
+ fn client(mut c: UnixStream, mut sv: Solver, memory: &Mutex<Memory>, home: &Home, last: impl Fn()) -> Result<()> {
+     loop {
+@@ -128,10 +180,7 @@ fn client(mut c: UnixStream, mut sv: Solver, memory: &Mutex<Memory>, home: &Home
+         last();
+         let old = memory.lock().unwrap().answers.get(&q).cloned();
+         let known = old.is_some();
+-        let v = old.unwrap_or_else(|| sv.ask(&q.0, &q.1));
+-        // A question is text for the solver and may hold any command, also one that prints an
+-        // answer or changes how later ones are found. So each gets a process of its own.
+-        sv.stop();
++        let v = old.unwrap_or_else(|| answer_alone(&mut sv, &q));
+         if !known && state(&home.solver).ok().as_ref() != Some(&home.state) {
+             home.leave();
+         }

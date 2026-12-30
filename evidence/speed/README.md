@@ -860,3 +860,20 @@ Seconds before (`d71b25b`) and with D124, one run each on a quiet machine:
 | `bsf_of_zero.tn`, last `jne @found` as `je` | 121.6 | 66.3 |
 
 `python3 evidence/speed/refusals.py OLD NEW 2 11`, and the same with `2 23`, check 91 blocks as they are and 293 edits of them. 377 reports were the same, 7 had another example, none another verdict, message or repair; 84 offer a repair. Most edits were never slow: 729 and 682 s in all for the first, 963 and 768 s for the second, both running at once.
+
+## One solver process for many questions (D125)
+
+**Tested** on 2026-12-30, the same machine as for D124, one run each, with a server that starts empty for each block. "Before" is `d25f263`, "shared" is that with `one-process.patch`. Up to five edits for each block, drawn by `serve_edits.py`. All reports were the same.
+
+| Blocks | What | Before, shared | Under 1 s |
+|---|---|---|---|
+| 39 of `bench/solutions/tenon` | first check | 56.2, 48.1 s in all | 27, 30 |
+| | 180 edits | 114.1, 110.4 s | 146, 149 |
+| 8 of the library and one more solution | first check | 18.3, 13.2 s | 2, 2 |
+| | 40 edits | 142.1, 131.3 s | 16, 20 |
+
+For ordinary programs the median of the ratios is 0.94; 51 edits took over 10 % less time and 26 over 10 % more, so much of the rest is noise. First checks of `copy_bytes_avx2` took 3.3 and 1.6 s, of `parse_u64` 0.60 and 0.52 s.
+
+Starting the next process ahead, for four library blocks: `copy_bytes_avx2` first 3.57, 3.30 s, and 1.36 s when shared. Unchanged: 0.31, 0.58 and 0.31 s.
+
+`afresh.py` compares a new process with a shared one: 307 questions from seven checks, 29 with an example, each asked three more times among the others in another order. No answer, value or number of steps differs. Only questions of less than 0.3 s were taken.
