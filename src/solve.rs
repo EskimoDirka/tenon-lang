@@ -415,14 +415,29 @@ impl Solver {
             // at every vector lane. A failed shortcut proves nothing.
             let ground: Vec<_> = facts.iter().filter(|f| f.f.vars.is_empty()).cloned().collect();
             let quick = !l0 && ground.len() < facts.len();
-            return runs.concat().iter().all(|j| {
-                let byte = goal.at(&[*j]);
-                quick && self.proved_by_all(&ground, &byte, &[])
-                    || self.prove_at(facts, l0, &byte, cands, &[], Use::All) == Verdict::Proved
+            // After bsf, try four positions together with just their loads and
+            // bit facts. If this fails, keep the original per-byte proofs.
+            let group = quick && small.is_some();
+            return runs.concat().chunks(if group { 4 } else { 1 }).all(|chunk| {
+                let bytes: Vec<_> = chunk.iter().map(|j| goal.at(&[*j])).collect();
+                if group && self.prove_lanes(&ground, &bytes) {
+                    return true;
+                }
+                bytes.iter().all(|byte| {
+                    quick && self.proved_by_all(&ground, byte, &[])
+                        || self.prove_at(facts, l0, byte, cands, &[], Use::All) == Verdict::Proved
+                })
             });
         }
         // Each value of a number that `bsf` found. The fact says that it is below `n`.
         let Some((r, n)) = small else { return false };
+        // For a bound on the result, the range alone often suffices.
+        if !reads_memory(goal.m) {
+            let bounds: Vec<_> = facts.iter().filter(usable).filter(|f| !f.vector).cloned().collect();
+            if self.proved_by_all(&bounds, goal, &[]) {
+                return true;
+            }
+        }
         (0..n).all(|k| {
             let mut to = HashMap::from([(r, bv(width(r), k as u64))]);
             let mut put = |t: T| subst(t, &mut to);
@@ -432,6 +447,20 @@ impl Solver {
             let cands: Vec<T> = cands.iter().map(|c| put(*c)).collect();
             facts.iter().any(|f| as_bool(f.f.m) == Some(false)) || self.prove_at(&facts, l0, &goal, &cands, &[], Use::All) == Verdict::Proved
         })
+    }
+
+    /// Only drops premises. Every position in the group remains in the goal.
+    fn prove_lanes(&mut self, ground: &[Fact], bytes: &[Formula]) -> bool {
+        let goal = Formula::plain(all(&bytes.iter().map(|b| b.m).collect::<Vec<_>>()));
+        let positions = reads(goal.m);
+        let mut facts: Vec<_> = ground.iter().filter(|f| {
+            !f.vector || f.mem && reads(f.f.m).iter().any(|i| positions.contains(i))
+        }).cloned().collect();
+        // A vector load equates a fresh variable with the byte at its offset.
+        let loads: Vec<_> = facts.iter().filter(|f| f.vector).flat_map(|f| kids(node(f.f.m)))
+            .filter(|v| matches!(node(*v), N::Var(..))).collect();
+        facts.extend(ground.iter().filter(|f| f.vector && !f.mem && loads.iter().any(|v| mentions(f.f.m, *v))).cloned());
+        self.proved_by_all(&facts, &goal, &[])
     }
 
     /// A claim about every element, right after bytes were written in one or two runs: ask

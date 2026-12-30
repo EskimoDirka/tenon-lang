@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). D114 builds on the
-repair optimization and test scheduling change in PR #16 (`3d521ac`).
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #17 merged
+D114 at `93ad17b`. D115 builds on that revision.
 
 ## Where development stands
 
@@ -18,17 +18,18 @@ repair optimization and test scheduling change in PR #16 (`3d521ac`).
 
 ## Verification speed
 
-D113 screens candidate repairs on the failing group of inputs first. D114
-tries smaller solver questions for each loaded byte and falls back to all
-facts when needed. See [paired results](evidence/speed/README.md#fewer-facts-for-vector-reads)
-and the reproduction above them. On one Ryzen the missing-offset case went
-from 16.88 to 6.57 seconds with D114. Check the opt-in regression with
+D113 screens repairs on the failing group first. D114 tries smaller solver
+questions for loaded bytes. D115 tries four positions together after a bit
+scan and uses its range before trying each possible value. A failed shortcut
+falls back to the previous checks. The [paired results](evidence/speed/README.md#four-positions-per-question-after-a-bit-scan)
+show a median of 3.48 s to reject the missing offset on one Ryzen, down from
+6.61 s on D114. Run the opt-in regression with
 `cargo test --locked --test broken_library missing_avx2_hit_offset -- --ignored`.
 
-Next, measure the cost of fallback on programs that need quantified facts.
-Use `tests/vectors.rs`'s `vector_lane_needs_a_quantified_fact` as a starting
-point. Compare complete reports excluding stats and recheck with both solvers.
-The other slow inputs in D112 were not saved.
+Next, measure more faulty loops from the AVX2 library. The original slow
+inputs in D112 were not saved. Preserve each new input, compare reports
+excluding stats, and track extra questions when grouped proofs fail.
+`tests/vectors.rs` covers partial groups and the quantified fallback.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.

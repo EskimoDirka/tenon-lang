@@ -518,3 +518,37 @@ fn vector_lane_needs_a_quantified_fact() {
     assert_eq!(proved(&facts, false), (true, 34));
     assert!(!proved(&facts, true).0, "memory contents cannot prove safety");
 }
+
+/// A partial last group still needs every byte. Byte 17 can also be
+/// supplied by a quantified fact, which requires falling back.
+#[test]
+fn grouped_vector_proofs_cover_every_lane() {
+    let (a, t, r) = (arr_var(), var(64), var(64));
+    let seven = |i| eq(sel(a, i), bv(8, 7));
+    let bytes: Vec<_> = (0..19).map(b64).collect();
+    let bound = Fact { small: Some((r, 19)), ..Fact::new(Formula::plain(ult(r, b64(19)))) };
+    let goal = Formula { vars: vec![t], m: implies(ule(t, r), seven(t)), idx: vec![t] };
+    let check = |missing: Option<usize>, supplied: u64| {
+        let mut facts = vec![bound.clone(), Fact::new(Formula {
+            vars: vec![t], m: implies(eq(t, b64(supplied)), seven(t)), idx: vec![t],
+        })];
+        for (k, &i) in bytes.iter().enumerate() {
+            if Some(k) != missing {
+                facts.push(Fact { vector: true, ..Fact::new(Formula::plain(seven(i))) });
+            }
+        }
+        let mut sv = Solver::new().unwrap();
+        let v = sv.prove(&facts, false, &goal, &bytes, &[]);
+        (v == Verdict::Proved, sv.queries)
+    };
+    // One for all other positions and five groups of at most four.
+    assert_eq!(check(None, 19), (true, 6));
+    for k in [0, 3, 4, 16, 17, 18] {
+        assert!(!check(Some(k), 19).0, "missing byte {k}");
+    }
+    // The failed final group adds three individual checks and one full retry.
+    assert_eq!(check(Some(17), 17), (true, 10));
+    let mut sv = Solver::new().unwrap();
+    assert_eq!(sv.prove(&[bound], false, &Formula::plain(ule(r, b64(18))), &[], &[]), Verdict::Proved);
+    assert_eq!(sv.queries, 1, "the bound needs no enumeration");
+}
