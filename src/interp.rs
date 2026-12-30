@@ -223,6 +223,36 @@ pub fn generated(b: &Block, seed: u64, want: usize) -> Vec<Input> {
     out
 }
 
+/// Random byte buffers usually differ immediately. For two read-only byte
+/// regions sharing their only scalar input, isolate each 32-byte comparison
+/// in a 128-byte step. A second step also exercises the loop invariant.
+pub(crate) fn comparison_inputs(b: &Block) -> Vec<Input> {
+    let mut out = vec![];
+    if b.avx2.is_none() || b.ins.len() != 3 {
+        return out;
+    }
+    let rs = regions(b);
+    let [a, other] = rs.as_slice() else { return out };
+    let Len::Name(n) = &a.len else { return out };
+    if a.mutable || other.mutable || a.elem != 1 || other.elem != 1 || a.len != other.len {
+        return out;
+    }
+    let Some(width) = b.ins.iter().find(|x| x.name == *n).and_then(|x| x.ty.number()) else { return out };
+    for len in [128, 256] {
+        if low(len, width) != len {
+            continue;
+        }
+        for end in [32, 64, 96, 128] {
+            let mut i = Input { ints: vec![(n.clone(), len)], mem: vec![vec![0; len as usize]; 2] };
+            i.mem[1][end - 1] = 1;
+            if allowed(b, &rs, &i).is_some() {
+                out.push(i);
+            }
+        }
+    }
+    out
+}
+
 /// Run to `ret` or to the first broken rule. `None`: too many steps.
 pub fn run(b: &Block, flow: &Flow, input: &Input) -> Option<Result<Done, Box<Fail>>> {
     run_with(b, flow, input, true)
@@ -839,4 +869,28 @@ fn wide_store_respects_the_header() {
     let bounded = copy(&source.replace("  give forall i in 0..n: dst[i] == src[i]", "  need n <= 256\n  give forall i in 0..n: dst[i] == src[i]"));
     assert!(wide_store(&bounded, &small, 256).is_some());
     assert!(wide_store(&bounded, &small, 257).is_none());
+}
+
+#[test]
+fn comparison_inputs_obey_the_header() {
+    let source = include_str!("../programs/bytes_avx2.tn");
+    let inputs = |src: &str| {
+        let b = parse(src).unwrap().into_iter().find(|b| b.name == "find_difference_avx2").unwrap();
+        comparison_inputs(&b)
+    };
+    let cases = inputs(source);
+    assert_eq!(cases.len(), 8);
+    for (k, i) in cases.iter().enumerate() {
+        let len = if k < 4 { 128 } else { 256 };
+        assert_eq!(i.ints, [("n".to_string(), len as u64)]);
+        assert_eq!(i.mem[0], vec![0; len]);
+        let mut expected = vec![0; len];
+        expected[32 * (k % 4 + 1) - 1] = 1;
+        assert_eq!(i.mem[1], expected);
+    }
+    assert_eq!(inputs(&source.replace("rdx = n: u64", "dl = n: u8")), cases[..4]);
+    assert_eq!(inputs(&source.replace("  give r <= n", "  need n > 128\n  give r <= n")), cases[4..]);
+    assert!(inputs(&source.replace("b: &[u8; n]", "b: &mut [u8; n]")).is_empty());
+    assert!(inputs(&source.replace("b: &[u8; n]", "b: &[u8; 128]")).is_empty());
+    assert!(inputs(&source.replace("  cpu avx2\n", "")).is_empty());
 }

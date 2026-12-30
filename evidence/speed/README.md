@@ -416,3 +416,46 @@ give no evidence of a general speedup on valid programs.
 
 Separate release builds with Z3 5.5.0 and Bitwuzla 0.11.1 proved all four
 original AVX2 routines and both repaired single-block files at L2.
+
+## Isolating AVX2 comparison errors
+
+On a Ryzen 5 7600X, build D116 (`feb34ab`) and D117 as above. Run
+`python3 evidence/speed/avx2_faults.py PATH_TO_D116 PATH_TO_D117 --mask`.
+The same process timing and order reversal apply. The script checks all
+reports after removing statistics and accounting for the test and
+diagnostic changes described below. These are single-solver timings with
+Z3 5.5.0 and the default seed.
+
+| Check | D116 seconds | D117 seconds | Questions D116 → D117 |
+|---|---|---|---|
+| wrong-mask | 15.005, 13.533, 13.829 | 2.071, 1.823, 1.953 | 2303 → 384 |
+| find_difference_avx2 | 4.091, 3.866, 3.905 | 4.063, 3.908, 3.969 | 880 → 880 |
+| missed-store | 1.525, 1.488, 1.529 | 1.513, 1.489, 1.467 | 1445 → 1445 |
+| wrong-store | 3.854, 3.580, 3.569 | 3.897, 3.491, 3.512 | 1613 → 1613 |
+| fill_bytes_avx2 | 0.734, 0.653, 0.643 | 0.747, 0.656, 0.655 | 917 → 917 |
+| copy_bytes_avx2 | 1.259, 1.210, 1.164 | 1.246, 1.162, 1.187 | 937 → 937 |
+| skip-byte | 6.955, 5.790, 6.093 | 6.300, 5.891, 5.993 | 611 → 611 |
+| wrong-load | 6.399, 6.437, 6.446 | 6.122, 6.116, 6.359 | 823 → 823 |
+
+Repeating `ymm4` instead of combining it with `ymm6` in `vpand` loses
+differences in bytes 96 through 127 of the first step. In a separate
+instrumented D116 run the initial verdict took 3.89 s (793 queries) and
+repair search 10.87 s (1510 queries). With the new inputs in a trial
+that tried the last vector first, the verdict took 1.78 s (384 queries)
+and repair screening 0.13 s (zero queries). The table uses the final
+ascending vector order. Median rejection time fell 85.9%.
+
+Both versions reject the faulty block. D116 reports L1 after 227 passes.
+D117 reports L0 with a failed test after 230 passes and skips mutation
+testing. The same two diagnostics now have execution examples in a
+different order. At length 128, byte 127 differs and the block returns
+128. At length 256 the same difference breaks the invariant after one
+step. The valid comparison passes 235 tests instead of 227 and took
+1.6% longer at the median. The other six reports matched exactly apart
+from statistics. Three pairs on one machine do not resolve small changes.
+
+To omit each of the four vectors in turn, run
+`cargo test --locked --test broken_library missing_avx2_comparison_operand -- --ignored`.
+
+A separate release build proved all four routines in `programs/bytes_avx2.tn`
+at L2 with Z3 5.5.0 and Bitwuzla 0.11.1.

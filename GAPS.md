@@ -51,7 +51,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Writing 24 or more bytes on each pass is proven only without gaps between them (D67) | When a routine leaves gaps |
 | After `tenon serve` has seen a block, 5 of 19 edits of ordinary hard blocks still took 1.1 to 5.1 s, because an edit near the start changes most questions. Of 16 edits of vector code, 11 now take 1.0 s or less, the others 1.5 to 10.2 s. The first check of a block is not faster (D81) | Later, when a real routine needs it. Asking about each loaded byte with few facts first was tried and made checks 37 to 51 % slower |
 | The first check of the library's `insert_byte` takes 40 to 60 s and of `reverse_bytes` 15 to 25 s, and so may an edit of them (D100) | Not planned: they are finished routines, and calling them costs nothing extra |
-| A missing AVX2 search offset takes about 3.5 s to reject on Ryzen (D115). A wrong comparison mask still takes about 13 s and 2303 questions. The original D112 failures have no saved inputs | Profile the [reproducible mask error](evidence/speed/README.md#longer-buffers-for-faulty-stores). Check for extra questions when grouped proofs fail |
+| A missing AVX2 search offset takes about 3.5 s to reject on Ryzen (D115). A skipped byte and wrong load still take about 6 s each (D117). The original D112 failures have no saved inputs | Profile the [two search errors](evidence/speed/README.md#isolating-avx2-comparison-errors) and check how often short inputs reach the faulty path |
 | Refusing wrong code that copies 64 bytes per pass takes 2 to 40 s in what we measured (D90, D106), before 37 to 200 s and more (D77) | Faster questions, with the hard blocks. A limit on the search for repairs would lose good ones (D57) |
 | `secret` rests on the CPU: newer Intel CPUs promise equal timing only in a mode that the operating system sets, and speculation and power use are not covered. All instructions that may touch a secret are on Intel's list, read on 2026-12-29 (D95). AMD publishes no such list that we could find | Accepted, and in every report that relies on it. Compare again when Intel changes its list |
 | `wipe` does not cover regions: a scratch region may keep secrets, and only `give` can say what it holds at the end. Nor does it cover what the operating system copies when it interrupts a block (D95) | Accepted: `give forall i in 0..n: tmp[i] == 0` says it for a region |
@@ -82,6 +82,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| A faulty AVX2 mask passed all 227 tests and took about 14 s to reject | D117. Test `missing_avx2_comparison_operand` exposes all four omissions with concrete differences |
 | Two faulty AVX2 stores exhausted the invariant proof budget despite a failing return | D116. Test `wide_store_counterexamples` shows the invariant failures and checks the repairs |
 | No agent that knew only the reference had written code with `ptr` (D87) | D109: 16 of 16 right, with an arena and a pool, two of them after 4 and 7 tries |
 | A true `give` line about `d[i]` was refused, with a wrong example, when the loop's `inv` said `forall i in 0..n: d[p + i] == 1` | D109, for simple loops. Harder ones are still refused, and the message now says how to write the line. Test: `elements_counted_from_elsewhere` |

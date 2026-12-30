@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #18 merged
-D115 at `5718a62`. D116 builds on that revision.
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #19 merged
+D116 at `4612550`. D117 builds on that revision.
 
 ## Where development stands
 
@@ -31,9 +31,15 @@ include a duplicated store and a wrong register, now rejected in 1.48 and
 3.41 seconds with concrete invariant failures. Run the opt-in test
 `cargo test --locked --test broken_library wide_store_counterexamples -- --ignored`.
 
-Next, profile `wrong-mask` in `find_difference_avx2` (about 13 seconds,
-2303 questions). Separate proof time from repair screening and compare
-reports with the D116 reproduction script. Keep the full proof fallback.
+D117 adds eight comparison cases to isolate each vector in a 128-byte step.
+The [wrong-mask median](evidence/speed/README.md#isolating-avx2-comparison-errors)
+fell from 13.83 to 1.95 seconds. Run
+`cargo test --locked --test broken_library missing_avx2_comparison_operand -- --ignored`
+to check all four omissions.
+
+Next, profile `skip-byte` and `wrong-load` in `find_byte_avx2`. Both still
+take about six seconds. Separate proof and repair costs. Check whether
+inputs with a single late match reach the faulty paths.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
