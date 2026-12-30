@@ -19,6 +19,8 @@ pub enum Val {
     Near(usize, T, T),
     /// A vector register.
     Vec(model::Bytes),
+    /// All of a ymm register. After `vzeroupper` it is a `Vec` again.
+    Wide(model::Wide),
 }
 /// Nothing is known about register `r`.
 fn junk(r: usize) -> Val {
@@ -233,7 +235,14 @@ impl Exec<'_> {
     fn bytes(&self, st: &State, r: u8) -> model::Bytes {
         match st.regs[r as usize] {
             Val::Vec(v) => v,
+            Val::Wide(v) => model::lower(v),
             _ => panic!("not a vector register"),
+        }
+    }
+    fn wide(&self, st: &State, r: u8) -> model::Wide {
+        match st.regs[r as usize] {
+            Val::Wide(v) => v,
+            _ => panic!("flow analysis let an unknown upper half be read"),
         }
     }
     /// Region and offset of a pointer that has been shown not to be null, or never could be.
@@ -429,7 +438,7 @@ impl Exec<'_> {
                     st.regs[d as usize] = match st.regs[m.base as usize] {
                         Val::Ptr(r, off) | Val::Near(r, _, off) => Val::Ptr(r, at(off)),
                         Val::Int(v) => Val::Int(at(v)),
-                        Val::Vec(_) => unreachable!("an address starts with a 64-bit register"),
+                        Val::Vec(_) | Val::Wide(_) => unreachable!("an address starts with a 64-bit register"),
                     };
                     return;
                 }
@@ -501,26 +510,45 @@ impl Exec<'_> {
     }
     fn vector(&mut self, st: &mut State, v: &Vector, line: usize) {
         let (to, val) = match *v {
-            Vector::Load(d, m) => {
-                let (r, off) = self.access(st, &m, line);
-                let at = |k: usize| add(off, b64(k as u64));
-                let from = st.facts.len();
-                let bytes = std::array::from_fn(|k| self.load(st, r, at(k), 1));
-                st.facts[from..].iter_mut().for_each(|f| f.vector = true);
-                (d, Val::Vec(bytes))
-            }
+            Vector::Load(d, m) => (d, Val::Vec(self.load_bytes(st, &m, line))),
             Vector::Store(m, s) => {
-                let (r, off) = self.access(st, &m, line);
-                let bytes = self.bytes(st, s).into_iter().enumerate();
-                st.mem[r] = bytes.fold(st.mem[r], |mem, (k, b)| store(mem, add(off, b64(k as u64)), b));
-                return;
+                let bytes = self.bytes(st, s);
+                return self.store_bytes(st, &m, &bytes, line);
             }
             Vector::Movq(d, s) => (d, Val::Vec(model::movq(self.int(st, (s, 64))))),
             Vector::Punpcklqdq(d, s) => (d, Val::Vec(model::punpcklqdq(self.bytes(st, d), self.bytes(st, s)))),
             Vector::Pcmpeqb(d, s) => (d, Val::Vec(model::pcmpeqb(self.bytes(st, d), self.bytes(st, s)))),
             Vector::Pmovmskb(d, s) => (d, Val::Int(model::write_reg(b64(0), model::pmovmskb(self.bytes(st, s))))),
+            Vector::Vload(d, m) => (d, Val::Wide(self.load_bytes(st, &m, line))),
+            Vector::Vstore(m, s) => {
+                let bytes = self.wide(st, s);
+                return self.store_bytes(st, &m, &bytes, line);
+            }
+            Vector::Vpbroadcastb(d, s) => (d, Val::Wide(model::vpbroadcastb(self.bytes(st, s)))),
+            Vector::Vlanes(op, d, a, b) => (d, Val::Wide(model::vlanes(op, self.wide(st, a), self.wide(st, b)))),
+            Vector::Vpmovmskb(d, s) => (d, Val::Int(model::write_reg(b64(0), model::vpmovmskb(self.wide(st, s))))),
+            Vector::Vzeroupper => {
+                for v in &mut st.regs {
+                    if let Val::Wide(w) = v {
+                        *v = Val::Vec(model::lower(*w));
+                    }
+                }
+                return;
+            }
         };
         st.regs[to as usize] = val;
+    }
+    /// `N` bytes from memory, each with a name of its own.
+    fn load_bytes<const N: usize>(&mut self, st: &mut State, m: &Mem, line: usize) -> [T; N] {
+        let (r, off) = self.access(st, m, line);
+        let from = st.facts.len();
+        let bytes = std::array::from_fn(|k| self.load(st, r, add(off, b64(k as u64)), 1));
+        st.facts[from..].iter_mut().for_each(|f| f.vector = true);
+        bytes
+    }
+    fn store_bytes(&mut self, st: &mut State, m: &Mem, bytes: &[T], line: usize) {
+        let (r, off) = self.access(st, m, line);
+        st.mem[r] = bytes.iter().enumerate().fold(st.mem[r], |mem, (k, b)| store(mem, add(off, b64(k as u64)), *b));
     }
     fn read(&mut self, st: &mut State, o: &Opnd, w: u8, line: usize) -> T {
         match o {
@@ -776,8 +804,15 @@ impl Exec<'_> {
                 Know::Int(_) => Val::Int(v),
             }
         };
+        // A pass through the loop may have run `vzeroupper`: only what `flow` still knows is kept.
+        for (v, k) in st.regs.iter_mut().zip(&kinds.regs) {
+            if let (Val::Wide(w), false) = (*v, *k == Know::Int(model::YMM)) {
+                *v = Val::Vec(model::lower(w));
+            }
+        }
         for r in &info.regs {
             st.regs[*r as usize] = match junk(*r as usize) {
+                Val::Vec(_) if kinds.regs[*r as usize] == Know::Int(model::YMM) => Val::Wide(std::array::from_fn(|_| var(8))),
                 v @ Val::Vec(_) => v,
                 _ => forget(kinds.regs[*r as usize], reg_name((*r, 64))),
             };
@@ -836,7 +871,7 @@ impl Exec<'_> {
                 Val::Int(v) => (bool(true), b64(0), eq(v, b64(0))),
                 Val::Ptr(_, off) => (bool(false), off, at_element(off, bytes, elem)),
                 Val::Near(_, null, off) => (null, off, disj(null, at_element(off, bytes, elem))),
-                Val::Vec(_) => unreachable!("an output is no vector"),
+                Val::Vec(_) | Val::Wide(_) => unreachable!("an output is no vector"),
             };
             let m = format!("`{}` must be null, which is 0, or lead to an element of `{}` at the `ret` on line {line}", o.name, self.e.regions[k].name);
             self.ob(&st, true, Diag::new("E-OUT", o.line, m), Formula::plain(goal), &[]);

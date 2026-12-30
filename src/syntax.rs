@@ -1,7 +1,7 @@
 //! Text to tree and back. `print` gives the one canonical form (SPEC section 9).
 //!
 //! TRUSTED: what is checked is the tree, so a wrong parse would check the wrong program.
-use crate::model::{Cond, Op, ALL_REGS, REGS, XMM0};
+use crate::model::{Cond, Op, ALL_REGS, REGS, XMM0, YMM};
 use crate::term::mask;
 use crate::Diag;
 
@@ -143,6 +143,24 @@ impl Opnd {
         }
     }
 }
+impl Vector {
+    /// What it reads or writes in memory.
+    pub fn mem(&self) -> Option<&Mem> {
+        use Vector::*;
+        match self {
+            Load(_, m) | Store(m, _) | Vload(_, m) | Vstore(m, _) => Some(m),
+            Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) | Vpbroadcastb(..) | Vlanes(..) | Vpmovmskb(..) | Vzeroupper => None,
+        }
+    }
+    /// Does it write or read more than the lower half of a vector register?
+    pub fn wide(&self) -> bool {
+        use Vector::*;
+        match self {
+            Load(..) | Store(..) | Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) => false,
+            Vload(..) | Vstore(..) | Vpbroadcastb(..) | Vlanes(..) | Vpmovmskb(..) | Vzeroupper => true,
+        }
+    }
+}
 impl Ins {
     /// Width of the operation, which is the destination's width.
     pub fn width(&self) -> u8 {
@@ -150,7 +168,17 @@ impl Ins {
     }
 }
 
-/// Instructions on vector registers, the destination first. Both kinds of register go by number.
+/// What `vpcmpeqb`, `vpor` and `vpand` do with the bytes in the same place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Lanes {
+    Eq,
+    Or,
+    And,
+}
+const LANES: [(&str, Lanes); 3] = [("vpcmpeqb", Lanes::Eq), ("vpor", Lanes::Or), ("vpand", Lanes::And)];
+
+/// Instructions on vector registers, the destination first. Every kind of register goes by number:
+/// `ymm3` has the number of `xmm3`, which is its lower half.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Vector {
     /// `movdqu` from memory.
@@ -163,6 +191,17 @@ pub enum Vector {
     Pcmpeqb(u8, u8),
     /// To a 32-bit register.
     Pmovmskb(u8, u8),
+    // The rest needs AVX2 and works on all 32 bytes.
+    /// `vmovdqu` from memory.
+    Vload(u8, Mem),
+    /// `vmovdqu` to memory.
+    Vstore(Mem, u8),
+    /// From the lowest byte of an xmm register.
+    Vpbroadcastb(u8, u8),
+    Vlanes(Lanes, u8, u8, u8),
+    /// To a 32-bit register.
+    Vpmovmskb(u8, u8),
+    Vzeroupper,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -208,12 +247,15 @@ pub struct Block {
     pub reveal: Vec<(String, usize)>,
     /// Line of `wipe`: nothing secret stays behind in registers, flags or old stack space.
     pub wipe: Option<usize>,
+    /// Line of `cpu avx2`: only a CPU that has AVX2 can run it.
+    pub avx2: Option<usize>,
     pub body: Vec<Item>,
 }
 
-const KEYWORDS: [&str; 26] = [
+const KEYWORDS: [&str; 27] = [
     "MAX", "block", "byte", "clobber", "dec", "def", "dword", "else", "exists", "flags", "forall", "give", "if", "in", "inv", "loop",
     "loose", "old", "qword", "reveal", "secret", "seq", "then", "wipe", "word", "xmmword",
+    "ymmword",
 ];
 const CONDS: [(&str, Cond); 10] = [
     ("e", Cond::E),
@@ -270,9 +312,11 @@ pub fn reg(name: &str) -> Option<Reg> {
             return Some((i as u8, *w));
         }
     }
-    if let Some(n) = name.strip_prefix("xmm") {
-        let r = (XMM0..ALL_REGS as u8).find(|r| (r - XMM0).to_string() == n)?;
-        return Some((r, 128));
+    for (kind, w) in [("xmm", 128), ("ymm", YMM)] {
+        if let Some(n) = name.strip_prefix(kind) {
+            let r = (XMM0..ALL_REGS as u8).find(|r| (r - XMM0).to_string() == n)?;
+            return Some((r, w));
+        }
     }
     let w = match name.chars().last()? {
         'd' => 32,
@@ -285,7 +329,7 @@ pub fn reg(name: &str) -> Option<Reg> {
 }
 pub fn reg_name((r, w): Reg) -> String {
     if r >= XMM0 {
-        return format!("xmm{}", r - XMM0);
+        return format!("{}mm{}", if w == YMM { 'y' } else { 'x' }, r - XMM0);
     }
     let n = REGS[r as usize];
     match (r >= 8, w) {
@@ -544,7 +588,7 @@ impl Line {
                 if let Some(r) = reg(w) {
                     self.at += 1;
                     if r.0 >= XMM0 {
-                        return err(self.no, "a contract line cannot name an xmm register");
+                        return err(self.no, "a contract line cannot name a vector register");
                     }
                     return Ok(Expr::Reg(r));
                 }
@@ -710,11 +754,15 @@ impl Line {
         self.word("a label name")
     }
 
-    fn reg_or_xmmword(&mut self) -> R<Result<Reg, Mem>> {
-        if !self.eat("xmmword") {
+    fn reg_or_vector_word(&mut self) -> R<Result<Reg, Mem>> {
+        let size = if self.eat("xmmword") {
+            16
+        } else if self.eat("ymmword") {
+            32
+        } else {
             return Ok(Ok(self.reg()?));
-        }
-        match self.address(16)? {
+        };
+        match self.address(size)? {
             Opnd::Mem(m) => Ok(Err(m)),
             _ => unreachable!(),
         }
@@ -726,15 +774,31 @@ impl Line {
             "movq" => "an xmm register, then a 64-bit register",
             "punpcklqdq" | "pcmpeqb" => "two xmm registers",
             "pmovmskb" => "a 32-bit register, then an xmm register",
+            "vmovdqu" => "a ymm register and `ymmword [...]`, in either order",
+            "vpbroadcastb" => "a ymm register, then an xmm register",
+            "vpcmpeqb" | "vpor" | "vpand" => "three ymm registers, the result first",
+            "vpmovmskb" => "a 32-bit register, then a ymm register",
+            "vzeroupper" => return Ok(Some(Vector::Vzeroupper)),
             _ => return Ok(None),
         };
         let bad = Err(Diag::new("E-INSTR", self.no, format!("`{m}` takes {form}")));
-        let a = self.reg_or_xmmword()?;
+        let a = self.reg_or_vector_word()?;
         self.want(",")?;
-        let b = self.reg_or_xmmword()?;
+        let b = self.reg_or_vector_word()?;
+        if let Some((_, op)) = LANES.iter().find(|l| l.0 == m) {
+            if !self.eat(",") {
+                return bad;
+            }
+            let (Ok((d, YMM)), Ok((x, YMM)), Ok((y, YMM))) = (a, b, self.reg_or_vector_word()?) else { return bad };
+            return Ok(Some(Vector::Vlanes(*op, d, x, y)));
+        }
         Ok(Some(match (m, a, b) {
-            ("movdqu", Ok((x, 128)), Err(m)) => Vector::Load(x, m),
-            ("movdqu", Err(m), Ok((x, 128))) => Vector::Store(m, x),
+            ("movdqu", Ok((x, 128)), Err(m)) if m.size == 16 => Vector::Load(x, m),
+            ("movdqu", Err(m), Ok((x, 128))) if m.size == 16 => Vector::Store(m, x),
+            ("vmovdqu", Ok((y, YMM)), Err(m)) if m.size == 32 => Vector::Vload(y, m),
+            ("vmovdqu", Err(m), Ok((y, YMM))) if m.size == 32 => Vector::Vstore(m, y),
+            ("vpbroadcastb", Ok((y, YMM)), Ok((x, 128))) => Vector::Vpbroadcastb(y, x),
+            ("vpmovmskb", Ok((r, 32)), Ok((y, YMM))) if r != crate::model::RSP => Vector::Vpmovmskb(r, y),
             ("movq", Ok((x, 128)), Ok((r, 64))) if r != crate::model::RSP => Vector::Movq(x, r),
             ("punpcklqdq", Ok((x, 128)), Ok((y, 128))) => Vector::Punpcklqdq(x, y),
             ("pcmpeqb", Ok((x, 128)), Ok((y, 128))) => Vector::Pcmpeqb(x, y),
@@ -783,7 +847,7 @@ impl Line {
             return bad(format!("`{m}` is not a Tenon instruction"));
         };
         if self.toks.iter().any(|t| matches!(t, Tok::Word(w) if reg(w).is_some_and(|r| r.0 >= XMM0))) {
-            return bad(format!("`{m}` does not take xmm registers; see `tenon help vectors`"));
+            return bad(format!("`{m}` does not take vector registers; see `tenon help vectors`"));
         }
         for t in &self.toks {
             if matches!(t, Tok::Word(w) if ["ah", "bh", "ch", "dh"].contains(&w.as_str())) {
@@ -929,6 +993,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         secret: vec![],
         reveal: vec![],
         wipe: None,
+        avx2: None,
         body: vec![],
     };
     l.end()?;
@@ -957,6 +1022,10 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
                             b.clobber_flags = true;
                         } else {
                             let r = l.reg()?;
+                            if r.1 == YMM {
+                                let m = format!("clobber lists `{}`, which stands for all of `{}`", reg_name((r.0, 128)), reg_name(r));
+                                return err(l.no, m);
+                            }
                             if r.1 < 64 {
                                 return err(l.no, format!("clobber uses 64-bit names: `{}`", reg_name((r.0, 64))));
                             }
@@ -977,6 +1046,12 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
                 }
                 b.stack_line = l.no;
                 b.stack = l.num("a number of bytes")?;
+            }
+            "cpu" if b.avx2.is_none() => {
+                if !l.eat("avx2") {
+                    return l.fail("`avx2`, the only one there is");
+                }
+                b.avx2 = Some(l.no);
             }
             "def" => {
                 let n = l.name()?;
@@ -1162,6 +1237,7 @@ pub fn print_ins(i: &Ins) -> String {
 }
 fn print_vector(v: &Vector) -> String {
     let x = |r: &u8| reg_name((*r, 128));
+    let y = |r: &u8| reg_name((*r, YMM));
     match v {
         Vector::Load(d, m) => format!("movdqu {}, xmmword {}", x(d), print_address(m)),
         Vector::Store(m, s) => format!("movdqu xmmword {}, {}", print_address(m), x(s)),
@@ -1169,6 +1245,15 @@ fn print_vector(v: &Vector) -> String {
         Vector::Punpcklqdq(d, s) => format!("punpcklqdq {}, {}", x(d), x(s)),
         Vector::Pcmpeqb(d, s) => format!("pcmpeqb {}, {}", x(d), x(s)),
         Vector::Pmovmskb(d, s) => format!("pmovmskb {}, {}", reg_name((*d, 32)), x(s)),
+        Vector::Vload(d, m) => format!("vmovdqu {}, ymmword {}", y(d), print_address(m)),
+        Vector::Vstore(m, s) => format!("vmovdqu ymmword {}, {}", print_address(m), y(s)),
+        Vector::Vpbroadcastb(d, s) => format!("vpbroadcastb {}, {}", y(d), x(s)),
+        Vector::Vlanes(op, d, a, b) => {
+            let m = LANES.iter().find(|l| l.1 == *op).unwrap().0;
+            format!("{m} {}, {}, {}", y(d), y(a), y(b))
+        }
+        Vector::Vpmovmskb(d, s) => format!("vpmovmskb {}, {}", reg_name((*d, 32)), y(s)),
+        Vector::Vzeroupper => "vzeroupper".into(),
     }
 }
 pub fn print_kind(k: &Kind) -> String {
@@ -1232,6 +1317,9 @@ pub fn print_header(b: &Block) -> String {
         c.push("none".into());
     }
     s += &format!("  clobber {}\n  stack {}\n", c.join(", "), num(b.stack));
+    if b.avx2.is_some() {
+        s += "  cpu avx2\n";
+    }
     b.defs.iter().for_each(|(n, c)| s += &format!("  def {n} = {}\n", print_expr(&c.e)));
     b.live.iter().for_each(|l| s += &format!("  {}\n", print_live(l)));
     b.need.iter().for_each(|c| s += &format!("  need {}\n", print_expr(&c.e)));

@@ -20,6 +20,8 @@ pub enum V {
     Ptr(usize, u64),
     /// A vector register, its first byte lowest.
     Vec(u128),
+    /// All of a ymm register, the lower half first. After `vzeroupper` it is a `Vec` again.
+    Wide(u128, u128),
 }
 pub type Regs = [V; model::ALL_REGS];
 /// These sixteen, and 0 in every vector register.
@@ -499,7 +501,7 @@ impl Machine {
                     }
                 }
             }
-            Kind::Vector(Vector::Load(_, m) | Vector::Store(m, _)) => one(m),
+            Kind::Vector(v) => v.mem().into_iter().for_each(one),
             Kind::Rep { copy } => {
                 let n = self.num((model::RCX, 64));
                 for r in [Some(model::RDI), copy.then_some(model::RSI)].into_iter().flatten() {
@@ -665,13 +667,20 @@ impl Machine {
     }
 
     fn vec(&self, r: u8) -> model::Bytes {
-        let V::Vec(v) = self.regs[r as usize] else { panic!("not a vector register") };
+        let (V::Vec(v) | V::Wide(v, _)) = self.regs[r as usize] else { panic!("not a vector register") };
         v.to_le_bytes().map(|b| bv(8, b as u64))
+    }
+    fn wide(&self, r: u8) -> model::Wide {
+        let V::Wide(a, b) = self.regs[r as usize] else { panic!("the upper half is not known") };
+        let bytes = [a.to_le_bytes(), b.to_le_bytes()].concat();
+        std::array::from_fn(|k| bv(8, bytes[k] as u64))
     }
     pub fn vector(&mut self, v: &Vector) -> Result<(), Bad> {
         let join = |b: [u8; 16]| V::Vec(u128::from_le_bytes(b));
         let num = |b: crate::term::T| as_const(b).unwrap();
         let fold = |b: model::Bytes| join(b.map(|b| num(b) as u8));
+        let join2 = |b: &[u8]| V::Wide(u128::from_le_bytes(b[..16].try_into().unwrap()), u128::from_le_bytes(b[16..].try_into().unwrap()));
+        let fold2 = |b: model::Wide| join2(&b.map(|b| num(b) as u8));
         let (to, val) = match *v {
             Vector::Load(d, m) => {
                 let (r, o) = self.place(&m)?;
@@ -687,6 +696,27 @@ impl Machine {
             Vector::Punpcklqdq(d, s) => (d, fold(model::punpcklqdq(self.vec(d), self.vec(s)))),
             Vector::Pcmpeqb(d, s) => (d, fold(model::pcmpeqb(self.vec(d), self.vec(s)))),
             Vector::Pmovmskb(d, s) => (d, V::Int(num(model::pmovmskb(self.vec(s))))),
+            Vector::Vload(d, m) => {
+                let (r, o) = self.place(&m)?;
+                (d, join2(&self.mem[r][o..o + 32]))
+            }
+            Vector::Vstore(m, s) => {
+                let (r, o) = self.place(&m)?;
+                let bytes = self.wide(s).map(|b| num(b) as u8);
+                self.mem[r][o..o + 32].copy_from_slice(&bytes);
+                return Ok(());
+            }
+            Vector::Vpbroadcastb(d, s) => (d, fold2(model::vpbroadcastb(self.vec(s)))),
+            Vector::Vlanes(op, d, a, b) => (d, fold2(model::vlanes(op, self.wide(a), self.wide(b)))),
+            Vector::Vpmovmskb(d, s) => (d, V::Int(num(model::vpmovmskb(self.wide(s))))),
+            Vector::Vzeroupper => {
+                for r in model::XMM0..model::ALL_REGS as u8 {
+                    if let V::Wide(..) = self.regs[r as usize] {
+                        self.regs[r as usize] = fold(model::lower(self.wide(r)));
+                    }
+                }
+                return Ok(());
+            }
         };
         self.regs[to as usize] = val;
         Ok(())
@@ -725,7 +755,7 @@ impl Machine {
                     self.regs[d] = match self.regs[m.base as usize] {
                         V::Ptr(r, off) => V::Ptr(r, at(off)),
                         V::Int(v) => V::Int(at(v)),
-                        V::Vec(_) => unreachable!("an address starts with a 64-bit register"),
+                        V::Vec(_) | V::Wide(..) => unreachable!("an address starts with a 64-bit register"),
                     };
                     return Ok(());
                 }

@@ -68,7 +68,7 @@ loop @next
 }
 ```
 
-Header lines come in this order. `in`, `out`, `def`, `live`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
+Header lines come in this order. `in`, `out`, `cpu`, `def`, `live`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `cpu` and `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
 
 | Line | Meaning |
 |---|---|
@@ -76,6 +76,7 @@ Header lines come in this order. `in`, `out`, `def`, `live`, `need`, `seq`, `giv
 | `out REG = name: TYPE` | `name` is the value of REG at `ret`. |
 | `clobber REGS, flags` | Exactly the registers whose final value may differ from entry and which are not `out`. Comma-separated, 64-bit names even if only `eax` or `al` is written: `clobber rax, rcx, flags`. An input register you leave unchanged is not listed. `clobber none` if empty. Order: rax, rcx, rdx, rbx, rbp, rsi, rdi, r8 to r15, flags. |
 | `stack N` | Exactly the most bytes used below the entry `rsp`: 8 for each value pushed, and for each call 8 plus the callee's `stack`. |
+| `cpu avx2` | Only a CPU with AVX2 can run this block (section 16). |
 | `def name = EXPR` | Shorthand usable in contract lines. Memory inside a `def` means memory on entry. It may use `in` names and earlier `def` names. |
 | `live NAME[i]: EXPR` | Element `i` of this region may be touched only while the line is true (section 15). |
 | `need EXPR` | Must be true on entry. The caller proves it. |
@@ -125,7 +126,7 @@ Callers guarantee that a region is mapped, does not wrap around the address spac
 
 ## 4. Instructions
 
-These 44 and the six of section 14 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
+These 44, the six of section 14 and the seven of section 16 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
 
 | Instruction | Forms | Flags afterwards |
 |---|---|---|
@@ -358,6 +359,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-CLOBBER` `E-STACK` `E-OUT` | header does not match what the body does, a `ptr` result leads to no element, or `push` and `pop` do not pair up | save the register, check the size first, or propose a header change |
 | `E-FLOW` | jump breaks section 5 | use `loop` for backward jumps |
 | `E-INV` | `inv` false on entry or after a pass | the report says which |
+| `E-CPU` `E-UPPER` | section 16: the header lacks `cpu avx2`, or has it without need; `vzeroupper` is missing | add the line, or leave it out; put `vzeroupper` before the `ret`, `call` or xmm instruction |
 | `E-SECRET` | a jump, address or call argument depends on a `secret` | compute both results and choose with `cmov` |
 | `E-DEC` | measure does not shrink | fix the step or the measure |
 | `E-CALL` | callee requirement not met, no such block, or recursion | check sizes before the call |
@@ -536,11 +538,11 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, blocks that run forever, threads, recursion, vector instructions beyond section 14, any side-channel claim beyond `secret`, any CPU other than x86-64.
+Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, blocks that run forever, threads, recursion, vector instructions beyond sections 14 and 16, any side-channel claim beyond `secret`, any CPU other than x86-64.
 
 ## 14. Vectors
 
-For searching and comparing many bytes at once. `xmm0` to `xmm15` hold 16 bytes each. Every x86-64 CPU has these instructions.
+For searching and comparing many bytes at once. `xmm0` to `xmm15` hold 16 bytes each. Every x86-64 CPU has these instructions. For 32 bytes each, on CPUs with AVX2: section 16 (`tenon help avx2`).
 
 | Instruction | Forms | Does |
 |---|---|---|
@@ -705,3 +707,72 @@ block two
 ```
 
 **Rejected, `E-NULL`.** `two` without the second `test` and `je`: `[rax + 9]` can then be address 9.
+
+## 16. 32 bytes at a time
+
+`ymm0` to `ymm15` hold 32 bytes each. The lower 16 bytes of `ymm3` are `xmm3`: it is one register. Only CPUs with AVX2 have these instructions, so a block that uses them, or calls a block that needs AVX2, says `cpu avx2` in its header, right after `stack`, and no other block does; else `E-CPU`. Nothing checks this at run time: the caller must know the CPU. The report lists `cpu-has-avx2` under `assumed`.
+
+| Instruction | Forms | Does |
+|---|---|---|
+| `vmovdqu` | ymm, m · m, ymm | loads or stores 32 bytes, any alignment; the size word is `ymmword` |
+| `vpbroadcastb` | ymm, xmm | every byte becomes byte 0 of the second |
+| `vpcmpeqb` | ymm, ymm, ymm | each byte is 255 if it is the same in the second and the third, else 0 |
+| `vpor` `vpand` | ymm, ymm, ymm | bitwise, of the second and the third |
+| `vpmovmskb` | r32, ymm | bit `i` is the top bit of byte `i` |
+| `vzeroupper` | none | the upper 16 bytes of all sixteen registers are gone; the lower 16 stay |
+
+None of them changes the flags. The result comes first and may be one of the others.
+
+- **`vzeroupper` comes last.** After any instruction above that writes a ymm register, `ret`, `call` and the xmm instructions of section 14 are refused with `E-UPPER` until `vzeroupper` has run, on every way there. Without it, code that follows can be many times slower. So put `movq xmm1, rcx` before the first ymm instruction, let all ways out meet at one `vzeroupper`, and keep it out of loops.
+- `clobber` lists the xmm name, which stands for the whole register: `clobber rcx, xmm0, xmm1, flags`.
+- The other rules of section 14 hold for ymm registers too: junk on entry, forgotten by a loop that writes them, not named in contract lines, secret masks.
+
+**Repeat one byte** (value in `dl`): `movzx ecx, dl` · `movq xmm1, rcx` · `vpbroadcastb ymm1, xmm1`. **64 bytes per pass:** compare two registers, join the results with `vpor` and take one mask of that. At `@found` take a mask of each, `shl` the second by 32, `or`, then `bsf` of the 64 bits.
+
+```tenon
+block find_byte_32
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber rcx, rsi, xmm0, xmm1, flags
+  stack 0
+  cpu avx2
+  need n >= 32
+  give r <= n
+  give forall i in 0..r: buf[i] != want
+  give r < n => buf[r] == want
+{
+  movzx ecx, dl
+  movq xmm1, rcx
+  vpbroadcastb ymm1, xmm1
+  xor eax, eax
+  sub rsi, 32
+loop @scan
+  inv rsi == n - 32
+  inv rax <= rsi
+  inv forall i in 0..rax: buf[i] != want
+  dec n - rax
+  vmovdqu ymm0, ymmword [rdi + rax]
+  vpcmpeqb ymm0, ymm0, ymm1
+  vpmovmskb ecx, ymm0
+  test ecx, ecx
+  jne @found
+  add rax, 32
+  cmp rax, rsi
+  jbe @scan
+  lea rcx, [rsi + 32]
+  cmp rax, rcx
+  je @none
+  mov rax, rsi
+  jmp @scan
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+@none:
+  vzeroupper
+  ret
+}
+```
+
+**Rejected, `E-UPPER`.** `find_byte_32` without `vzeroupper`.

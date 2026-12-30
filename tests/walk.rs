@@ -41,7 +41,12 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
             (V::Ptr(p, off), Val::Ptr(q, t)) if p == q => must.push(eq(t, b64(off))),
             (V::Ptr(p, off), Val::Near(q, null, t)) if p == q => must.extend([not(null), eq(t, b64(off))]),
             (V::Int(0), Val::Near(_, null, _)) => must.push(null),
-            (V::Vec(v), Val::Vec(t)) => must.extend(t.iter().zip(v.to_le_bytes()).map(|(t, b)| eq(*t, bv(8, b as u64)))),
+            (V::Wide(a, b), Val::Wide(t)) => {
+                let bytes = [a.to_le_bytes(), b.to_le_bytes()].concat();
+                must.extend(t.iter().zip(bytes).map(|(t, b)| eq(*t, bv(8, b as u64))));
+            }
+            // The walk may know less of it, never more.
+            (V::Vec(v) | V::Wide(v, _), Val::Vec(t)) => must.extend(t.iter().zip(v.to_le_bytes()).map(|(t, b)| eq(*t, bv(8, b as u64)))),
             _ => return None,
         }
     }

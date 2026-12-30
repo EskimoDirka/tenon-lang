@@ -162,7 +162,7 @@ fn the_cpu_does_what_the_model_says() {
             let bits = |v: V| match v {
                 V::Int(v) => v,
                 V::Ptr(_, o) => start.wrapping_add(o),
-                V::Vec(_) => unreachable!(),
+                V::Vec(_) | V::Wide(..) => unreachable!(),
             };
             let wide = |v: V| if let V::Vec(x) = v { x } else { unreachable!() };
             let flags = 0x202 | r.next() & 0x8d5;
@@ -345,7 +345,7 @@ fn other_forms_do_not_exist() {
         assert!(!check(&src).ok, "{h}");
     }
     let c = check(&block("clobber rax, flags / stack 0 / give 0 == 0", "xor eax, eax / loop @l / inv xmm0 == 0 / dec 2 - rax / add rax, 1 / cmp rax, 2 / jb @l / ret"));
-    assert!(!c.ok && c.json.to_string().contains("cannot name an xmm register"), "{}", c.json);
+    assert!(!c.ok && c.json.to_string().contains("cannot name a vector register"), "{}", c.json);
 }
 
 /// What the walk asks, looked at directly: test runs find most wrong programs first.

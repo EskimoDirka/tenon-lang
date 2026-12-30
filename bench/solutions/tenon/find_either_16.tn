@@ -1,0 +1,51 @@
+block find_either_16
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = v: u8
+  in cl = w: u8
+  out rax = r: u64
+  clobber rcx, rdx, rsi, xmm0, xmm1, xmm2, xmm3, flags
+  stack 0
+  need n >= 16
+  give r <= n
+  give forall i in 0..r: buf[i] != v && buf[i] != w
+  give r < n => buf[r] == v || buf[r] == w
+{
+  movzx edx, dl
+  movzx ecx, cl
+  mov rax, 0x101010101010101
+  imul rdx, rax
+  movq xmm0, rdx
+  punpcklqdq xmm0, xmm0
+  imul rcx, rax
+  movq xmm1, rcx
+  punpcklqdq xmm1, xmm1
+  xor eax, eax
+  sub rsi, 16
+loop @scan
+  inv rsi == n - 16
+  inv rax <= rsi
+  inv forall i in 0..rax: buf[i] != v && buf[i] != w
+  dec n - rax
+  movdqu xmm2, xmmword [rdi + rax]
+  movdqu xmm3, xmmword [rdi + rax]
+  pcmpeqb xmm2, xmm0
+  pcmpeqb xmm3, xmm1
+  pmovmskb ecx, xmm2
+  pmovmskb edx, xmm3
+  or ecx, edx
+  jne @found
+  add rax, 16
+  cmp rax, rsi
+  jbe @scan
+  lea rcx, [rsi + 16]
+  cmp rax, rcx
+  je @none
+  mov rax, rsi
+  jmp @scan
+@found:
+  bsf ecx, ecx
+  add rax, rcx
+@none:
+  ret
+}

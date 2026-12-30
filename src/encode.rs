@@ -163,6 +163,9 @@ pub fn encode(i: &Ins) -> Vec<u8> {
 /// The prefix (66 or f3) stands before the REX byte that `emit` may put first.
 pub fn vector(v: &Vector) -> Vec<u8> {
     let x = |r: u8| r - crate::model::XMM0;
+    if let Some(v) = wide(v) {
+        return v;
+    }
     let reg = |r: u8| Opnd::Reg((r, 128));
     let (prefix, w, opcode, field, rm) = match *v {
         Vector::Load(d, m) => (0xf3, 32, 0x6f, x(d), Opnd::Mem(m)),
@@ -171,10 +174,36 @@ pub fn vector(v: &Vector) -> Vec<u8> {
         Vector::Punpcklqdq(d, s) => (0x66, 32, 0x6c, x(d), reg(x(s))),
         Vector::Pcmpeqb(d, s) => (0x66, 32, 0x74, x(d), reg(x(s))),
         Vector::Pmovmskb(d, s) => (0x66, 32, 0xd7, d, reg(x(s))),
+        _ => unreachable!("`wide` has its encoding"),
     };
     let mut out = vec![prefix];
     out.extend(emit(w, &[0x0f, opcode], field, &rm, false, &[]));
     out
+}
+
+/// The AVX2 forms, always with the three-byte VEX prefix: c4, then the high bits of the three
+/// register fields inverted and the opcode map, then the second operand inverted, the bit for
+/// 256 bits, and what stands for a 66 or f3 prefix.
+fn wide(v: &Vector) -> Option<Vec<u8>> {
+    let x = |r: u8| r - crate::model::XMM0;
+    let reg = |r: u8| Opnd::Reg((r, crate::model::YMM));
+    let (map, pp, opcode, field, second, rm) = match *v {
+        Vector::Vzeroupper => return Some(vec![0xc5, 0xf8, 0x77]),
+        Vector::Vload(d, m) => (1, 2, 0x6f, x(d), 0, Opnd::Mem(m)),
+        Vector::Vstore(m, s) => (1, 2, 0x7f, x(s), 0, Opnd::Mem(m)),
+        Vector::Vpbroadcastb(d, s) => (2, 1, 0x78, x(d), 0, reg(x(s))),
+        Vector::Vlanes(Lanes::Eq, d, a, b) => (1, 1, 0x74, x(d), x(a), reg(x(b))),
+        Vector::Vlanes(Lanes::Or, d, a, b) => (1, 1, 0xeb, x(d), x(a), reg(x(b))),
+        Vector::Vlanes(Lanes::And, d, a, b) => (1, 1, 0xdb, x(d), x(a), reg(x(b))),
+        Vector::Vpmovmskb(d, s) => (1, 1, 0xd7, d, 0, reg(x(s))),
+        _ => return None,
+    };
+    // `emit` with an empty opcode gives a REX byte, if one is needed, and the operands.
+    let mut rest = emit(32, &[], field, &rm, true, &[]);
+    let rex = rest.remove(0);
+    let mut out = vec![0xc4, (!rex & 7) << 5 | map, (!second & 15) << 3 | 4 | pp, opcode];
+    out.extend(rest);
+    Some(out)
 }
 
 /// `push` and `pop`, which take only 64-bit registers.

@@ -3,12 +3,13 @@
 //! TRUSTED.
 use crate::calls::{regs_written, Callees};
 use crate::contract::{points_into, regions, regs_in, Region};
-use crate::model::{Op, ALL_REGS, RAX, RCX, RDI, RDX, RSI, RSP, ZF};
+use crate::model::{Op, ALL_REGS, RAX, RCX, RDI, RDX, RSI, RSP, XMM0, YMM, ZF};
 use crate::syntax::*;
 use crate::Diag;
 use std::collections::BTreeSet;
 
-/// `Int(k)`: the low `k` bits are known; `Int(0)` is junk. A vector register is `Int(0)` or `Int(128)`.
+/// `Int(k)`: the low `k` bits are known; `Int(0)` is junk. A vector register is `Int(0)`,
+/// `Int(128)` or `Int(YMM)`, which is all of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Know {
     Int(u8),
@@ -40,7 +41,7 @@ pub fn followed(k: &Kinds, i: &Kind, callees: &Callees) -> Vec<u8> {
                 }
             }
         }
-        Kind::Vector(Vector::Load(_, m) | Vector::Store(m, _)) => out.push(m.base),
+        Kind::Vector(v) => out.extend(v.mem().map(|m| m.base)),
         Kind::Rep { copy } => {
             out.push(RDI);
             out.extend(copy.then_some(RSI));
@@ -63,6 +64,8 @@ pub struct Kinds {
     pub flags: u8,
     /// What `push` has saved, oldest first.
     pub stack: Vec<Know>,
+    /// A ymm register may have been written since the last `vzeroupper`.
+    pub upper: bool,
 }
 impl Kinds {
     /// What is known on both of two ways in. None if they saved different amounts.
@@ -77,6 +80,7 @@ impl Kinds {
             r.regs[i] = both((&self.regs[i], &o.regs[i]));
         }
         r.flags &= o.flags;
+        r.upper |= o.upper;
         r.stack = self.stack.iter().zip(&o.stack).map(both).collect();
         (self.stack.len() == o.stack.len()).then_some(r)
     }
@@ -161,6 +165,8 @@ struct Step<'a> {
     rs: &'a [Region],
     callees: &'a Callees,
     line: usize,
+    /// The header says `cpu avx2`.
+    avx2: bool,
     errs: Vec<Diag>,
 }
 impl Step<'_> {
@@ -183,6 +189,8 @@ impl Step<'_> {
             Know::Int(n) if n < r.1 => {
                 let m = if n == 0 {
                     format!("{} holds an unknown value here", reg_name(r))
+                } else if r.1 == YMM {
+                    format!("only the lower half of {}, which is {}, is known here", reg_name(r), reg_name((r.0, 128)))
                 } else {
                     format!("only the low {n} bits of {} are known here", reg_name((r.0, 64)))
                 };
@@ -298,10 +306,26 @@ impl Step<'_> {
             self.bad("E-FLAG", format!("{} unknown here", names.join(", ") + if names.len() == 1 { " is" } else { " are" }));
         }
     }
+    /// The rest of the program expects the upper halves of the ymm registers to be 0. The 16-byte
+    /// instructions here are the old forms, which some CPUs run very slowly before that.
+    fn upper(&mut self, k: &Kinds, what: &str) {
+        if k.upper {
+            self.bad("E-UPPER", format!("ymm registers may still be in use at this {what}; run `vzeroupper` first"));
+        }
+    }
+    fn cpu(&mut self, what: &str) {
+        if !self.avx2 {
+            self.bad("E-CPU", format!("{what} needs a CPU with AVX2; the header must say `cpu avx2`"));
+        }
+    }
     fn call(&mut self, k: &mut Kinds, name: &str) {
         let Some(c) = self.callees.get(name) else {
             return self.bad("E-CALL", format!("there is no block `{name}` to call"));
         };
+        self.upper(k, "`call`");
+        if c.b.avx2.is_some() {
+            self.cpu(&format!("`{name}`"));
+        }
         // The region of ours that the callee's `ptr` names lead into.
         let into = |k: &Kinds, x: &Bind| {
             let Ty::Ptr(to) = &x.ty else { return None };
@@ -355,6 +379,11 @@ impl Step<'_> {
         }
     }
     fn vector(&mut self, k: &mut Kinds, v: &Vector) {
+        if v.wide() {
+            self.cpu("this instruction");
+        } else {
+            self.upper(k, "16-byte instruction");
+        }
         let (to, what) = match *v {
             Vector::Load(d, m) => {
                 self.mem(k, &m, false);
@@ -379,7 +408,38 @@ impl Step<'_> {
                 self.int(k, (s, 128));
                 (d, 64)
             }
+            Vector::Vload(d, m) => {
+                self.mem(k, &m, false);
+                (d, YMM)
+            }
+            Vector::Vstore(m, s) => {
+                self.int(k, (s, YMM));
+                return self.mem(k, &m, true);
+            }
+            Vector::Vpbroadcastb(d, s) => {
+                self.int(k, (s, 128));
+                (d, YMM)
+            }
+            Vector::Vlanes(_, d, a, b) => {
+                self.int(k, (a, YMM));
+                if b != a {
+                    self.int(k, (b, YMM));
+                }
+                (d, YMM)
+            }
+            Vector::Vpmovmskb(d, s) => {
+                self.int(k, (s, YMM));
+                (d, 64)
+            }
+            Vector::Vzeroupper => {
+                k.upper = false;
+                for r in k.regs[XMM0 as usize..].iter_mut().filter(|r| **r == Know::Int(YMM)) {
+                    *r = Know::Int(128);
+                }
+                return;
+            }
         };
+        k.upper |= what == YMM;
         k.regs[to as usize] = Know::Int(what);
     }
     /// Anything but a jump or `ret`.
@@ -405,7 +465,7 @@ impl Step<'_> {
 pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     let ends = shape(b).map_err(|e| vec![e])?;
     let rs = regions(b);
-    let mut start = Kinds { regs: [Know::Int(0); ALL_REGS], flags: 0, stack: vec![] };
+    let mut start = Kinds { regs: [Know::Int(0); ALL_REGS], flags: 0, stack: vec![], upper: false };
     let mut nth = 0;
     for x in &b.ins {
         start.regs[x.reg.0 as usize] = match x.ty {
@@ -438,7 +498,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
         }
         at[i] = Some(new.clone());
         let mut k = new;
-        let mut s = Step { rs: &rs, callees, line: 0, errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: 0, avx2: b.avx2.is_some(), errs: vec![] };
         s.item(&mut k, &b.body[i].kind);
         match &b.body[i].kind {
             Kind::Ret => continue,
@@ -456,17 +516,20 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     let at: Vec<Kinds> = at.into_iter().flatten().collect();
     // Second pass over the settled facts, so each problem is reported once.
     let mut wrote_flags = false;
+    let mut wide = false;
     let mut deepest = 0u64;
     for (it, k) in b.body.iter().zip(&at) {
-        let mut s = Step { rs: &rs, callees, line: it.line, errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: it.line, avx2: b.avx2.is_some(), errs: vec![] };
         s.item(&mut k.clone(), &it.kind);
         let saved = 8 * k.stack.len() as u64;
         match &it.kind {
             Kind::Ins(x) => wrote_flags |= x.op.sets_flags(),
+            Kind::Vector(v) => wide |= v.wide(),
             Kind::Push(_) => deepest = deepest.max(saved + 8),
             Kind::Call(n) => {
                 if let Some(c) = callees.get(n) {
                     wrote_flags |= c.b.clobber_flags;
+                    wide |= c.b.avx2.is_some();
                     deepest = deepest.max(c.b.stack.saturating_add(saved + 8));
                 }
             }
@@ -480,6 +543,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
                 }
             }
             Kind::Ret => {
+                s.upper(k, "`ret`");
                 if saved > 0 {
                     s.bad("E-STACK", format!("{} pushed registers are still on the stack at this `ret`", k.stack.len()));
                 }
@@ -505,6 +569,9 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     if b.stack != deepest && !errs.iter().any(|d| ["E-STACK", "E-CALL"].contains(&d.code)) {
         let m = format!("this body uses {deepest} bytes of stack; the header must say `stack {deepest}`");
         errs.push(Diag::new("E-STACK", b.stack_line, m));
+    }
+    if let (Some(line), false) = (b.avx2, wide) {
+        errs.push(Diag::new("E-CPU", line, "nothing in this block needs AVX2; leave this line out, or every caller needs it too"));
     }
     if wrote_flags != b.clobber_flags {
         let m = if wrote_flags { "the body changes the flags; add `flags`" } else { "the body never changes the flags" };
@@ -541,7 +608,7 @@ fn writes(b: &Block, callees: &Callees, at: &[Kinds], h: usize, end: usize) -> L
                 callees[n].b.ins.iter().filter(mutable).for_each(|x| through(x.reg.0));
             }
             Kind::Rep { .. } => through(RDI),
-            Kind::Vector(Vector::Store(m, _)) => through(m.base),
+            Kind::Vector(Vector::Store(m, _) | Vector::Vstore(m, _)) => through(m.base),
             Kind::Push(_) => {
                 info.slots.insert(at[i].stack.len());
             }

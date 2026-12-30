@@ -3,6 +3,7 @@
 //! TRUSTED. The checker applies it to symbolic terms and the interpreter
 //! applies it to constants, so tests/hardware.rs exercises this same code
 //! against the CPU.
+use crate::syntax::Lanes;
 use crate::term::*;
 
 pub const REGS: [&str; 16] = [
@@ -11,6 +12,8 @@ pub const REGS: [&str; 16] = [
 /// Registers are numbered: 0 to 15 as in `REGS`, then `xmm0` to `xmm15`.
 pub const ALL_REGS: usize = 32;
 pub const XMM0: u8 = 16;
+/// The width of a ymm register, which is 256 bits, where a width is a `u8`: 256 does not fit.
+pub const YMM: u8 = 255;
 pub const RAX: u8 = 0;
 pub const RCX: u8 = 1;
 pub const RDX: u8 = 2;
@@ -314,6 +317,31 @@ pub fn pcmpeqb(a: Bytes, b: Bytes) -> Bytes {
 pub fn pmovmskb(a: Bytes) -> T {
     let top = |k: usize| ext(7, 7, a[k]);
     zx(32, (1..16).fold(top(0), |low, k| cat(top(k), low)))
+}
+
+/// The bytes of a ymm register, the lowest first. The first 16 are the xmm register.
+pub type Wide = [T; 32];
+
+/// `vpbroadcastb`: the lowest byte, 32 times.
+pub fn vpbroadcastb(a: Bytes) -> Wide {
+    [a[0]; 32]
+}
+/// `vpcmpeqb`, `vpor` or `vpand`, byte by byte.
+pub fn vlanes(op: Lanes, a: Wide, b: Wide) -> Wide {
+    std::array::from_fn(|k| match op {
+        Lanes::Eq => ite(eq(a[k], b[k]), bv(8, 255), bv(8, 0)),
+        Lanes::Or => or(a[k], b[k]),
+        Lanes::And => and(a[k], b[k]),
+    })
+}
+/// `vpmovmskb`: bit `k` is the top bit of byte `k`.
+pub fn vpmovmskb(a: Wide) -> T {
+    let top = |k: usize| ext(7, 7, a[k]);
+    (1..32).fold(top(0), |low, k| cat(top(k), low))
+}
+/// `vzeroupper` for one register: the upper half becomes 0, which nothing reads after it.
+pub fn lower(a: Wide) -> Bytes {
+    std::array::from_fn(|k| a[k])
 }
 
 /// New 64-bit register value after writing `v` to its low bits.

@@ -90,7 +90,9 @@ pub fn regs_written(k: &Kind, callees: &Callees) -> Vec<u8> {
         Kind::Ins(x) if matches!(x.op, crate::model::Op::Mul | crate::model::Op::Div) => vec![crate::model::RAX, crate::model::RDX],
         Kind::Ins(Ins { op, dst: Opnd::Reg((r, _)), .. }) if op.writes_dst() => vec![*r],
         Kind::Vector(v) => match *v {
-            Vector::Store(..) => vec![],
+            // `vzeroupper` keeps the lower halves, and no block may rely on an upper one across it.
+            Vector::Store(..) | Vector::Vstore(..) | Vector::Vzeroupper => vec![],
+            Vector::Vload(d, _) | Vector::Vpbroadcastb(d, _) | Vector::Vlanes(_, d, _, _) | Vector::Vpmovmskb(d, _) => vec![d],
             Vector::Load(d, _) | Vector::Movq(d, _) | Vector::Punpcklqdq(d, _) | Vector::Pcmpeqb(d, _) | Vector::Pmovmskb(d, _) => vec![d],
         },
         Kind::Pop(r) => vec![*r],

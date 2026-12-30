@@ -43,7 +43,7 @@ BUGS = [
     ("src/symex.rs", "st.regs[model::RCX as usize] = Val::Int(b64(0));", "let _ = n;", WALK, "rep leaves the count"),
     ("src/symex.rs", "st.mem[p] = splice(st.mem[p], parts[k].0, parts[k].1, now[k]);", "let _ = p;", WALK, "memory written by a callee is remembered"),
     ("src/symex.rs", "            st.regs[model::RDX as usize] = Val::Int(h);", "            let _ = h;", WALK, "mul leaves rdx"),
-    ("src/symex.rs", "store(mem, add(off, b64(k as u64)), b)", "store(mem, add(off, b64(15 - k as u64)), b)", WALK, "a vector is stored backwards"),
+    ("src/symex.rs", "store(mem, add(off, b64(k as u64)), *b)", "store(mem, add(off, b64((bytes.len() - 1 - k) as u64)), *b)", WALK, "a vector is stored backwards"),
     ("src/symex.rs", "Val::Ptr(r, if x.op == Op::Add { add(off, v) } else { sub(off, v) })", "Val::Ptr(r, if x.op == Op::Add { add(off, v) } else { add(off, v) })", WALK, "sub moves a pointer up"),
     ("src/term.rs", "        N::Moved(a, k) => sel(a, add(i, k)),", "        N::Moved(a, k) => sel(a, sub(i, k)),", RULES, "moved memory goes the wrong way"),
     ("src/term.rs", "if x == y && m == n + 1 =>", "if x == y && m > n =>", RULES, "parts with a hole between them are joined"),

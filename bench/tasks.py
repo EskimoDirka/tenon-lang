@@ -50,6 +50,7 @@ class Task:
     points: str | None = None  # the region that the result leads into; its value here is an element's index, or MAX for null
     lib: dict = field(default_factory=dict)  # Tenon only: {file: blocks} that stand behind the agent's code
     calls: dict = field(default_factory=dict)  # Tenon only: {block or "own": how many calls of it the code needs}
+    uses: list = field(default_factory=list)  # Tenon only: instructions that the code must have
 
     def cases(self, seed, count):
         rng = random.Random(f"{self.id}/{seed}")
@@ -1113,3 +1114,92 @@ task(
 )
 
 NEW = ["split_time", "any_byte", "mul128", "join", "two_pieces", "new_cell", "use_block", "repair_block"]
+
+
+# ---- code with vector instructions (DECISIONS D111). Tenon only. Each task comes in two widths.
+
+
+def all_same(c):
+    return int(c["buf"] == bytes([c["v"]]) * len(c["buf"])), {}
+
+
+def gen_same(size):
+    def gen(r):
+        v = r.randrange(256)
+        b = bytearray([v] * size)
+        for _ in range(r.choice([0, 0, 1, 1, 2, size])):
+            b[r.randrange(size)] = r.choice([v ^ 128, v ^ 1, r.randrange(256)])
+        return {"buf": bytes(b), "v": v}
+
+    return gen
+
+
+def find_either(c):
+    return next((i for i, x in enumerate(c["buf"]) if x in (c["v"], c["w"])), c["n"]), {}
+
+
+def gen_either(least):
+    def gen(r):
+        n = least + r.choice([0, 1, least - 1, least, least + 1, r.randrange(300)])
+        v, w = r.randrange(256), r.randrange(256)
+        b = bytearray(r.choice([x for x in (0, 1, 127, 128, 255, v ^ 1, w ^ 128) if x not in (v, w)]) for _ in range(n))
+        for _ in range(r.choice([0, 1, 1, 2])):
+            b[r.randrange(n)] = r.choice([v, w])
+        return {"buf": bytes(b), "n": n, "v": v, "w": w}
+
+    return gen
+
+
+def either_edges(least):
+    out = []
+    for n in (least, least + 1, 2 * least - 1, 2 * least, 2 * least + 1, 300):
+        blank = b"." * n
+        out += [blank] + [blank[:i] + c + blank[i + 1 :] for i in (0, least - 1, n - 1) for c in (b"v", b"w")]
+    return [{"buf": b, "n": len(b), "v": 118, "w": 119} for b in out]
+
+
+ANY_CPU = "Work with the 16-byte xmm registers (`helper help vectors`), not byte by byte. The code must run on every x86-64 CPU."
+AVX2 = "Work with the 32-byte ymm registers (`helper help avx2`), not byte by byte. The code only has to run on CPUs with AVX2."
+
+for size, how, uses in ((16, ANY_CPU, ["movdqu"]), (32, AVX2, ["vmovdqu"])):
+    task(
+        id=f"all_same_{size}",
+        group="vectors",
+        text=f"Return 1 if all {4 * size} bytes of buf are equal to v, else 0. {how}",
+        params=[region("buf", 4 * size), num("v", 8)],
+        ret="r",
+        model=all_same,
+        gen=gen_same(4 * size),
+        edges=[{"buf": b"v" * i + x + b"v" * (4 * size - 1 - i), "v": 118} for i in (0, size - 1, size, 2 * size, 3 * size, 4 * size - 1) for x in (b"v", b"w", b"\xf6")],
+        examples=[{"buf": b"a" * 4 * size, "v": 97}, {"buf": b"a" * (4 * size - 1) + b"b", "v": 97}],
+        uses=uses,
+    )
+    task(
+        id=f"find_either_{size}",
+        group="vectors",
+        text=f"Return the index of the first of the n bytes of buf that is equal to v or to w, or n if there is none. n is at least {size}. {how}",
+        params=[region("buf", "n"), num("n"), num("v", 8), num("w", 8)],
+        ret="r",
+        model=find_either,
+        gen=gen_either(size),
+        edges=either_edges(size),
+        examples=[{"buf": b"." * size + b"x.y", "n": size + 3, "v": 121, "w": 120}, {"buf": b"." * size, "n": size, "v": 121, "w": 120}],
+        needs=[f"n >= {size}"],
+        uses=uses,
+    )
+    task(
+        id=f"swap_{size}",
+        group="vectors",
+        text=f"a and b hold n bytes each. Swap their contents: a gets what b held and b gets what a held. n is a multiple of {size} and may be 0. {how}",
+        params=[region("a", "n", mut=True), region("b", "n", mut=True), num("n")],
+        ret=None,
+        model=lambda c: (None, {"a": c["b"], "b": c["a"]}),
+        gen=(lambda size: lambda r: (lambda n: {"a": r.randbytes(n), "b": r.randbytes(n), "n": n})(size * r.randrange(12)))(size),
+        edges=[{"a": bytes(range(n)), "b": bytes(range(100, 100 + n)), "n": n} for n in (0, size, 2 * size, 3 * size)],
+        examples=[{"a": b"a" * size, "b": b"b" * size, "n": size}, {"a": b"", "b": b"", "n": 0}],
+        needs=[f"n % {size} == 0"],
+        uses=uses,
+    )
+
+WIDTH16 = ["all_same_16", "find_either_16", "swap_16"]
+WIDTH32 = ["all_same_32", "find_either_32", "swap_32"]

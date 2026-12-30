@@ -1,0 +1,41 @@
+block all_same_16
+  in rdi = buf: &[u8; 64]
+  in sil = v: u8
+  out rax = r: u64
+  clobber rcx, xmm0, xmm1, flags
+  stack 0
+  give r <= 1
+  give r == 1 => forall i in 0..64: buf[i] == v
+  give r == 0 => exists i in 0..64: buf[i] != v
+{
+  movzx eax, sil
+  mov rcx, 0x101010101010101
+  imul rax, rcx
+  movq xmm0, rax
+  punpcklqdq xmm0, xmm0
+  movdqu xmm1, xmmword [rdi]
+  pcmpeqb xmm1, xmm0
+  pmovmskb eax, xmm1
+  xor eax, 65535
+  jne @no
+  movdqu xmm1, xmmword [rdi + 16]
+  pcmpeqb xmm1, xmm0
+  pmovmskb eax, xmm1
+  xor eax, 65535
+  jne @no
+  movdqu xmm1, xmmword [rdi + 32]
+  pcmpeqb xmm1, xmm0
+  pmovmskb eax, xmm1
+  xor eax, 65535
+  jne @no
+  movdqu xmm1, xmmword [rdi + 48]
+  pcmpeqb xmm1, xmm0
+  pmovmskb eax, xmm1
+  xor eax, 65535
+  jne @no
+  mov eax, 1
+  ret
+@no:
+  xor eax, eax
+  ret
+}
