@@ -179,12 +179,9 @@ fn avx2_search_boundary_faults() {
     }
 }
 
-/// Seed 5 gives fewer than ten inputs and triggers solver proposals. Five
-/// generated runs hit the step limit before a misplaced boundary test.
-#[test]
-fn search_before_unfinished_draws() {
+fn check_search_order(branches: &str) -> Checked {
     use tenon::check::{check_logged, Opts};
-    let src = "block order
+    let src = format!("block order
   in rdi = buf: &[u8; n]
   in rsi = n: u64
   in dl = want: u8
@@ -197,20 +194,8 @@ fn search_before_unfinished_draws() {
   need want == 1
   need buf[0] == 1
   give r == n
-{
-  xor eax, eax
-  cmp rsi, 128
-  je @done
-  mov rax, rsi
-  cmp rsi, 8
-  je @spin
-  cmp rsi, 11
-  je @spin
-  cmp rsi, 12
-  je @spin
-  cmp rsi, 15
-  jne @done
-@spin:
+{{
+{branches}
   xor eax, eax
 loop @l
   inv rax < 0x186a0
@@ -222,13 +207,44 @@ loop @l
 @done:
   vzeroupper
   ret
+}}
+");
+    check_logged(&src, None, &Opts { seed: 5, ..Opts::default() }, &mut Solver::new().unwrap())
 }
-";
-    let c = check_logged(src, None, &Opts { seed: 5, ..Opts::default() }, &mut Solver::new().unwrap());
+
+/// Seed 5 gives fewer than ten inputs and triggers solver proposals. Five
+/// generated runs hit the step limit before a misplaced boundary test.
+#[test]
+fn search_before_unfinished_draws() {
+    let c = check_search_order("  xor eax, eax
+  cmp rsi, 128
+  je @done
+  mov rax, rsi
+  cmp rsi, 8
+  je @spin
+  cmp rsi, 11
+  je @spin
+  cmp rsi, 12
+  je @spin
+  cmp rsi, 15
+  jne @done
+@spin:");
     let tests = c.reports[0].tests.as_ref().unwrap();
     assert_eq!(tests.unfinished, 0);
     let (line, input) = tests.failed.as_ref().unwrap();
     assert_eq!(*line, 13);
     assert_eq!(input.mem[0].len(), 128);
     assert_eq!(input.mem[0][0], 1);
+}
+
+/// A long boundary run can time out on a proven block. Solver proposals
+/// count as small cases, but the inserted 128-byte input must not.
+#[test]
+fn search_probe_can_be_unfinished() {
+    let c = check_search_order("  mov rax, rsi
+  cmp rsi, 128
+  jne @done");
+    assert!(c.ok, "{}", c.json);
+    assert_eq!(c.reports[0].level, tenon::check::Level::Proven);
+    assert!(c.reports[0].tests.as_ref().unwrap().unfinished > 0);
 }

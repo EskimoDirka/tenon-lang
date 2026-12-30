@@ -124,13 +124,16 @@ pub fn check_block(b: &Block, all: &[Block], o: &Opts, sv: &mut Solver) -> Repor
         // late match is tried. Keep these cases ahead of the random draws.
         let search = interp::search_inputs(b);
         if !search.is_empty() {
-            let mut rest = i.all.split_off(prefix);
+            // The cross-check and mutation score expect every small input
+            // first. Move solver proposals ahead of the random draws too.
+            i.all[prefix..].rotate_right(i.small.len() - prefix);
+            let mut rest = i.all.split_off(i.small.len());
             for x in search {
                 if !i.all.contains(&x) {
                     i.all.push(x);
                 }
             }
-            rest.retain(|x| !i.all[prefix..].contains(x));
+            rest.retain(|x| !i.all[i.small.len()..].contains(x));
             i.all.extend(rest);
         }
         for x in interp::comparison_inputs(b) {

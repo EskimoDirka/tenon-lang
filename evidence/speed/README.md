@@ -467,9 +467,10 @@ On a Ryzen 5 7600X, build D117 (`5e9f5e7`) and D118 with
 `python3 evidence/speed/avx2_faults.py PATH_TO_D117 PATH_TO_D118 --search`.
 Each time includes a fresh process and its output, with Z3 5.5.0 and the
 default seed. The second pair reverses the order of the binaries.
-The first four rows were rerun after correcting probe ordering when the
-solver proposes inputs. The six controls below them are from the initial
-D118 run. Their headers do not select the search probes.
+The first four rows were rerun after the first ordering correction.
+The six controls below them are from the initial D118 run. Their headers
+do not select the search probes. The final correction moves solver proposals
+ahead of the probes. None of these ten cases needs solver-proposed inputs.
 
 | Check | D117 seconds | D118 seconds | Questions D117 → D118 |
 |---|---|---|---|
