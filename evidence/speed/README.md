@@ -467,13 +467,16 @@ On a Ryzen 5 7600X, build D117 (`5e9f5e7`) and D118 with
 `python3 evidence/speed/avx2_faults.py PATH_TO_D117 PATH_TO_D118 --search`.
 Each time includes a fresh process and its output, with Z3 5.5.0 and the
 default seed. The second pair reverses the order of the binaries.
+The first four rows were rerun after correcting probe ordering when the
+solver proposes inputs. The six controls below them are from the initial
+D118 run. Their headers do not select the search probes.
 
 | Check | D117 seconds | D118 seconds | Questions D117 → D118 |
 |---|---|---|---|
-| skip-byte | 6.005, 6.186, 6.624 | 2.002, 1.873, 2.104 | 611 → 366 |
-| wrong-load | 6.375, 6.520, 6.643 | 1.513, 1.643, 1.649 | 823 → 368 |
-| find_byte_avx2 | 3.567, 3.668, 3.704 | 3.525, 3.844, 3.689 | 864 → 864 |
-| missing-offset | 3.486, 3.685, 3.631 | 3.337, 3.540, 3.472 | 702 → 702 |
+| skip-byte | 6.007, 5.819, 5.980 | 1.954, 1.896, 1.980 | 611 → 366 |
+| wrong-load | 6.304, 6.414, 6.373 | 1.507, 1.503, 1.502 | 823 → 368 |
+| find_byte_avx2 | 3.476, 3.556, 3.515 | 3.324, 3.446, 3.890 | 864 → 864 |
+| missing-offset | 3.146, 3.473, 3.382 | 3.091, 3.223, 3.325 | 702 → 702 |
 | wrong-mask | 1.935, 2.092, 2.032 | 1.932, 2.119, 2.061 | 384 → 384 |
 | find_difference_avx2 | 3.940, 4.282, 4.066 | 4.006, 4.153, 4.038 | 880 → 880 |
 | missed-store | 1.401, 1.568, 1.550 | 1.414, 1.622, 1.578 | 1445 → 1445 |
@@ -481,7 +484,7 @@ default seed. The second pair reverses the order of the binaries.
 | fill_bytes_avx2 | 0.583, 0.701, 0.587 | 0.592, 0.694, 0.583 | 917 → 917 |
 | copy_bytes_avx2 | 1.087, 1.243, 1.094 | 1.104, 1.295, 1.077 | 937 → 937 |
 
-Median rejection time fell 67.6% for a 129-byte step and 74.8% for
+Median rejection time fell 67.3% for a 129-byte step and 76.4% for
 a duplicated load. In a separate instrumented D117 run the initial
 verdict and repair search took 3.70 and 1.80 seconds for the skipped
 byte, 2.64 and 3.33 for the wrong load. A trial with just the four
@@ -497,8 +500,8 @@ inputs below needed no solver queries for repairs on either fault.
 Both faults still fail with the same diagnostic codes and lines. The
 examples now come from runs, diagnostic order can change and mutation
 testing is skipped. The older missing-offset case gets a different failed
-input. The correct search passes 304 tests instead of 294 and took 0.6%
-longer at the median. All other reports matched after removing statistics.
+input. The correct search passes 304 tests instead of 294 and took 2.0%
+less time at the median. All other reports matched after removing statistics.
 Three pairs on one machine do not establish a speed change on correct code.
 
 Run `cargo test --locked --test broken_library avx2_search_boundary_faults -- --ignored`

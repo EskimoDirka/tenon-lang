@@ -178,3 +178,57 @@ fn avx2_search_boundary_faults() {
         assert!(c.json.to_string().contains(&format!("\"kind\":\"run\",\"in\":{{\"n\":{},", n + 128)));
     }
 }
+
+/// Seed 5 gives fewer than ten inputs and triggers solver proposals. Five
+/// generated runs hit the step limit before a misplaced boundary test.
+#[test]
+fn search_before_unfinished_draws() {
+    use tenon::check::{check_logged, Opts};
+    let src = "block order
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in dl = want: u8
+  out rax = r: u64
+  clobber flags
+  stack 0
+  cpu avx2
+  need n >= 6
+  need n <= 16 || n == 128
+  need want == 1
+  need buf[0] == 1
+  give r == n
+{
+  xor eax, eax
+  cmp rsi, 128
+  je @done
+  mov rax, rsi
+  cmp rsi, 8
+  je @spin
+  cmp rsi, 11
+  je @spin
+  cmp rsi, 12
+  je @spin
+  cmp rsi, 15
+  jne @done
+@spin:
+  xor eax, eax
+loop @l
+  inv rax < 0x186a0
+  dec 0x186a0 - rax
+  add rax, 1
+  cmp rax, 0x186a0
+  jb @l
+  mov rax, rsi
+@done:
+  vzeroupper
+  ret
+}
+";
+    let c = check_logged(src, None, &Opts { seed: 5, ..Opts::default() }, &mut Solver::new().unwrap());
+    let tests = c.reports[0].tests.as_ref().unwrap();
+    assert_eq!(tests.unfinished, 0);
+    let (line, input) = tests.failed.as_ref().unwrap();
+    assert_eq!(*line, 13);
+    assert_eq!(input.mem[0].len(), 128);
+    assert_eq!(input.mem[0][0], 1);
+}

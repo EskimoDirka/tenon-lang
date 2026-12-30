@@ -82,6 +82,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| Solver proposals could move a boundary test past the unfinished-run cutoff in the first D118 proposal | D118 correction. Test `search_before_unfinished_draws` with seed 5 |
 | AVX2 searches skipped a byte or loaded the wrong vector without a failed test. Both took about six seconds to reject | D118. Test `avx2_search_boundary_faults` shows both wrong returns and invariant failures |
 | A faulty AVX2 mask passed all 227 tests and took about 14 s to reject | D117. Test `missing_avx2_comparison_operand` exposes all four omissions with concrete differences |
 | Two faulty AVX2 stores exhausted the invariant proof budget despite a failing return | D116. Test `wide_store_counterexamples` shows the invariant failures and checks the repairs |

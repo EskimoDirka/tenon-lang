@@ -39,7 +39,7 @@ to check all four omissions.
 
 D118 tries single matches at vector boundaries before random draws.
 The [paired checks](evidence/speed/README.md#single-matches-at-avx2-search-boundaries)
-show median rejection times of 2.00 s for `skip-byte` and 1.64 s for
+show median rejection times of 1.95 s for `skip-byte` and 1.50 s for
 `wrong-load`. Run
 `cargo test --locked --test broken_library avx2_search_boundary_faults -- --ignored`
 to reproduce the concrete failures.
