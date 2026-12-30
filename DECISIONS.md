@@ -1231,3 +1231,23 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **A step fails, not an `if` on the job:** GitHub counts a skipped job as passed.
 - **Tested:** `tests/trust-job.py` plays the steps of the workflow as they stand for eleven events. The version of D122 gets three of them wrong, the one before five. Not tested: GitHub itself, until the first pull request after this one.
 - **Not closed:** another workflow with a job of the same name. See GAPS.md.
+
+## D124. A false claim is asked about once, and repairs are compared with a small budget
+
+- **Why:** D121 left open where the time of a check goes, and whether D121 made whole checks faster. [Measured](evidence/speed/README.md#where-a-check-spends-its-time-d124) on four Intel cores:
+  - D121 changes no whole check by an amount that shows: 0.95 to 1.04 of the time before, and the same program against itself gave 0.98 to 1.04. It stays, since it saves some of our own work.
+  - About 85 % of the CPU time of the two AVX2 searches is the solver. Simplifying and printing questions takes 4 %.
+  - A quarter to a third of the solver's time there is reading, and 85 to 88 % of that text was in the question before. For short copies, which ask many small questions, half of it is reading and starting afresh, about 1.7 ms for each question.
+  - None of this is what an agent waits for longest. With `tenon serve`, 23 of 45 wrong or harmless edits of library blocks took less than 1 s and most others up to 5 s, but three took 31, 101 and 168 s: copies and a fill without the `inv` about what they wrote.
+- **Cause:** a claim about all elements is split into pieces. When the solver had shown a piece false, the whole claim was asked in up to three more ways, some of which used up the whole budget. Then up to 12 repairs were tried, each with the same detours.
+- **Choice, first part:** a piece that is false with all facts ends the claim, and its values are the example. Whatever makes the piece false also makes the whole claim false at the same elements, so the other ways could only fail or run out.
+- **Choice, second part:** the edits that might repair a block are compared with 3 instead of 20 million steps for each question. If none helps, the first one that this budget left open is tried again with the whole one, unless the block itself had a question that ran out of the whole budget. An edit is still reported only after the whole block was proved with the whole budget.
+- **Tried for the second part:** the small budget alone lost 5 good repairs in 437 programs. Without it for all blocks that are not hard, one refusal still took 115 s. What decided: in all five cases the good repair was the only edit left open, and all others were shown wrong with the small budget. D57 had left such a limit out because it would lose repairs. The second try is what is new.
+- **Why it is sound:** no new way to accept anything. Both parts only leave questions out, or give fewer steps. A proof found with the small budget is remembered as one for the whole budget, which is the same question with more steps; no other answer is carried over.
+- **Not done:**
+  - Terms that are used once written where they are used: a third to a half less text, and 20 to 25 % less time for the two AVX2 searches. No gain elsewhere, and 6.7 s is as far from 1 s as 8.9. It would change the text of every question, so the margins of all hard proofs.
+  - Solver state kept between questions (`push`, `pop`): answers would depend on the questions before, and remembered answers (D81) rely on that not being so.
+  - One solver process for many questions of `tenon serve`: first checks of the AVX2 copy and fill 1.8 s instead of 3.9. It needs a trusted check of each question's text (D81). The next thing to try for the 1 s goal.
+- **Result** (tested, one run each): 170 to 35 s, 32 to 2 s, 90 to 54 s for the three above, and 122 to 60 s for a search with a wrong jump. Right programs ask the same questions as before and take the same time.
+- **Same answers** (tested): on 357 right and wrong programs, no verdict, message or repair differs from before. In 14 the example is another one. `insert_byte` is proved with four other solver seeds. Tests: `a_false_piece_settles_the_claim`, `a_small_budget_shares_only_proofs`, `an_easy_block_gets_a_costly_repair`.
+- **What is lost:** a repair that needs more than the small budget, in a hard block or beside another edit left open. None was seen.

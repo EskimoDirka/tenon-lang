@@ -5,6 +5,7 @@ Run from anywhere; about two minutes. With words as arguments, only the bugs who
 Left out because the same thing is checked twice: the `rev` in `repair` (src/main.rs), which `edit` compares again.
 Also left out: `sv.halt` in `verdict` (src/check.rs). Tests notice its loss only on a CPU with more cores (D80).
 Also: `for run in &runs[..1]` and splitting only from 8 bytes on (src/solve.rs). Every place is still asked about, in harder questions.
+Also: `RLIMIT` in place of `MEND`, or `(false, ` in place of `(hard, ` (src/check.rs). Wrong code is refused with the same report, only later (D124).
 And: `build` leaves the server alone twice, in src/main.rs and in `served` (src/solve.rs)."""
 import re
 import shutil
@@ -27,8 +28,8 @@ HALT = ["--test", "terms", "halted"]
 COUNT = ["--test", "programs", "questions"]
 BUGS = [
     ("src/solve.rs", "b64(run.len() as u64))", "b64(run.len() as u64 + 1))", TERMS, "one byte after a written run is not asked about"),
-    ("src/solve.rs", "Some(runs.iter().zip(&left).all(", "Some(true || runs.iter().zip(&left).all(", TERMS, "the written bytes are not asked about"),
-    ("src/solve.rs", "if !ask(&rest) {", "if false && !ask(&rest) {", TERMS, "all other places are not asked about"),
+    ("src/solve.rs", "Some(each.find_map(", "Some(each.by_ref().take(0).find_map(", TERMS, "the written bytes are not asked about"),
+    ("src/solve.rs", "match ask(&rest) {", "match Verdict::Proved {", TERMS, "all other places are not asked about"),
     ("src/solve.rs", "inside = disj(inside, ult(", "inside = conj(not(inside), ult(", TERMS, "runs: only the last one counts as asked about"),
     ("src/solve.rs", "if !past.contains(&j) {", "if false {", TERMS, "runs: every write is forgotten, not only those of the runs before"),
     ("src/solve.rs", "kept.into_iter().rev().fold", "kept.into_iter().fold", TERMS, "runs: the writes that are left change their order"),
@@ -81,18 +82,18 @@ BUGS = [
     ("src/secret.rs", "Vector::Movq(d, s) | Vector::Pmovmskb(d, s) |", "Vector::Movq(d, _) | Vector::Pmovmskb(d, _) => (d, false),\n           ", VEC, "vectors: a moved secret counts as public"),
     ("src/encode.rs", "(0xf3, 32, 0x6f, x(d), Opnd::Mem(m))", "(0x66, 32, 0x6f, x(d), Opnd::Mem(m))", VEC, "vectors: the load wants an aligned address"),
     ("src/encode.rs", "(0x66, 32, 0x6c, x(d), reg(x(s)))", "(0x66, 32, 0x6c, x(s), reg(x(d)))", VEC, "vectors: punpcklqdq swaps its registers"),
-    ("src/solve.rs", "|| self.prove_at(facts, l0, byte,", "|| !quick && self.prove_at(facts, l0, byte,", VEC, "vectors: a failed short question skips the full byte check"),
+    ("src/solve.rs", "let v = self.prove_at(facts, l0, byte,", "let v = self.prove_at(if quick { &ground } else { facts }, l0, byte,", VEC, "vectors: a failed short question skips the full byte check"),
     ("src/solve.rs", "all(&bytes.iter().map(|b| b.m)", "all(&bytes.iter().skip(1).map(|b| b.m)", VEC, "vectors: skip the first byte of each grouped proof"),
     ("src/solve.rs", "group && self.prove_lanes(", "group || self.prove_lanes(", VEC, "vectors: presume a grouped proof succeeded"),
-    ("src/solve.rs", "runs.concat().chunks(if group { 4 } else { 1 }).all(|chunk|", "runs.concat().chunks(if group { 4 } else { 1 }).skip(1).all(|chunk|", VEC, "vectors: the first byte read is not asked about"),
-    ("src/solve.rs", "if !ask(&few, &rest) && !ask(facts, &rest)", "if false && !ask(&few, &rest) && !ask(facts, &rest)", VEC, "vectors: all bytes not read are not asked about"),
+    ("src/solve.rs", "in runs.concat().chunks(if group { 4 } else { 1 }) {", "in runs.concat().chunks(if group { 4 } else { 1 }).skip(1) {", VEC, "vectors: the first byte read is not asked about"),
+    ("src/solve.rs", "if self.prove_at(&few, l0, &rest,", "if false && self.prove_at(&few, l0, &rest,", VEC, "vectors: all bytes not read are not asked about"),
     ("src/solve.rs", "(0..n).all(|k| {", "(1..n).all(|k| {", VEC, "vectors: position 0 of bsf is not asked about"),
     ("src/solve.rs", "Some(_) => return Verdict::Unknown(\"not proved before\".into()),", "Some(_) => return Verdict::Proved,", SHARE, "answers: whatever was asked before counts as proved"),
     ("src/solve.rs", "self.before.get(&key)", "self.before.iter().find(|x| x.0.0 == key.0).map(|x| x.1)", SHARE, "answers: the values asked for are not compared"),
     ("src/solve.rs", "self.before.get(&key)", "self.before.values().next()", SHARE, "answers: the answer to another question is used"),
     ("src/solve.rs", "before: self.before.clone(), ..self.fresh()", "..self.fresh()", SHARE, "answers: nothing is passed on"),
     ("src/solve.rs", "        if answers {\n", "        if true {\n", SHARE, "answers: what a stopped part answered is kept"),
-    ("src/check.rs", "good.into_iter().find(|x| passes(&x.1, all, None, sv))", "good.into_iter().next()", ["--test", "programs", "--", "is_no_repair"], "repairs: a pair is reported without a full check"),
+    ("src/check.rs", "good.into_iter().find(|x| passes(&x.1, all, None, sv) == Some(true))", "good.into_iter().next()", ["--test", "programs", "--", "is_no_repair"], "repairs: a pair is reported without a full check"),
     ("src/check.rs", "sv.learn(x.into_inner().unwrap(), safe || k <= PARTS);", "sv.learn(x.into_inner().unwrap(), k > 2 * PARTS);", COUNT, "answers: the search for repairs asks everything again"),
     ("src/check.rs", "    if !safe {\n", "    if true {\n", SAFE, "halt: claims about results are never looked at"),
     ("src/check.rs", "let l0 = k <= PARTS;", "let l0 = k < PARTS;", SAFE, "halt: one part never looks at safety"),
@@ -107,10 +108,17 @@ BUGS = [
     ("src/serve.rs", "            m.answers.insert(q, v);\n", "", SERVE, "serve: nothing is remembered"),
     ("src/solve.rs", "crate::serve::answered(&mut first.chain(&mut line), q.1.len()).ok()?", "crate::serve::answered(&mut first.chain(&mut line), q.1.len()).unwrap_or((Verdict::Proved, false))", SERVE, "serve: an unclear answer is a proof"),
     ("src/serve.rs", "        sv.stop();\n", "", SERVE, "serve: questions share a solver process"),
-    ("src/solve.rs", "let written = self.prove_written(facts, l0, goal, cands);", "if self.prove_cases(facts, l0, goal, cands) { return Verdict::Proved; } let written = self.prove_written(facts, l0, goal, cands);", VEC, "order: what was read comes first"),
-    ("src/solve.rs", "let more = written.is_none() || ", "let more = written != Some(true) || ", VEC, "order: a wrong byte does not end it"),
-    ("src/solve.rs", "written.is_none() || facts.iter().any(|f| f.small.is_some())", "written.is_none()", VEC, "order: the values of bsf are forgotten"),
-    ("src/solve.rs", "Some(runs.iter().zip(&left).all(", "Some(runs.iter().zip(&left).any(", TERMS, "order: one proven run settles the claim"),
+    ("src/solve.rs", "let written = self.prove_written(facts, l0, goal, cands, show);", "if self.prove_cases(facts, l0, goal, cands, show) == Some(Verdict::Proved) { return Verdict::Proved; } let written = self.prove_written(facts, l0, goal, cands, show);", VEC, "order: what was read comes first"),
+    ("src/solve.rs", "Some(v) if !matches!(v, Verdict::Unknown(_)) => return v,", "Some(v) if v == Verdict::Proved => return v,", VEC, "order: a false piece does not end it"),
+    ("src/solve.rs", "Some(v) if v == Verdict::Proved || !facts.iter().any(|f| f.small.is_some()) => Some(v),", "Some(v) => Some(v),", VEC, "order: the values of bsf are forgotten"),
+    ("src/solve.rs", "let mut each = runs.iter()", "let mut each = runs.iter().take(1)", TERMS, "order: one proven run settles the claim"),
+    ("src/solve.rs", "Some(each.find_map(|g| Some(ask(&g)).filter(|v| *v != Verdict::Proved))", "Some(each.find_map(|g| Some(ask(&g)).filter(|v| matches!(v, Verdict::Unknown(_))))", TERMS, "order: a false byte is passed over"),
+    ("src/solve.rs", "let all = self.prove_at(facts, l0, goal, cands, show, Use::All);\n        let again", "let all = self.prove_at(facts, l0, goal, cands, &[], Use::All);\n        let again", VEC, "order: a false piece shows no values"),
+    ("src/check.rs", "Err(p.d.code == \"E-UNKNOWN\")", "Err(false)", ["--test", "broken_library", "easy_block"], "a repair left open counts as wrong"),
+    ("src/solve.rs", "whole.filter(|_| v == Verdict::Proved)", "whole", TERMS, "small budget: any answer counts as a proof for the whole one"),
+    ("src/solve.rs", "[&self.seen, &*self.before].iter().any(|k| k.get(w) == Some(&Verdict::Proved))", "[&self.seen, &*self.before].iter().any(|k| k.contains_key(w))", TERMS, "small budget: any answer to the whole one counts as a proof"),
+    ("src/solve.rs", "if whole.as_ref().is_some_and(", "if false && whole.as_ref().is_some_and(", TERMS, "small budget: what is proved is asked again"),
+    ("src/check.rs", "= (hard, mends.contains(&Some(true)),", "= (true, mends.contains(&Some(true)),", ["--test", "broken_library", "easy_block"], "repairs of an easy block get the small budget"),
     ("src/solve.rs", "full(&p).ok_or_else(", "Some(p.clone()).ok_or_else(", SERVE, "name: the solver keeps its bare name"),
     ("src/solve.rs", "if name.contains('/') {", "if Path::new(name).exists() || name.contains('/') {", SERVE, "name: a file in the current directory comes first"),
     ("src/solve.rs", "p.is_file() && CString", "p.is_file() || CString", SERVE, "name: a file that may not be run is taken"),

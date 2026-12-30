@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use tenon::contract::Formula;
 use tenon::interp::Rng;
-use tenon::solve::{of_division, of_product, Solver, Verdict};
+use tenon::solve::{of_division, of_product, Solver, Verdict, MEND};
 use tenon::symex::Fact;
 use tenon::term::*;
 
@@ -422,6 +422,43 @@ fn answers_are_passed_on() {
         assert_eq!(last.queries, if keep { 0 } else { 1 });
     }
     assert_eq!(sv.queries, 4);
+}
+
+/// With a small budget, a proof is one for the whole budget too, and the other way round. Any other answer is not.
+#[test]
+fn a_small_budget_shares_only_proofs() {
+    let x = var(64);
+    let below = |n: u64| ult(x, b64(n));
+    let small = |sv: &mut Solver| {
+        let mut other = sv.informed();
+        other.most = MEND;
+        other
+    };
+    let (yes, no) = ([below(5), not(below(9))], [below(5), not(below(3))]);
+    let mut sv = Solver::new().unwrap();
+    assert_eq!(sv.sat(&yes, &[]), Verdict::Proved);
+    assert!(matches!(sv.sat(&no, &[]), Verdict::Refuted(_)));
+    let mut other = small(&mut sv);
+    assert_eq!(other.sat(&yes, &[]), Verdict::Proved);
+    assert_eq!(other.queries, 0);
+    assert!(matches!(other.sat(&no, &[]), Verdict::Refuted(_)));
+    assert_eq!(other.queries, 1);
+    // Now the small budget first.
+    let mut sv = Solver::new().unwrap();
+    let mut other = small(&mut sv);
+    assert_eq!(other.sat(&yes, &[]), Verdict::Proved);
+    assert!(matches!(other.sat(&no, &[]), Verdict::Refuted(_)));
+    sv.learn(other, true);
+    assert_eq!(sv.sat(&yes, &[]), Verdict::Proved);
+    assert_eq!(sv.queries, 2);
+    assert!(matches!(sv.sat(&no, &[]), Verdict::Refuted(_)));
+    assert_eq!(sv.queries, 3);
+    // The small budget is a budget.
+    let (a, b) = (var(64), var(64));
+    let mut tiny = Solver::new().unwrap();
+    tiny.most = 1000;
+    let odd = |t| eq(ext(0, 0, t), bv(1, 1));
+    assert_eq!(tiny.sat_with(&[eq(mul(a, b), b64(0x3b9a_ca07_0000_0fa3)), odd(a), below(1 << 40), ult(a, x), ult(b, x)], &[], false), Verdict::out_of_steps());
 }
 
 /// A solver that is told to stop gives no more proofs, and one that is not told answers as always.

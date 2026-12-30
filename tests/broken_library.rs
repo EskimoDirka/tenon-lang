@@ -73,6 +73,18 @@ fn broken_versions_are_refused() {
     }
 }
 
+/// One wrong jump, whose repair takes the solver more steps than a hard block may spend on comparing
+/// repairs. The wrong claims here are cheap to refute, so the search has the whole budget and finds it.
+#[test]
+fn an_easy_block_gets_a_costly_repair() {
+    let good = block("find_difference");
+    assert_eq!(good.matches("  jne @done\n").count(), 1);
+    let c = check(&good.replace("  jne @done\n", "  je @done\n"));
+    let fixes: Vec<_> = c.reports[0].problems.iter().flat_map(|p| &p.repairs).collect();
+    let [fix] = fixes.as_slice() else { panic!("{}", c.json) };
+    assert!(!c.ok && fix.len() == 1 && (fix[0].1.as_str(), fix[0].2.as_str()) == ("je @done", "jne @done"), "{}", c.json);
+}
+
 /// A hit in the second half of a wide search needs the extra 64 bytes.
 /// Keep this slow case available for local timing without extending every CI run.
 #[test]
