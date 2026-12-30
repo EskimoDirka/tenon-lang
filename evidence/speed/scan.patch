@@ -1,0 +1,58 @@
+diff --git a/src/solve.rs b/src/solve.rs
+--- a/src/solve.rs
++++ b/src/solve.rs
+@@ -361,7 +361,14 @@ impl Solver {
+         let written = self.prove_written(facts, l0, goal, cands);
+         // If one of those bytes fails, the bytes read cannot help. The values of `bsf` still could.
+         let more = written.is_none() || facts.iter().any(|f| f.small.is_some());
+-        if written == Some(true) || more && self.prove_cases(facts, l0, goal, cands) {
++        let start = Instant::now();
++        let q = self.queries;
++        let ok = written == Some(true) || more && self.prove_cases(facts, l0, goal, cands);
++        if facts.iter().any(|f| f.small.is_some_and(|(r,_)| mentions(goal.m, r))) {
++            let kind = if !goal.vars.is_empty() { "prefix" } else if reads_memory(goal.m) { "hit" } else { "bound" };
++            eprintln!("scan {kind} {ok} {} {}", self.queries - q, start.elapsed().as_micros());
++        }
++        if ok {
+             return Verdict::Proved;
+         }
+         // Fewer facts never prove more, but they can be the easier question.
+@@ -407,7 +414,9 @@ impl Solver {
+             let few: Vec<Fact> = facts.iter().filter(|f| !f.vector).cloned().collect();
+             let mut ask = |facts: &[Fact], g: &Formula| self.prove_at(facts, l0, g, cands, &[], Use::All) == Verdict::Proved;
+             // Most claims that fail do so here, and this is one question instead of one for each byte.
+-            if !ask(&few, &rest) && !ask(facts, &rest) {
++            let retry = !ask(&few, &rest);
++            if small.is_some() && retry { eprintln!("full-rest"); }
++            if retry && !ask(facts, &rest) {
+                 return false;
+             }
+             // A byte that was just read often needs only the facts without
+@@ -420,12 +429,17 @@ impl Solver {
+             let group = quick && small.is_some();
+             return runs.concat().chunks(if group { 4 } else { 1 }).all(|chunk| {
+                 let bytes: Vec<_> = chunk.iter().map(|j| goal.at(&[*j])).collect();
+-                if group && self.prove_lanes(&ground, &bytes) {
++                let success = group && self.prove_lanes(&ground, &bytes);
++                if group { eprintln!("group {success}"); }
++                if success {
+                     return true;
+                 }
+                 bytes.iter().all(|byte| {
+                     quick && self.proved_by_all(&ground, byte, &[])
+-                        || self.prove_at(facts, l0, byte, cands, &[], Use::All) == Verdict::Proved
++                        || {
++                            if group { eprintln!("full-byte"); }
++                            self.prove_at(facts, l0, byte, cands, &[], Use::All) == Verdict::Proved
++                        }
+                 })
+             });
+         }
+@@ -438,6 +452,7 @@ impl Solver {
+                 return true;
+             }
+         }
++        if !reads_memory(goal.m) { eprintln!("enumerate-bound"); }
+         (0..n).all(|k| {
+             let mut to = HashMap::from([(r, bv(width(r), k as u64))]);
+             let mut put = |t: T| subst(t, &mut to);

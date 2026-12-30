@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #20 merged
-D117 at `e6639eb`. D118 builds on that revision.
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). PR #21 merged
+D118 at `b795143`. D119 records measurements on that revision.
 
 ## Where development stands
 
@@ -44,9 +44,14 @@ show median rejection times of 1.95 s for `skip-byte` and 1.50 s for
 `cargo test --locked --test broken_library avx2_search_boundary_faults -- --ignored`
 to reproduce the concrete failures.
 
-Next, profile the bit-scan proofs shared by correct searches and the
-missing-offset case. The ten new tests did not reduce their solver
-query counts. Measure full-proof retries as well as wall time.
+D119 [profiles the bit scan proofs](evidence/speed/README.md#bit-scan-retries-on-avx2-searches).
+Keep the groups of four. All succeeded on the three controls. Groups of
+eight triggered individual checks and slowed all three cases.
+
+Next, time the individual four-position groups on both 128-byte paths.
+Separate time spent selecting facts and building solver input from time
+waiting for Z3. Compare positions before, within and after the scanned
+mask. Keep the missing offset and both correct searches as controls.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
