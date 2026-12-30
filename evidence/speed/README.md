@@ -877,3 +877,19 @@ For ordinary programs the median of the ratios is 0.94; 51 edits took over 10 % 
 Starting the next process ahead, for four library blocks: `copy_bytes_avx2` first 3.57, 3.30 s, and 1.36 s when shared. Unchanged: 0.31, 0.58 and 0.31 s.
 
 `afresh.py` compares a new process with a shared one: 307 questions from seven checks, 29 with an example, each asked three more times among the others in another order. No answer, value or number of steps differs. Only questions of less than 0.3 s were taken.
+
+## Where slow ordinary edits spend their time (D126)
+
+**Tested** on 2026-12-30, the same machine and the same 180 edits of `bench/solutions/tenon` as for D125, one run each. `repairs-shared.patch` adds the lines `PH` (a phase starts) and `Q` (a question) on standard error, and the first sketch. "Now" is `ddda2e7` with those lines alone. 173 of the edits are refused, 64 of these with a repair.
+
+| | Now | Shared | Shared, fewer repairs |
+|---|---|---|---|
+| Under 1 s | 146 | 147 | 152 |
+| All edits | 117.5 s | 112.5 s | 99.0 s |
+| Verdict | 52.7 s | 55.3 s | 52.7 s |
+| Tests and mutants after it | 7.0 s | 6.6 s | 6.2 s |
+| Test runs of repairs | 14.7 s | 13.6 s | 8.7 s |
+| Proofs of repairs | 40.8 s | 34.7 s | 29.0 s |
+| Reports that differ | | 0 | 3, each without its repair |
+
+What could be gained at most, from the times of "Now": with test runs for nothing 152 edits under 1 s, with proofs of repairs for nothing 159, with both for repairs 165. In 7 edits a single question takes over 1 s.
