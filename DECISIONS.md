@@ -1130,3 +1130,10 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 
   The higher numbers belong to regions that do not start at a multiple of 32.
 - **Not done:** `find_crlf`, `insert_byte` and `reverse_bytes`. The first two could use the same instructions. Reversing needs one that Tenon lacks (`vpshufb`).
+
+## D113. Try the failing inputs early when looking for repairs
+
+- **Problem.** Removing `add rax, 64` at the end of `@hit` in `find_byte_avx2` gives the wrong offset. On one profiled run the verdict took 14.97 s and repairs another 1.72 s. No repair reached the solver. The time in the repair search went into screening edits.
+- **Choice.** Start with the group of 32 inputs containing the failed test. Reject a candidate as soon as an execution in that group fails. Trying the failing input alone could reject an edit that the old search kept, since after five unfinished runs in a group the rest are skipped. Use the same order and cutoff as the full run. Keep the full screening and proof for survivors, the same candidate order and the same budgets.
+- **Cost.** Candidates that survive can run up to 32 inputs twice during screening. Without a failed test, the extra pass is absent. This does not speed up the initial proof.
+- **Tested.** The [timings and reproduction steps](evidence/speed/README.md#rejecting-a-wrong-avx2-search) cover one fault on one Ryzen. No claim about all the slow cases of D112.

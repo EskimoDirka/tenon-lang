@@ -41,3 +41,10 @@ In the independent reviewer's checkout of the proposed revision, after review an
 fingerprint=$(tools/check-trust.py print HEAD) || exit 1
 target/release/tenon trusted programs/trusted.log approve "$fingerprint" --id "$REVIEWER_KEY" --why "$REVIEW_REASON"
 ```
+
+## CI budget
+
+Keep GitHub Actions spending at $0. On this public repo, use the standard
+`ubuntu-latest` runners. Keep profiling and raw temporary outputs local.
+Avoid paid runners and billable storage. Recheck [GitHub's billing rules](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+before changing runners, adding stored artifacts or caches, or making the repository private.

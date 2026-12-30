@@ -1,7 +1,7 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). The latest compiler and
-library changes covered here are on main at `59e120b` (PR #14).
+Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). The baseline compiler and
+library for D113 are on main at `af5096a` (PR #15).
 
 ## Where development stands
 
@@ -16,18 +16,15 @@ library changes covered here are on main at `59e120b` (PR #14).
   all four D112 routines. Long searches improved but still trail `memchr`.
   For further speed work, test fill around the 1536-byte cutoff on both CPUs.
 
-## Review status
+## Verification speed
 
-The transition uses the existing issuer and approval logs. Documentation and
-performance evidence need no new signing identity. Before proposing trusted code
-or signing program changes, arrange certification with Ron and an independent
-reviewer. No Codex certificate was issued as part of this handoff.
+PR #15 merged at `af5096a`. D113 starts with a reproducible missing offset in
+`find_byte_avx2`. [Measurements and commands](evidence/speed/README.md#rejecting-a-wrong-avx2-search)
+show a shorter repair search. The original verdict still takes about 15 seconds.
+Profile the longest solver questions next and compare complete reports against
+the baseline. Keep checking that good repairs remain available.
 
-## Suggested next work
-
-Profile failed proofs before changing the checker. D112 reports eight planted
-mistakes that took 32–233 seconds to reject. Start with the fast regression
-cases in `tests/broken_library.rs`, then recover or recreate a slow case and
-record the exact input, solver versions, time and diagnostic. Keep rejection
-and the quality of the counterexample as regression criteria. See [GAPS.md](GAPS.md)
-for other priorities and the conditions for extending the AVX2 library.
+The proposer and independent reviewer enrolled in separate sessions under
+the existing issuer. Only those sessions should use their own identities.
+Check the actual proposal and approval in `programs/trusted.log` before merging.
+Keep CI within the zero budget described in [AGENTS.md](AGENTS.md).

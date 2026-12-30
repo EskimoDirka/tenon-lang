@@ -546,19 +546,22 @@ fn explain(o: &Ob, p: &mut Problem, sv: &mut Solver) {
 /// None: too many steps.
 type Run = Option<Result<interp::Done, Box<Fail>>>;
 
+const RUN_CHUNK: usize = 32;
+
+/// Inputs left out after too many endless runs count as endless too.
+fn run_chunk<'a>(b: &'a Block, flow: &'a Flow, inputs: &'a [Input], proofs: bool) -> impl Iterator<Item = Run> + 'a {
+    let mut unfinished = 0;
+    inputs.iter().map(move |i| {
+        let r = if unfinished < MAX_UNFINISHED { interp::run_with(b, flow, i, proofs) } else { None };
+        unfinished += r.is_none() as usize;
+        r
+    })
+}
+
 /// Run the block on every input, in fixed pieces that are put together again in order.
-/// Inputs that a piece leaves out after too many endless runs count as endless too.
 fn runs(b: &Block, flow: &Flow, inputs: &[Input], proofs: bool) -> Vec<Run> {
-    let pieces: Vec<&[Input]> = inputs.chunks(32).collect();
-    let one = |k: usize| {
-        let mut unfinished = 0;
-        let run = |i| {
-            let r = if unfinished < MAX_UNFINISHED { interp::run_with(b, flow, i, proofs) } else { None };
-            unfinished += r.is_none() as usize;
-            r
-        };
-        pieces[k].iter().map(run).collect::<Vec<Run>>()
-    };
+    let pieces: Vec<&[Input]> = inputs.chunks(RUN_CHUNK).collect();
+    let one = |k: usize| run_chunk(b, flow, pieces[k], proofs).collect::<Vec<Run>>();
     in_parallel(pieces.len(), one).into_iter().flatten().collect()
 }
 /// The claims that runs show to be false, each with the smallest input that does. A run stops at the first.
@@ -897,11 +900,21 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, sv: &mut Solve
     if r.contract != Some("strong") || !r.problems.iter().all(|p| body_codes.contains(&p.d.code)) {
         return vec![];
     }
-    // A long loop may hit the step limit on the larger inputs. That says nothing against it.
-    let runs_well = |b: &Block, x: &[Input], ends: bool| flow_of(b, all).is_ok_and(|f| runs(b, &f, x, true).iter().all(|r| r.as_ref().map_or(!ends, |r| r.is_ok())));
+    // Try the chunk containing the original counterexample first. A candidate
+    // may loop on earlier inputs, so respect the same cutoff as runs().
+    let failed = r.tests.as_ref().and_then(|t| t.failed.as_ref());
+    let first = failed.and_then(|(_, x)| inputs.all.chunks(RUN_CHUNK).find(|chunk| chunk.contains(x)));
+    let runs_well = |b: &Block| flow_of(b, all).is_ok_and(|f| {
+        if first.is_some_and(|chunk| run_chunk(b, &f, chunk, true).any(|r| matches!(r, Some(Err(_))))) {
+            return false;
+        }
+        // Only the small inputs must finish. A longer loop can hit the step limit.
+        runs(b, &f, &inputs.small, true).iter().all(|r| matches!(r, Some(Ok(_))))
+            && runs(b, &f, &inputs.all, true).iter().all(|r| !matches!(r, Some(Err(_))))
+    });
     // The first few that run well, and of those, the ones that mend what was wrong.
     let some = |n: usize, from: &mut dyn Iterator<Item = (Vec<Edit>, Block)>, sv: &mut Solver| -> (usize, Vec<(Vec<Edit>, Block)>) {
-        let c: Vec<_> = from.filter(|x| runs_well(&x.1, &inputs.small, true) && runs_well(&x.1, &inputs.all, false)).take(n).collect();
+        let c: Vec<_> = from.filter(|x| runs_well(&x.1)).take(n).collect();
         let solvers = informed(c.len(), sv);
         let mends = in_parallel(c.len(), |k| passes(&c[k].1, all, Some(r), &mut solvers[k].lock().unwrap()));
         solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), true));

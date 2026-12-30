@@ -72,3 +72,24 @@ fn broken_versions_are_refused() {
         assert!(!c.ok && codes.contains(&code), "{name}, {to}: {}", c.json);
     }
 }
+
+/// A hit in the second half of a wide search needs the extra 64 bytes.
+/// Keep this slow case available for local timing without extending every CI run.
+#[test]
+#[ignore = "slow AVX2 rejection benchmark"]
+fn missing_avx2_hit_offset() {
+    let good = block("find_byte_avx2");
+    let offset = "  add rax, 64\n";
+    assert_eq!(good.matches(offset).count(), 1);
+    let c = check(&good.replace(offset, ""));
+    let r = &c.reports[0];
+    assert!(!c.ok && r.problems.len() == 1, "{}", c.json);
+    let problem = &r.problems[0];
+    assert_eq!((problem.d.code, problem.d.line), ("E-GIVE", 11));
+    assert!(problem.repairs.is_empty());
+    let (line, input) = r.tests.as_ref().unwrap().failed.as_ref().unwrap();
+    assert_eq!(*line, problem.d.line);
+    let want = input.ints.iter().find(|(name, _)| name == "want").unwrap().1 as u8;
+    let hit = input.mem[0].iter().position(|b| *b == want).unwrap();
+    assert!(hit % 128 >= 64, "first hit at {hit}");
+}

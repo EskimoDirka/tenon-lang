@@ -27,6 +27,9 @@ fn c_calls_the_avx2_library() {
     from_c("bytes_avx2", &["-DAVX2"]);
 }
 fn from_c(name: &str, define: &[&str]) {
+    // Each build already runs solvers in parallel. On four CPUs, running both
+    // builds at once can exhaust the time limit for reverse_bytes (PR #16).
+    static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let programs = Path::new(FILE).parent().unwrap();
     let d = std::env::temp_dir().join(format!("tenon-library-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
@@ -35,7 +38,10 @@ fn from_c(name: &str, define: &[&str]) {
         assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         o.stdout
     };
-    run(Command::new(env!("CARGO_BIN_EXE_tenon")).arg("build").arg(programs.join(name).with_extension("tn")).arg(d.join(name)));
+    {
+        let _guard = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+        run(Command::new(env!("CARGO_BIN_EXE_tenon")).arg("build").arg(programs.join(name).with_extension("tn")).arg(d.join(name)));
+    }
     let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library.c");
     let exe = d.join("main");
     for extra in [&[][..], &["-DTENON_CHECK"]] {
