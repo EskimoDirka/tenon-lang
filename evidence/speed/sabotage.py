@@ -83,7 +83,7 @@ BUGS = [
     ("src/encode.rs", "(0x66, 32, 0x6c, x(d), reg(x(s)))", "(0x66, 32, 0x6c, x(s), reg(x(d)))", VEC, "vectors: punpcklqdq swaps its registers"),
     ("src/solve.rs", "|| self.prove_at(facts, l0, byte,", "|| !quick && self.prove_at(facts, l0, byte,", VEC, "vectors: a failed short question skips the full byte check"),
     ("src/solve.rs", "all(&bytes.iter().map(|b| b.m)", "all(&bytes.iter().skip(1).map(|b| b.m)", VEC, "vectors: skip the first byte of each grouped proof"),
-    ("src/solve.rs", "group && self.prove_lanes(&ground, &bytes)", "group || self.prove_lanes(&ground, &bytes)", VEC, "vectors: presume a grouped proof succeeded"),
+    ("src/solve.rs", "group && self.prove_lanes(", "group || self.prove_lanes(", VEC, "vectors: presume a grouped proof succeeded"),
     ("src/solve.rs", "runs.concat().chunks(if group { 4 } else { 1 }).all(|chunk|", "runs.concat().chunks(if group { 4 } else { 1 }).skip(1).all(|chunk|", VEC, "vectors: the first byte read is not asked about"),
     ("src/solve.rs", "if !ask(&few, &rest) && !ask(facts, &rest)", "if false && !ask(&few, &rest) && !ask(facts, &rest)", VEC, "vectors: all bytes not read are not asked about"),
     ("src/solve.rs", "(0..n).all(|k| {", "(1..n).all(|k| {", VEC, "vectors: position 0 of bsf is not asked about"),

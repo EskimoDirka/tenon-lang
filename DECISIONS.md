@@ -1190,3 +1190,9 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Tested.** The [four-position timings](evidence/speed/README.md#timing-four-positions-after-a-bit-scan) cover both 128-byte paths on two correct searches and a missing offset. Inside the scanned mask, each group selected all 128 bit facts. Waiting for Z3 dominated there and after the mask. Before it, selecting facts took as long as or longer than waiting.
 - **Choice.** Keep D115. Dropping the implications that say the selected bit is set helped the byte search in three pairs, hurt the missing offset in three and gave mixed comparison results. Query counts stayed fixed.
 - **Limits.** These are Z3 timings on a shared Ryzen with two logical CPUs available to the checker. They do not isolate solver CPU time or establish that the discarded facts are needed for every proof.
+
+## D121. Reuse bit fact variables within one prefix proof
+
+- **Choice.** Keep D120's premises. Collect each ground vector bit fact's scalar variables once when grouping. Keep a list in ground order, including duplicates. Use each set only for membership. Discard the list after this prefix.
+- **Reasoning.** Selected loads are scalar variables. Walking the same children as `mentions` and collecting every scalar variable answers the same membership question for each load. No set iteration determines premise order. The goal, load selection, individual retries and solver budgets stay unchanged.
+- **Tested.** [Paired checks](evidence/speed/README.md#reusing-variables-in-grouped-prefix-proofs) matched all 216 grouped Z3 requests byte for byte. Selection including setup was cheaper on all nine prefixes, including the 32-byte paths. Wall times were mixed. Keep the local saving without assuming a general speedup or constant memory cost.

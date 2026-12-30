@@ -418,9 +418,12 @@ impl Solver {
             // After bsf, try four positions together with just their loads and
             // bit facts. If this fails, keep the original per-byte proofs.
             let group = quick && small.is_some();
+            // Keep ground order and duplicates. Only membership is shared across groups.
+            let bits: Vec<_> = ground.iter().filter(|f| group && f.vector && !f.mem)
+                .map(|f| (f, variables(f.f.m, |n| matches!(n, N::Var(..))))).collect();
             return runs.concat().chunks(if group { 4 } else { 1 }).all(|chunk| {
                 let bytes: Vec<_> = chunk.iter().map(|j| goal.at(&[*j])).collect();
-                if group && self.prove_lanes(&ground, &bytes) {
+                if group && self.prove_lanes(&ground, &bits, &bytes) {
                     return true;
                 }
                 bytes.iter().all(|byte| {
@@ -450,7 +453,7 @@ impl Solver {
     }
 
     /// Only drops premises. Every position in the group remains in the goal.
-    fn prove_lanes(&mut self, ground: &[Fact], bytes: &[Formula]) -> bool {
+    fn prove_lanes(&mut self, ground: &[Fact], bits: &[(&Fact, HashSet<T>)], bytes: &[Formula]) -> bool {
         let goal = Formula::plain(all(&bytes.iter().map(|b| b.m).collect::<Vec<_>>()));
         let positions = reads(goal.m);
         let mut facts: Vec<_> = ground.iter().filter(|f| {
@@ -459,7 +462,8 @@ impl Solver {
         // A vector load equates a fresh variable with the byte at its offset.
         let loads: Vec<_> = facts.iter().filter(|f| f.vector).flat_map(|f| kids(node(f.f.m)))
             .filter(|v| matches!(node(*v), N::Var(..))).collect();
-        facts.extend(ground.iter().filter(|f| f.vector && !f.mem && loads.iter().any(|v| mentions(f.f.m, *v))).cloned());
+        facts.extend(bits.iter().filter(|(_, vars)| loads.iter().any(|v| vars.contains(v)))
+            .map(|(f, _)| (*f).clone()));
         self.proved_by_all(&facts, &goal, &[])
     }
 
@@ -746,10 +750,14 @@ fn reads(t: T) -> Vec<T> {
 }
 /// The memory variables in a term.
 fn arrays(t: T) -> HashSet<T> {
+    variables(t, |n| matches!(n, N::ArrVar(_)))
+}
+
+fn variables(t: T, include: impl Fn(N) -> bool) -> HashSet<T> {
     let (mut todo, mut seen, mut out) = (vec![t], HashSet::new(), HashSet::new());
     while let Some(t) = todo.pop() {
         if seen.insert(t) {
-            if let N::ArrVar(_) = node(t) {
+            if include(node(t)) {
                 out.insert(t);
             }
             todo.extend(kids(node(t)));

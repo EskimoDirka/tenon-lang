@@ -552,3 +552,25 @@ fn grouped_vector_proofs_cover_every_lane() {
     assert_eq!(sv.prove(&[bound], false, &Formula::plain(ule(r, b64(18))), &[], &[]), Verdict::Proved);
     assert_eq!(sv.queries, 1, "the bound needs no enumeration");
 }
+
+#[test]
+fn grouped_vector_proofs_find_nested_loads_across_groups() {
+    let (a, t, r) = (arr_var(), var(64), var(64));
+    let bytes: Vec<_> = (0..17).map(b64).collect();
+    let goal = Formula {
+        vars: vec![t], m: implies(ule(t, r), eq(sel(a, t), bv(8, 7))), idx: vec![t],
+    };
+    let mut facts = vec![
+        Fact { small: Some((r, 17)), ..Fact::new(Formula::plain(ult(r, b64(17)))) },
+        Fact::new(Formula { vars: vec![t], m: implies(eq(t, b64(17)), eq(sel(a, t), bv(8, 7))), idx: vec![t] }),
+    ];
+    let vector = |m| Fact { vector: true, ..Fact::new(Formula::plain(m)) };
+    for &i in &bytes {
+        let load = var(8);
+        facts.push(vector(eq(load, sel(a, i))));
+        facts.push(vector(implies(ule(i, r), eq(load, bv(8, 7)))));
+    }
+    let mut sv = Solver::new().unwrap();
+    assert_eq!(sv.prove(&facts, false, &goal, &bytes, &[]), Verdict::Proved);
+    assert_eq!(sv.queries, 6, "no individual retry, including the last partial group");
+}
