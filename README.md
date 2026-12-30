@@ -95,8 +95,8 @@ A proof also cannot tell that a contract asks for the wrong thing. Tenon refuses
 
 Measured on one Intel and one AMD machine, not proven, and mixed:
 
-- Searching and comparing up to about 100 bytes takes about as long as Rust's best functions, or less. At 16 KB it takes up to 3 times as long on Intel and up to 6 times on AMD.
-- Copying up to 32 bytes is faster than Rust. Between about 100 and 1000 bytes it takes up to 2.5 times as long, and at 16 KB about the same.
+- At 16 KiB the portable byte search takes up to 6 times as long as Rust's `memchr`. With AVX2 it takes 0.93–1.2 times as long on Intel and 1.33–1.76 times as long on AMD.
+- On the Ryzen 5 7600X, AVX2 speeds up Tenon's 1000-byte copy by 1.38–1.79× and fill by 1.80–1.99×. At 16 KiB both versions take about as long as Rust.
 
 The method and all numbers are in [evidence/speed/](evidence/speed/README.md).
 

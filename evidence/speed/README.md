@@ -112,6 +112,54 @@ The same library (commit 2963fc1) on a Ryzen 5 7600X, a desktop PC: **tested** w
 - **Better:** copies of 1000 bytes, 1.3 to 1.6 instead of 1.8 to 2.5.
 - **The limit of 1024 bytes for `rep`** (D84) fits here too: at 700 bytes the loop takes 0.81 to 0.98 of the time of `rep`, at 1000 bytes 1.0 to 1.2.
 
+## AVX2 on AMD, 2026-12-30 UTC
+
+**Tested** on a Ryzen 5 7600X at commit `59e120b`, Linux 7.3.10, glibc 2.44,
+Rust 1.100.1. The portable and AVX2 libraries ran side by side. The search
+misses and the buffers compare equal, so both read the full input. Rust's
+`==` returns equality while Tenon also locates a difference.
+
+[Timings in ns per call](results-amd-avx2.txt) include three runs per configuration.
+Take each version's lowest time across the three runs, then divide Tenon's time
+by the named Rust baseline for the same size, alignment and Rust build.
+The ranges span all six combinations of offset and build. Below 1 favors Tenon.
+Across 576 sets of three times, the spread (maximum / minimum minus one) was
+2.3% at the median and 23.6% at the 95th percentile. Treat small differences cautiously.
+
+| Routine / baseline | 8 | 32 | 100 | 200 | 500 | 1000 | 2000 | 16 KiB |
+|---|---|---|---|---|---|---|---|---|
+| copy / Rust (portable) | 0.72–0.87 | 0.56–0.66 | 0.71–1.78 | 0.74–1.70 | 0.80–1.35 | 1.34–1.51 | 1.20–1.26 | 0.98–1.05 |
+| copy / Rust (AVX2) | 0.71–0.72 | 0.51–0.68 | 0.69–0.97 | 0.55–1.06 | 0.59–0.95 | 0.79–1.02 | 1.20–1.26 | 0.98–1.03 |
+| fill / Rust (portable) | 0.53–0.56 | 0.53–0.57 | 0.98–1.13 | 1.06–1.50 | 1.29–1.39 | 1.84–2.22 | 1.42–1.58 | 0.99–1.06 |
+| fill / Rust (AVX2) | 0.53–0.56 | 0.53–0.57 | 0.79–0.95 | 0.81–1.02 | 0.84–1.06 | 1.02–1.14 | 1.42–1.58 | 0.99–1.06 |
+| find_byte / memchr (portable) | 0.41–0.50 | 0.69–0.84 | 0.83–1.11 | 1.25–1.29 | 1.84–2.05 | 2.43–2.57 | 3.28–3.63 | 5.67–5.89 |
+| find_byte / memchr (AVX2) | 0.42–0.49 | 0.50–0.51 | 0.73–0.95 | 0.63–1.10 | 0.59–1.05 | 0.72–1.28 | 0.87–1.37 | 1.33–1.76 |
+| find_difference / == (portable) | 0.62–0.67 | 1.04–1.22 | 0.98–1.13 | 1.12–1.43 | 1.40–2.33 | 2.38–2.89 | 2.79–3.29 | 3.52–3.75 |
+| find_difference / == (AVX2) | 0.63–0.67 | 0.62–0.64 | 0.56–1.29 | 0.76–1.39 | 1.03–1.36 | 1.06–1.54 | 1.03–1.48 | 1.00–1.58 |
+
+At 16 KiB the portable search took 319.5–321 ns. AVX2 took 73–74.5 ns
+at offset 0 and 93–96 ns at offsets 1 and 16. Across paired configurations
+the speedup was 3.33–4.38× for search and 2.26–3.73× for comparison.
+At 1000 bytes the speedup was 1.38–1.79× for copy and 1.80–1.99× for fill.
+At 2000 bytes both versions use `rep` and fill still takes 1.42–1.58 times Rust's time.
+These results cover cached data on one AMD machine.
+
+To repeat on a CPU with AVX2 and x86-64-v3 support, run from the repository root
+with the pinned solvers installed. The harness checks answers before timing and
+builds Rust for both x86-64 and x86-64-v3. Keep the named Rust baseline,
+`tenon library` and `tenon library avx2` from each output. Use the ns column,
+since the harness's last column compares against the plain Rust loop.
+
+```sh
+cargo build --release --locked
+for trial in 1 2 3; do
+  for skew in 0 1 16; do
+    ONLY=copy,fill_bytes,find_byte,difference SIZES=8,32,100,200,500,1000,2000,16384 SKEW=$skew \
+      python3 bench/speed/run.py > "target/amd-$trial-$skew.txt" || exit 1
+  done
+done
+```
+
 ## Can the checker prove wide copies?
 
 Vectors move 16 or 32 bytes in one step, so this must work first. Before D67, a copy of 24 or 32 bytes per pass was refused: the solver runs out of its budget. The 32-byte copy uses only instructions that Tenon has.
@@ -235,4 +283,4 @@ Vector blocks again on 2026-12-29, after D83 to D90, four random edits each, wit
 ## Not measured
 
 - Blood's own speed. Its claims in D61 are **sourced**. We read its source, but its compiler was not run: the session's safety check blocked that.
-- Other CPUs, AMD in particular, and data that is not in the cache.
+- Other CPU models and data that is not in the cache.
