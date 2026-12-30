@@ -1,0 +1,550 @@
+block http_token_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  out rax = e: u64
+  clobber rcx, r8, r10, r11, flags
+  stack 0
+  need i <= n
+  give i <= e && e <= n
+  give forall k in i..e: b[k] < 128 && ((if b[k] < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (b[k] & 63)) & 1 == 1
+  give e < n => !(b[e] < 128 && ((if b[e] < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (b[e] & 63)) & 1 == 1)
+{
+  mov rax, rdx
+loop @word
+  inv i <= rax && rax <= n
+  inv forall k in i..rax: b[k] < 128 && ((if b[k] < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (b[k] & 63)) & 1 == 1
+  dec n - rax
+  lea r8, [rax + 8]
+  cmp r8, rsi
+  ja @byte
+  mov rcx, qword [rdi + rax]
+  mov r8, rcx
+  mov r10, 0x2020202020202020
+  or r8, r10
+  mov r10, 0x7f7f7f7f7f7f7f7f
+  and r8, r10
+  mov r11, r8
+  mov r10, 0x1f1f1f1f1f1f1f1f
+  add r11, r10
+  mov r10, 0x505050505050505
+  add r8, r10
+  not r8
+  and r11, r8
+  mov r8, rcx
+  not r8
+  and r11, r8
+  mov r10, 0x2d2d2d2d2d2d2d2d
+  xor rcx, r10
+  mov r8, rcx
+  mov r10, 0x7f7f7f7f7f7f7f7f
+  and r8, r10
+  add r8, r10
+  or r8, rcx
+  not r8
+  or r8, r11
+  not r8
+  mov r10, 0x8080808080808080
+  and r8, r10
+  jne @hit
+  add rax, 8
+  jmp @word
+@hit:
+  bsf r8, r8
+  shr r8, 3
+  add rax, r8
+@byte:
+  cmp rax, rsi
+  jae @done
+  movzx ecx, byte [rdi + rax]
+  cmp rcx, 58
+  je @done
+  cmp rcx, 32
+  jbe @done
+  mov r8, rcx
+  or r8, 32
+  sub r8, 97
+  cmp r8, 26
+  jb @good
+  cmp rcx, 45
+  je @good
+  cmp rcx, 33
+  je @good
+  mov r8, rcx
+  sub r8, 35
+  cmp r8, 4
+  jbe @good
+  mov r8, rcx
+  sub r8, 42
+  cmp r8, 1
+  jbe @good
+  cmp rcx, 46
+  je @good
+  mov r8, rcx
+  sub r8, 48
+  cmp r8, 9
+  jbe @good
+  mov r8, rcx
+  sub r8, 94
+  cmp r8, 2
+  jbe @good
+  cmp rcx, 124
+  je @good
+  cmp rcx, 126
+  je @good
+  ret
+@good:
+  add rax, 1
+  jmp @word
+@done:
+  ret
+}
+
+block http_target_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  out rax = e: u64
+  clobber rcx, r8, r10, r11, flags
+  stack 16
+  need i <= n
+  give i <= e && e <= n
+  give forall k in i..e: b[k] > 32 && b[k] != 127
+  give e < n => !(b[e] > 32 && b[e] != 127)
+{
+  mov rax, rdx
+  push rdx
+  push rbx
+  mov rdx, 0x101010101010101
+  mov r10, 0x2121212121212121
+  mov r11, 0x8080808080808080
+loop @word
+  inv i <= rax && rax <= n
+  inv forall k in i..rax: b[k] > 32 && b[k] != 127
+  inv rdx == 0x101010101010101 && r10 == 0x2121212121212121 && r11 == 0x8080808080808080
+  dec n - rax
+  lea r8, [rax + 16]
+  cmp r8, rsi
+  ja @byte
+  mov rcx, qword [rdi + rax]
+  mov r8, rcx
+  sub r8, r10
+  lea rbx, [rcx + rdx]
+  or r8, rbx
+  not rcx
+  and r8, rcx
+  and r8, r11
+  jne @hit
+  mov rcx, qword [rdi + rax + 8]
+  mov r8, rcx
+  sub r8, r10
+  lea rbx, [rcx + rdx]
+  or r8, rbx
+  not rcx
+  and r8, rcx
+  and r8, r11
+  jne @later
+  add rax, 16
+  jmp @word
+@later:
+  add rax, 8
+@hit:
+  bsf r8, r8
+  shr r8, 3
+  add rax, r8
+@byte:
+  cmp rax, rsi
+  jae @done
+  movzx ecx, byte [rdi + rax]
+  cmp rcx, 32
+  jbe @done
+  cmp rcx, 127
+  je @done
+  add rax, 1
+  jmp @word
+@done:
+  pop rbx
+  pop rdx
+  ret
+}
+
+block http_value_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  out rax = e: u64
+  clobber rcx, r8, r10, r11, flags
+  stack 16
+  need i <= n
+  give i <= e && e <= n
+  give forall k in i..e: b[k] >= 32 && b[k] != 127 || b[k] == 9
+  give e < n => !(b[e] >= 32 && b[e] != 127 || b[e] == 9)
+{
+  mov rax, rdx
+  push rdx
+  push rbx
+  mov rdx, 0x101010101010101
+  mov r10, 0x2020202020202020
+  mov r11, 0x8080808080808080
+loop @word
+  inv i <= rax && rax <= n
+  inv forall k in i..rax: b[k] >= 32 && b[k] != 127 || b[k] == 9
+  inv rdx == 0x101010101010101 && r10 == 0x2020202020202020 && r11 == 0x8080808080808080
+  dec n - rax
+  lea r8, [rax + 16]
+  cmp r8, rsi
+  ja @byte
+  mov rcx, qword [rdi + rax]
+  mov r8, rcx
+  sub r8, r10
+  lea rbx, [rcx + rdx]
+  or r8, rbx
+  not rcx
+  and r8, rcx
+  and r8, r11
+  jne @hit
+  mov rcx, qword [rdi + rax + 8]
+  mov r8, rcx
+  sub r8, r10
+  lea rbx, [rcx + rdx]
+  or r8, rbx
+  not rcx
+  and r8, rcx
+  and r8, r11
+  jne @later
+  add rax, 16
+  jmp @word
+@later:
+  add rax, 8
+@hit:
+  bsf r8, r8
+  shr r8, 3
+  add rax, r8
+@byte:
+  cmp rax, rsi
+  jae @done
+  movzx ecx, byte [rdi + rax]
+  cmp rcx, 9
+  je @good
+  cmp rcx, 32
+  jb @done
+  cmp rcx, 127
+  je @done
+@good:
+  add rax, 1
+  jmp @word
+@done:
+  pop rbx
+  pop rdx
+  ret
+}
+
+block http_blank_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  out rax = e: u64
+  clobber rcx, flags
+  stack 0
+  need i <= n
+  give i <= e && e <= n
+  give forall k in i..e: b[k] == 32 || b[k] == 9
+  give e < n => !(b[e] == 32 || b[e] == 9)
+{
+  mov rax, rdx
+  cmp rax, rsi
+  jae @done
+loop @next
+  inv i <= rax && rax < n
+  inv forall k in i..rax: b[k] == 32 || b[k] == 9
+  dec n - rax
+  movzx ecx, byte [rdi + rax]
+  cmp rcx, 32
+  je @good
+  cmp rcx, 9
+  jne @done
+@good:
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@done:
+  ret
+}
+
+block http_trim_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = s: u64
+  in rcx = e: u64
+  out rax = t: u64
+  clobber r8, flags
+  stack 0
+  need s <= e && e <= n
+  give s <= t && t <= e
+  give forall k in t..e: b[k] == 32 || b[k] == 9
+  give t > s => b[t - 1] != 32 && b[t - 1] != 9
+{
+  mov rax, rcx
+  cmp rax, rdx
+  jbe @done
+loop @next
+  inv s < rax && rax <= e
+  inv forall k in rax..e: b[k] == 32 || b[k] == 9
+  dec rax
+  sub rax, 1
+  movzx r8d, byte [rdi + rax]
+  cmp r8, 32
+  je @blank
+  cmp r8, 9
+  je @blank
+  add rax, 1
+  ret
+@blank:
+  cmp rax, rdx
+  ja @next
+@done:
+  ret
+}
+
+block http_version_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  out rax = e: u64
+  clobber rcx, flags
+  stack 0
+  need i <= n
+  give i <= e && e <= n && e <= i + 10
+  give e == (if i < n && b[i] == 72 then (if i + 1 < n && b[i + 1] == 84 then (if i + 2 < n && b[i + 2] == 84 then (if i + 3 < n && b[i + 3] == 80 then (if i + 4 < n && b[i + 4] == 47 then (if i + 5 < n && b[i + 5] == 49 then (if i + 6 < n && b[i + 6] == 46 then (if i + 7 < n && b[i + 7] >= 48 && b[i + 7] <= 57 then (if i + 8 < n && b[i + 8] == 13 then (if i + 9 < n && b[i + 9] == 10 then i + 10 else i + 9) else i + 8) else i + 7) else i + 6) else i + 5) else i + 4) else i + 3) else i + 2) else i + 1) else i)
+{
+  mov rax, rdx
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 72
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 84
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 84
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 80
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 47
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 49
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 46
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  movzx ecx, byte [rdi + rax]
+  sub rcx, 48
+  cmp rcx, 9
+  ja @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 13
+  jne @done
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 10
+  jne @done
+  add rax, 1
+@done:
+  ret
+}
+
+block http_empty_lines
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  out rax = s: u64
+  clobber rcx, flags
+  stack 0
+  give s <= n
+  give s & 1 == 0
+  give forall k in 0..s: b[k] == (if k & 1 == 0 then 13 else 10)
+  give s + 1 < n && b[s] == 13 => b[s + 1] != 10
+{
+  xor eax, eax
+loop @next
+  inv rax <= n
+  inv rax & 1 == 0
+  inv forall k in 0..rax: b[k] == (if k & 1 == 0 then 13 else 10)
+  dec n - rax
+  lea rcx, [rax + 1]
+  cmp rcx, rsi
+  jae @done
+  cmp byte [rdi + rax], 13
+  jne @done
+  cmp byte [rdi + rcx], 10
+  jne @done
+  add rax, 2
+  jmp @next
+@done:
+  ret
+}
+
+block http_request_line
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = at: u64
+  in rcx = o: &mut [u64; 4]
+  out rax = r: u64
+  clobber rcx, rdx, r8, r9, r10, r11, flags
+  stack 24
+  need at <= n
+  give at <= o[0] && o[0] <= o[1] && o[1] <= o[3] && o[3] <= n
+  give forall k in at..o[0]: b[k] < 128 && ((if b[k] < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (b[k] & 63)) & 1 == 1
+  give o[0] < n => !(b[o[0]] < 128 && ((if b[o[0]] < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (b[o[0]] & 63)) & 1 == 1)
+  give !(o[0] > at && o[0] < n && b[o[0]] == 32) => o[1] == o[0] && o[3] == (if at < n && b[at] == 13 then at + 1 else o[0])
+  give o[0] > at && o[0] < n && b[o[0]] == 32 => o[1] > o[0]
+  give o[0] > at && o[0] < n && b[o[0]] == 32 => forall k in o[0] + 1..o[1]: b[k] > 32 && b[k] != 127
+  give o[0] > at && o[0] < n && b[o[0]] == 32 && o[1] < n => !(b[o[1]] > 32 && b[o[1]] != 127)
+  give o[0] > at && o[0] < n && b[o[0]] == 32 && !(o[1] > o[0] + 1 && o[1] < n && b[o[1]] == 32) => o[3] == o[1]
+  give o[0] > at && o[0] < n && b[o[0]] == 32 && o[1] > o[0] + 1 && o[1] < n && b[o[1]] == 32 => o[3] == (if o[1] + 1 < n && b[o[1] + 1] == 72 then (if o[1] + 2 < n && b[o[1] + 2] == 84 then (if o[1] + 3 < n && b[o[1] + 3] == 84 then (if o[1] + 4 < n && b[o[1] + 4] == 80 then (if o[1] + 5 < n && b[o[1] + 5] == 47 then (if o[1] + 6 < n && b[o[1] + 6] == 49 then (if o[1] + 7 < n && b[o[1] + 7] == 46 then (if o[1] + 8 < n && b[o[1] + 8] >= 48 && b[o[1] + 8] <= 57 then (if o[1] + 9 < n && b[o[1] + 9] == 13 then (if o[1] + 10 < n && b[o[1] + 10] == 10 then o[1] + 11 else o[1] + 10) else o[1] + 9) else o[1] + 8) else o[1] + 7) else o[1] + 6) else o[1] + 5) else o[1] + 4) else o[1] + 3) else o[1] + 2) else o[1] + 1)
+  give r == (if o[0] > at && o[0] < n && b[o[0]] == 32 && o[1] > o[0] + 1 && o[1] < n && b[o[1]] == 32 && o[3] == o[1] + 11 then 0 else if o[3] == n then 1 else 2)
+  give o[2] == (if r == 0 then b[o[1] + 8] - 48 else o[3])
+{
+  mov r9, rcx
+  call http_token_end
+  mov qword [r9], rax
+  mov qword [r9 + 8], rax
+  cmp rax, rsi
+  jae @stop
+  cmp rax, rdx
+  je @nothing
+  cmp byte [rdi + rax], 32
+  jne @stop
+  lea rdx, [rax + 1]
+  call http_target_end
+  mov qword [r9 + 8], rax
+  cmp rax, rsi
+  jae @stop
+  cmp rax, rdx
+  je @stop
+  cmp byte [rdi + rax], 32
+  jne @stop
+  mov r8, rax
+  lea rdx, [rax + 1]
+  call http_version_end
+  lea rcx, [r8 + 11]
+  cmp rax, rcx
+  jne @stop
+  movzx ecx, byte [rdi + r8 + 8]
+  sub rcx, 48
+  mov qword [r9 + 16], rcx
+  mov qword [r9 + 24], rax
+  xor eax, eax
+  ret
+@nothing:
+  cmp byte [rdi + rax], 13
+  jne @stop
+  add rax, 1
+@stop:
+  mov qword [r9 + 16], rax
+  mov qword [r9 + 24], rax
+  mov ecx, 2
+  cmp rax, rsi
+  mov eax, 1
+  cmovne rax, rcx
+  ret
+}
+
+block http_header_line
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = at: u64
+  in rcx = o: &mut [u64; 5]
+  out rax = r: u64
+  clobber rcx, rdx, r8, r9, r10, r11, flags
+  stack 24
+  need at <= n
+  give at <= o[0] && o[0] <= o[1] && o[1] <= o[3] && o[3] <= o[2] && o[2] <= o[4] && o[4] <= n
+  give forall k in at..o[0]: b[k] < 128 && ((if b[k] < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (b[k] & 63)) & 1 == 1
+  give o[0] < n => !(b[o[0]] < 128 && ((if b[o[0]] < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (b[o[0]] & 63)) & 1 == 1)
+  give !(o[0] > at && o[0] < n && b[o[0]] == 58) => o[1] == o[0] && o[2] == o[0] && o[3] == o[0] && o[4] == (if o[0] == at then (if at < n && b[at] == 13 then (if at + 1 < n && b[at + 1] == 10 then at + 2 else at + 1) else at) else o[0])
+  give o[0] > at && o[0] < n && b[o[0]] == 58 => o[1] > o[0]
+  give o[0] > at && o[0] < n && b[o[0]] == 58 => forall k in o[0] + 1..o[1]: b[k] == 32 || b[k] == 9
+  give o[0] > at && o[0] < n && b[o[0]] == 58 && o[1] < n => !(b[o[1]] == 32 || b[o[1]] == 9)
+  give o[0] > at && o[0] < n && b[o[0]] == 58 => forall k in o[1]..o[2]: b[k] >= 32 && b[k] != 127 || b[k] == 9
+  give o[0] > at && o[0] < n && b[o[0]] == 58 && o[2] < n => !(b[o[2]] >= 32 && b[o[2]] != 127 || b[o[2]] == 9)
+  give o[0] > at && o[0] < n && b[o[0]] == 58 => forall k in o[3]..o[2]: b[k] == 32 || b[k] == 9
+  give o[0] > at && o[0] < n && b[o[0]] == 58 && o[3] > o[1] => !(b[o[3] - 1] == 32 || b[o[3] - 1] == 9)
+  give o[0] > at && o[0] < n && b[o[0]] == 58 => o[4] == (if o[2] < n && b[o[2]] == 13 then (if o[2] + 1 < n && b[o[2] + 1] == 10 then o[2] + 2 else o[2] + 1) else o[2])
+  give r == (if o[0] > at && o[0] < n && b[o[0]] == 58 && o[4] == o[2] + 2 then 0 else if o[0] == at && o[4] == at + 2 then 3 else if o[4] == n then 1 else 2)
+{
+  mov r9, rcx
+  call http_token_end
+  mov qword [r9], rax
+  mov qword [r9 + 8], rax
+  mov qword [r9 + 16], rax
+  mov qword [r9 + 24], rax
+  cmp rax, rsi
+  jae @stop
+  cmp rax, rdx
+  je @empty
+  cmp byte [rdi + rax], 58
+  jne @stop
+  lea rdx, [rax + 1]
+  call http_blank_end
+  mov qword [r9 + 8], rax
+  mov rdx, rax
+  call http_value_end
+  mov qword [r9 + 16], rax
+  mov rcx, rax
+  call http_trim_end
+  mov qword [r9 + 24], rax
+  mov rax, rcx
+  cmp rax, rsi
+  jae @stop
+  cmp byte [rdi + rax], 13
+  jne @stop
+  add rax, 1
+  cmp rax, rsi
+  jae @stop
+  cmp byte [rdi + rax], 10
+  jne @stop
+  add rax, 1
+  mov qword [r9 + 32], rax
+  xor eax, eax
+  ret
+@empty:
+  cmp byte [rdi + rax], 13
+  jne @stop
+  add rax, 1
+  cmp rax, rsi
+  jae @stop
+  cmp byte [rdi + rax], 10
+  jne @stop
+  add rax, 1
+  mov qword [r9 + 32], rax
+  mov eax, 3
+  ret
+@stop:
+  mov qword [r9 + 32], rax
+  mov ecx, 2
+  cmp rax, rsi
+  mov eax, 1
+  cmovne rax, rcx
+  ret
+}
