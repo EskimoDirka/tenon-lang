@@ -1,0 +1,47 @@
+block mix_rounds
+  in rdi = o: &mut [u32; 4]
+  in rsi = key: &[u32; 4]
+  in rdx = n: u64
+  clobber rax, rcx, rdx, r8, r9, flags
+  stack 0
+  def low(w) = w & 0xffffffff
+  def turn(w, m) = low(low(w) * 0x100000001 >> 32 - m)
+  def d1(a, b, d) = turn(d ^ low(low(a) + low(b)), 16)
+  def c1(a, b, c, d) = low(low(c) + d1(a, b, d))
+  def next(row, a, b, c, d) = if row == 0 then low(low(a) + low(b)) else if row == 1 then turn(b ^ c1(a, b, c, d), 12) else if row == 2 then c1(a, b, c, d) else d1(a, b, d)
+  def from(e, row) = e - 4 - (e & 3) + row
+  need n < 0x1000000
+  seq x[0] = key[0], x[k + 1] = if k + 1 < 4 then key[k + 1] else next(k + 1 & 3, x[from(k + 1, 0)], x[from(k + 1, 1)], x[from(k + 1, 2)], x[from(k + 1, 3)]), k < 4 * n + 3
+  give forall i in 0..4: o[i] == x[4 * n + i]
+  secret key
+  secret o
+{
+  mov eax, dword [rsi]
+  mov ecx, dword [rsi + 4]
+  mov r8d, dword [rsi + 8]
+  mov r9d, dword [rsi + 12]
+  test rdx, rdx
+  je @done
+loop @rounds
+  inv rdx > 0
+  inv rdx <= n
+  inv rax == x[4 * (n - rdx)]
+  inv rcx == x[4 * (n - rdx) + 1]
+  inv r8 == x[4 * (n - rdx) + 2]
+  inv r9 == x[4 * (n - rdx) + 3]
+  dec rdx
+  add eax, ecx
+  xor r9d, eax
+  rol r9d, 16
+  add r8d, r9d
+  xor ecx, r8d
+  rol ecx, 12
+  sub rdx, 1
+  jne @rounds
+@done:
+  mov dword [rdi], eax
+  mov dword [rdi + 4], ecx
+  mov dword [rdi + 8], r8d
+  mov dword [rdi + 12], r9d
+  ret
+}

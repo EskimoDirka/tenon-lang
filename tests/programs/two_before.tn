@@ -1,0 +1,26 @@
+block two_before
+  in rdi = n: u64
+  out eax = r: u32
+  clobber rcx, rdx, rdi, flags
+  stack 0
+  seq f[0] = 0, f[k + 1] = if k == 0 then 1 else (f[k] & 0xffffffff) + (f[k - 1] & 0xffffffff) & 0xffffffff, k < n
+  give r == f[n]
+{
+  xor eax, eax
+  test rdi, rdi
+  je @done
+  mov ecx, 1
+loop @next
+  inv rdi > 0
+  inv rdi <= n
+  inv rax == f[n - rdi]
+  inv rcx == f[n - rdi + 1]
+  dec rdi
+  mov edx, eax
+  mov eax, ecx
+  add ecx, edx
+  sub rdi, 1
+  jne @next
+@done:
+  ret
+}

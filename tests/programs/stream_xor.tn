@@ -1,0 +1,40 @@
+block stream_xor
+  in rdi = d: &mut [u32; n]
+  in rsi = n: u64
+  in edx = start: u32
+  clobber rax, rcx, rdx, r8, r9, flags
+  stack 0
+  def low(v) = v & 0xffffffff
+  seq w[0] = start, w[k + 1] = if k < 2 then low(low(w[k]) + 0x9e3779b9) else low(low(w[k - 2]) + low(w[k])), k < n + 2
+  give forall i in 0..n: d[i] == old d[i] ^ w[i]
+  secret start
+  secret d
+{
+  xor ecx, ecx
+  test rsi, rsi
+  je @done
+  mov edx, edx
+  mov r8d, edx
+  add r8d, 0x9e3779b9
+  mov r9d, r8d
+  add r9d, 0x9e3779b9
+loop @next
+  inv rcx < n
+  inv rdx == w[rcx]
+  inv r8 == w[rcx + 1]
+  inv r9 == w[rcx + 2]
+  inv forall i in 0..rcx: d[i] == old d[i] ^ w[i]
+  inv forall i in rcx..n: d[i] == old d[i]
+  dec n - rcx
+  xor dword [rdi + rcx*4], edx
+  add edx, r9d
+  mov eax, edx
+  mov edx, r8d
+  mov r8d, r9d
+  mov r9d, eax
+  add rcx, 1
+  cmp rcx, rsi
+  jb @next
+@done:
+  ret
+}

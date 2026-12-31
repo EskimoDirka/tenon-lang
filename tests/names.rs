@@ -141,7 +141,6 @@ fn wrong_use_is_refused() {
         ("def f(x) = x > 1", "need f(r) / give r == 1", 9, "`r` is an output; it exists only in `give`"),
         ("def f(x) = x > 1", "need f(old d[0]) / give r == 1", 9, "`old` is only for `give`, `inv` and `dec`; here memory already means entry"),
         ("def f(x) = b[x] + 0", "give r == 1 / loose d[f(0)..2]", 10, "a `loose` range cannot read memory; name the value with `def` first"),
-        ("def f(x) = x + 1", "seq q[0] = 0, q[k + 1] = q[f(k)], k < n / give r == 1", 9, "a step may only use the element before it, `q[k]`"),
         ("def f() = n > 1", "give f(r)", 8, ""),
         ("def f(x) = x > 1", "give f()", 9, ""),
         ("def f(2) = 2 > 1", "give f(2)", 8, ""),
