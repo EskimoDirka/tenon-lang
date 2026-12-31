@@ -41,8 +41,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Elements that build on those after them, from the last to the first, are refused as not proven (D132) | When a real routine works that way |
 | Once an online test machine refused to start a process, and the cause is not known (D129) | The runner now waits and tries again, and names the reason if that does not help. Look at it again if a check ever ends with "fork failed: ..." |
 | The limit for a solver is 120 s of its own processor time, since Bitwuzla has no step budget (D135). A question near that limit could be answered on one machine and not on a slower one; the slowest so far takes 10 s. It can only refuse, never accept, and the message says so | A step budget, if a later Bitwuzla has one |
-| A few weak contracts with a short region are refused with "could not prove" and no example of two results, such as `forall i in 0..14: d[i] == d[i + 1]` with `loose d[6..8]` (found in the review of D127) | The search for two results tries a `forall` at 0 to 4 only. Try it at all places of a short region |
-| A chain of plain `def`s that each multiply the wide number before by itself can still take over 40 s to check: the numbers double in length (found in the review of D130) | Nobody needs such lengths yet. If so, limit the length of a wide number, not only the pieces of a line |
 | Whether agents write shorter and better contracts with parameters in `def` is assumed, not measured (D130) | Look at it in the next test with fresh agents |
 | No instruction compares bytes for smaller or larger 16 at a time, and there are no constant tables (D128) | When a routine needs more speed: the HTTP parser is about as fast as `httparse` without them |
 | The C code that puts the proven parts for a request's body together, `framing` in `tests/http.c`, is tested, not proven: a loop that counts lines, and three calls (D134). One block for all of it has a contract that the solver cannot decide in 2 minutes. Whether the value of `Host` is valid is not checked at all | When a program written in Tenon reads whole requests: its proof covers the calls |
@@ -81,8 +79,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| Under concurrent library builds the proof of `reverse_bytes` can return `E-UNKNOWN` (PR #16, test 2). It passed in the standalone program job and on local retry | The two C tests now take turns building the libraries. All three library tests passed on four logical CPUs. Monitor for recurrence without raising solver limits |
-| The query-count test for repairs includes speculative solver work. On a Ryzen 5 7600X the first broken parse case used 204 queries on main and 203 with D113 on 12 logical CPUs, above the test bound of 118. Both used 106 on four logical CPUs | Measure repair queries separately from concurrent verdict work. Reproduce with `cargo test --test programs questions_about_repairs_are_counted` and compare with `taskset -c 0-3` |
 | GitHub picks the CPU of each online run, so one change may be tested on Intel only or AMD only (D14) | Accepted: over many runs both come up, and each log names its CPU |
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
 | Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45). Of 11 such runs in December's second test all became right, 8 within two more tries, the slowest after 6 (D109) | Reduced: two of the three slow ones met a refusal of a true line, which D109 mends for simple loops. Again when agents are next measured |
@@ -143,6 +139,10 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
 | On a busy machine `tenon build` refused a correct program, because Bitwuzla had 30 s by the clock, and named the wrong reason (D49) | D135. Test: `a_solver_that_has_to_wait_is_not_given_up` |
+| A weak contract about a short region was refused without an example of two results | D137. Test: `two_results_are_shown_for_any_short_region` |
+| A chain of `def`s that each multiply the wide number before by itself took over 40 s to check | D136. Test: `a_wide_number_has_a_largest_length` |
+| Beside other builds the proof of `reverse_bytes` could end with `E-UNKNOWN` | D135, tried beside 28 busy programs (D137) |
+| The test that counts questions about repairs depended on the number of processors | It runs on one (D137). Test: `questions_about_repairs_are_counted` |
 | Code could not be called from C | `build` (D49). Tests: `c_calls_proven_code`, `what_c_can_call` |
 | A region of 2^64 - 1 bytes counted as possible, so an end index beside `MAX` was refused (D45) | D50. Tests: `regions_have_a_real_size`, `calls_keep_the_limit` |
 | A `forall` up to `MAX` was refused with `E-INTERNAL` (D47) | D50. Test: `long_ranges_are_skipped_not_undefined` |

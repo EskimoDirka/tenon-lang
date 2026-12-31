@@ -1366,3 +1366,19 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Stricter:** if an answer is missing while the checker looks whether a `loose` line is needed, the contract is `unknown`. Before, the line passed as needed.
 - **Still never a pass:** only the answer that Z3 gave counts as agreement, if it is all that Bitwuzla printed and Bitwuzla ended without a failure. The first version stopped reading too early in two odd cases, found in the review.
 - **Result** (tested, 4 processors with 28 other busy programs): `http_chunk_line` was refused after 313 s, and is now proven in 108 s; alone it takes 16 s. Tests: `a_solver_that_has_to_wait_is_not_given_up`, `both_solvers_must_agree`, and ten planted bugs, all caught.
+
+## D136. A wide number has at most 64 elements
+
+- **Question:** the length of a wide number is that of its operands together after `*`, so a chain of `def`s that each square the one before doubles it every time. Six lines on four elements took 45 s to check, seven over a minute.
+- **Options:** (a) count the solver's or the checker's work and stop, which says nothing about the cause; (b) fewer pieces for a line, which would also hit long sums that cost nothing; (c) a largest length.
+- **Choice:** (c), 64 elements: the product of two of the widest numbers that can be read, 32 elements each. It is found when names and types are checked, so the refusal takes no time and names the length. The slowest chain below it that we tried takes 1.7 s.
+- **Given up:** a product of three factors that together have more than 64 elements. No program here comes near it.
+- **Tests:** `a_wide_number_has_a_largest_length`, four planted bugs.
+
+## D137. Two results of a weak contract are looked for at every place of a short region
+
+- **Question:** `forall i in 0..14: d[i] == d[i + 1]` on 16 bytes allows many results, but the report said "could not prove, nor find two". The search tried a `forall` at places 0 to 4 only, so what it found broke the rule further on, and was thrown away.
+- **Options:** (a) all places up to the longest region of fixed length, at most 16 elements; (b) all places of any region, which grows the question without need: regions with a length of their own have at most 3 elements in this search; (c) a second search only when the first fails, so more code for a case that takes 0.2 s.
+- **Choice:** (a). Both results are still confirmed by running the contract on them, so a wrong example cannot come out of it.
+- **Tests:** `two_results_are_shown_for_any_short_region`, one planted bug.
+- **Also:** `reverse_bytes` ended with "unknown" when several libraries were built at once. That was the limit by the clock too (D135): beside 28 busy programs the version before D135 refuses it, and the present one proves it. And the test that counts questions about repairs runs on one processor now, so its numbers are the same on every machine.

@@ -848,7 +848,9 @@ fn two_results(b: &Block, e: &Entry, facts: &[Fact], g: &Formula, outs: &[T], ab
     let ints = int_names(b);
     let mut facts = facts.to_vec();
     facts.extend(ints.iter().map(|n| Fact::new(Formula::plain(ule(e.names[*n], b64(MAX))))));
-    let mut at: Vec<T> = (0..=MAX + 1).map(b64).collect();
+    // A `forall` is tried at every place of a region with a fixed length. The others have at most `MAX` elements here.
+    let last = e.regions.iter().filter_map(|r| if let Len::Num(n) = r.len { Some(n) } else { None }).max().unwrap_or(0);
+    let mut at: Vec<T> = (0..=last.clamp(MAX + 1, SHORT_REGION)).map(b64).collect();
     at.extend(outs);
     // Ask for every value and byte that the two results consist of.
     let bytes = |r: &Region| match r.len {

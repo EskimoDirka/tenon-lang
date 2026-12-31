@@ -231,7 +231,7 @@ fn repairs_are_checked() {
 }
 
 /// The numbers of `--stats` include the search for repairs, which proves one repair in full here.
-/// It does not ask again what the check has asked (D79): 90 questions in the last case, and 140 if it did.
+/// It does not ask again what the check has asked (D79): 106 questions in the last case.
 #[test]
 fn questions_about_repairs_are_counted() {
     let right = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/parse_u64.tn")).unwrap();
@@ -240,17 +240,25 @@ fn questions_about_repairs_are_counted() {
         check_source(src, &mut sv);
         sv.queries
     };
+    // Claims about results are dropped once safety fails, and how many were asked by then depends on how many are asked
+    // at once. So this thread and what it starts get one processor, and the numbers are the same on every machine.
+    // SAFETY: a set of processors is plain bits, and both calls stay within the size they are given.
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        let size = std::mem::size_of_val(&set);
+        assert_eq!(libc::sched_getaffinity(0, size, &mut set), 0);
+        let one = (0..libc::CPU_SETSIZE as usize).find(|k| libc::CPU_ISSET(*k, &set)).unwrap();
+        libc::CPU_ZERO(&mut set);
+        libc::CPU_SET(one, &mut set);
+        assert_eq!(libc::sched_setaffinity(0, size, &set), 0);
+    }
+    assert_eq!(std::thread::available_parallelism().unwrap().get(), 1);
     let all = asked(&right);
     for (from, to) in [("  jb @next", "  jbe @next"), ("  cmp rcx, r9\n  ja @done", "  cmp rcx, r9\n  jae @done")] {
         assert!(right.contains(from));
-        // Claims about results are dropped once safety fails. On a busy machine more of them were asked by then,
-        // never fewer. So the lowest number counts, and one run below the limit is enough.
-        let mut runs = vec![];
-        while runs.len() < 20 && runs.last().is_none_or(|n| *n >= 2 * all) {
-            runs.push(asked(&right.replacen(from, to, 1)));
-        }
-        let wrong = *runs.last().unwrap();
-        assert!(wrong > all && wrong < 2 * all, "{from}: {runs:?} questions, and {all} for the right program");
+        let wrong = asked(&right.replacen(from, to, 1));
+        println!("{wrong} questions, and {all} for the right program");
+        assert!(wrong > all && wrong < 2 * all, "{from}: {wrong} questions, and {all} for the right program");
     }
 }
 

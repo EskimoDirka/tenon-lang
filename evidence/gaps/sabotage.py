@@ -23,6 +23,8 @@ HINT = ["--test", "language", "--", "refused"]
 REP = ["--test", "rep"]
 FROM = ["--test", "language", "--", "elements_counted"]
 APART = ["--test", "elements", "--", "no_place", "loose_line"]
+LONGEST = ["--test", "names", "--", "largest_length"]
+SHOWN = ["--test", "elements", "--", "shown_for_any"]
 LIST = ["--test", "elements", "--", "any_length"]
 ELEMS = ["--test", "elements", "--", "short_region", "build_on"]
 HTTP = ["--test", "http", "--", "c_calls"]
@@ -168,6 +170,11 @@ BUGS = [
     ("src/solve.rs", "(elem(a, back(i, k)), k as u8)", "(elem(a, back(i, k)), 0)", ["--test", "terms"], "each byte of an element is the lowest"),
     ("src/contract.rs", "(1..self.outer as u64 / self.inner as u64)", "(1..1)", ["--test", "elements"], "promises about bytes reach only the first of an element"),
     ("src/solve.rs", "a == i && !mentions(k, i) => add(at, k),", "a == i && !mentions(k, i) => sub(at, k),", ["--test", "elements"], "a place moved back is looked for ahead"),
+    ("src/contract.rs", "BinOp::Mul => len[0] + len[1],", "BinOp::Mul => len[0].max(len[1]),", LONGEST, "length: a product is as long as its longer side"),
+    ("src/contract.rs", "if wide && n > PRODUCT {", "if wide && n >= PRODUCT {", LONGEST, "length: the product of two of the widest is refused"),
+    ("src/contract.rs", "BinOp::Add => len[0].max(len[1]) + 1,", "BinOp::Add => len[0].max(len[1]),", LONGEST, "length: the carry of a sum is not counted"),
+    ("src/contract.rs", "(Wide(m), Wide(n)) => Wide(m.max(n)),", "(Wide(m), Wide(_)) => Wide(m),", LONGEST, "length: only the first branch of an if counts"),
+    ("src/check.rs", "(0..=last.clamp(MAX + 1, SHORT_REGION))", "(0..=MAX + 1)", SHOWN, "shown: the search for two results stops at the fifth place"),
     ("src/solve.rs", 'const SECOND_LIMITS: [&str; 2] = ["--memory-limit", "4000"];', 'const SECOND_LIMITS: [&str; 4] = ["--time-limit-per", "30000", "--memory-limit", "4000"];', SECOND, "busy: Bitwuzla has a limit that goes by the clock"),
     ("src/solve.rs", "now.zip(start).is_some_and(|(n, s)| n.saturating_sub(s) > work)", "last.1.elapsed() > work", SECOND, "busy: work is counted by the clock"),
     ("src/solve.rs", 'if l == "--" && self.to.is_some() =>', 'if l == "--" =>', SECOND, "busy: the marker ends the answer of Bitwuzla too"),

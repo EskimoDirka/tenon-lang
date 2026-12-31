@@ -72,8 +72,8 @@ pub fn pointers_fit(b: &Block, rs: &[Region], vals: &[(String, u64)]) -> bool {
 enum Sort {
     Int,
     Bool,
-    /// A number of any size, made of 64-bit elements.
-    Wide,
+    /// A number made of so many 64-bit elements, as `Value::Wide` will hold.
+    Wide(u64),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -98,6 +98,8 @@ struct Rs<'a> {
 }
 /// The most elements in one wide number.
 const WIDEST: u64 = 32;
+/// The most elements in any result of `+`, `-` and `*`: the product of two of the widest fits.
+const PRODUCT: u64 = 2 * WIDEST;
 
 impl Rs<'_> {
     fn bad<X>(&self, m: impl Into<String>) -> Result<X, Diag> {
@@ -188,13 +190,14 @@ impl Rs<'_> {
                 if !(2..=WIDEST).contains(&hi.saturating_sub(*lo)) {
                     return self.bad(format!("`{region}[{lo}..{hi}]`: a wide number has 2 to {WIDEST} elements"));
                 }
-                Wide
+                Wide(hi - lo)
             }
             Expr::If(c, a, b) => {
                 self.want(c, Bool)?;
                 match (self.go(a, false)?, self.go(b, false)?) {
                     (a, b) if a == b => a,
-                    (Int, Wide) | (Wide, Int) => Wide,
+                    (Int, Wide(n)) | (Wide(n), Int) => Wide(n),
+                    (Wide(m), Wide(n)) => Wide(m.max(n)),
                     _ => return self.bad("`then` and `else` must both be numbers, or both true or false"),
                 }
             }
@@ -235,16 +238,25 @@ impl Rs<'_> {
                     BinOp::Div | BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shr => (Int, Int),
                     _ => {
                         let mut wide = false;
-                        for x in [a, c] {
+                        let mut len = [1; 2];
+                        for (x, n) in [a, c].into_iter().zip(&mut len) {
                             // Once for each side: twice would double with every sign in a long sum.
                             match self.go(x, false)? {
-                                Wide => wide = true,
+                                Wide(k) => (wide, *n) = (true, k),
                                 Int => {}
                                 Bool => return self.not(x, Int),
                             }
                         }
+                        let n = match o {
+                            BinOp::Mul => len[0] + len[1],
+                            BinOp::Add => len[0].max(len[1]) + 1,
+                            _ => len[0].max(len[1]),
+                        };
+                        if wide && n > PRODUCT {
+                            return self.bad(format!("a wide number of {n} elements; {PRODUCT} is the most, the product of two of {WIDEST}. `*` adds the lengths of both sides, `+` is one longer than the longer side"));
+                        }
                         return Ok(match o {
-                            BinOp::Add | BinOp::Sub | BinOp::Mul if wide => Wide,
+                            BinOp::Add | BinOp::Sub | BinOp::Mul if wide => Wide(n),
                             BinOp::Add | BinOp::Sub | BinOp::Mul => Int,
                             _ => Bool,
                         });
