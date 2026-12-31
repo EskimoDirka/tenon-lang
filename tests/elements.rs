@@ -141,6 +141,49 @@ fn two_results_are_shown_for_any_short_region() {
     assert!(!c.json.to_string().contains("allows two different results"), "{}", c.json);
 }
 
+/// What a call says about a stretch of any length is followed through a sequence, by induction.
+#[test]
+fn a_state_is_followed_over_a_stretch() {
+    let skip = "block skip\n  in rdi = b: &[u8; n]\n  in rsi = n: u64\n  in rdx = i: u64\n  out rax = e: u64\n  clobber flags\n  stack 0\n  need i <= n\n  give i <= e && e <= n\n  give forall k in i..e: b[k] == 32\n  give e < n => b[e] != 32\n{\n  mov rax, rdx\nloop @next\n  inv i <= rax && rax <= n\n  inv forall k in i..rax: b[k] == 32\n  dec n - rax\n  cmp rax, rsi\n  jae @done\n  cmp byte [rdi + rax], 32\n  jne @done\n  add rax, 1\n  jmp @next\n@done:\n  ret\n}\n";
+    let level = |first: &str, step: &str, give: &str| {
+        let src = format!("{skip}\nblock t\n  in rdi = b: &[u8; n]\n  in rsi = n: u64\n  out rax = e: u64\n  clobber rdx, flags\n  stack 8\n  seq x[0] = {first}, x[k + 1] = {step}, k < n\n  give e <= n\n  give forall k in 0..e: b[k] == 32\n  give e < n => b[e] != 32\n  give {give}\n{{\n  xor edx, edx\n  call skip\n  ret\n}}\n");
+        let c = check(&src);
+        assert!(!codes(&c).iter().any(|c| ["E-PARSE", "E-CANON", "C-UNDEF"].contains(c)), "{}", c.json);
+        c.reports.iter().find(|r| r.id == "t").unwrap().level
+    };
+    let blank = "if x[k] == 0 && b[k] == 32 then 0 else 1";
+    for (first, step, give) in [
+        ("0", blank, "forall k in 0..e + 1: x[k] == 0"),
+        ("0", blank, "forall k in 1..e + 1: x[k] == 0 && x[k - 1] == 0"),
+        // Each number is the one before and one more, so it is `k`.
+        ("0", "if b[k] == 32 && x[k] < 100 then x[k] + 1 else x[k]", "forall k in 0..e + 1: k <= 100 => x[k] == k"),
+        // The first ones differ, from the second on it holds.
+        ("7", "if b[k] == 32 then 0 else 1", "forall k in 1..e + 1: x[k] == 0"),
+        // Several claims at once.
+        ("0", blank, "forall k in 0..e + 1: x[k] == 0 && (k > 0 => x[k - 1] == 0 && b[k - 1] == 32)"),
+    ] {
+        assert_eq!(level(first, step, give), Level::Proven, "{give}");
+    }
+    for (first, step, give) in [
+        // Every step is right, the start is not.
+        ("1", "x[k]", "forall k in 0..e + 1: x[k] == 0"),
+        ("0", "x[k]", "forall k in 0..e + 1: x[k] == 5"),
+        // One further than the call says.
+        ("0", blank, "forall k in 0..e + 2: k <= n => x[k] == 0"),
+        // Right in its first part only.
+        ("0", blank, "forall k in 0..e + 1: x[k] == 0 && k < 40"),
+        // Wrong everywhere but at the last place, and only there, so far on that no test run gets to it.
+        ("0", blank, "forall k in 0..e + 1: k > 1000 && k < e => x[k] == 5"),
+        ("0", blank, "forall k in 0..e + 1: k > 1000 && k == e => x[k] == 5"),
+        // Wrong only at one place in the middle.
+        ("0", "if k == 40 then 1 else if b[k] == 32 then 0 else 1", "forall k in 0..e + 1: x[k] == 0"),
+        // Not true of the elements before, so it says nothing of the next.
+        ("0", "if b[k] == 32 && x[k] < 100 then x[k] + 1 else x[k]", "forall k in 0..e + 1: k <= 101 => x[k] == k"),
+    ] {
+        assert_ne!(level(first, step, give), Level::Proven, "{give}");
+    }
+}
+
 #[test]
 fn a_sorted_insert_is_proven_for_every_element_size() {
     let wide = program("insert_sorted");

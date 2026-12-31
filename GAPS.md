@@ -45,7 +45,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | No instruction compares bytes for smaller or larger 16 at a time, and there are no constant tables (D128) | When a routine needs more speed: the HTTP parser is about as fast as `httparse` without them |
 | The C code that puts the proven parts for a request's body together, `framing` in `tests/http.c`, is tested, not proven: a loop that counts lines, and three calls (D134). One block for all of it has a contract that the solver cannot decide in 2 minutes. Whether the value of `Host` is valid is not checked at all | When a program written in Tenon reads whole requests: its proof covers the calls |
 | A contract with several results in memory that build on each other and a `seq` can run out of budget with some solver seeds (D131) | Split it: places in one block, the number in another |
-| Nothing is proved about all elements of a sequence by induction, nor about elements more than 8 steps apart (D53) | Accepted: state it as an `inv` |
+| An element of a sequence more than 8 steps on is not worked out (D53). A `forall` about all elements between is, by induction (D138), if it follows from the elements just before | Accepted: say what holds all along the way |
 | `exists` stands alone on a line or after `=>`, not under a `forall` and with no `forall` inside. The solver finds the element only among the indices that the code used (D97) | Accepted: both cover the uses we know, "the buffers differ" and "a zero is there". Deeper nesting is where solvers stop giving answers |
 | `div` takes 64-bit numbers with `rdx` = 0, so it cannot divide a longer number, and contracts have no division of wide numbers (D99). Dividing by a constant through a multiplication, as compilers do, is not proven: neither solver manages it in 40 s | When a routine needs one of them |
 | Contracts with products of very wide numbers can run for minutes without an answer: `a[0..32] * a[0..32]` compared with one element had none after 100 s, and one solver process took 7.8 GB (D136). The result is "unknown", never a pass | When a routine needs products of more than 8 elements, or a memory limit for the solvers |
@@ -141,6 +141,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
 | On a busy machine `tenon build` refused a correct program, because Bitwuzla had 30 s by the clock, and named the wrong reason (D49) | D135. Test: `a_solver_that_has_to_wait_is_not_given_up` |
+| A state could not be followed through a sequence over a stretch that a called block describes, only over 8 steps | D138, by induction. Test: `a_state_is_followed_over_a_stretch` |
 | A weak contract about a short region was refused without an example of two results | D137. Test: `two_results_are_shown_for_any_short_region` |
 | A chain of `def`s that each multiply the wide number before by itself took over 40 s to check | D136. Test: `a_wide_number_has_a_largest_length` |
 | Beside other builds the proof of `reverse_bytes` could end with `E-UNKNOWN` | D135, tried beside 28 busy programs (D137) |

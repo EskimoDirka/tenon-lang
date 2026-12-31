@@ -24,6 +24,7 @@ REP = ["--test", "rep"]
 FROM = ["--test", "language", "--", "elements_counted"]
 APART = ["--test", "elements", "--", "no_place", "loose_line"]
 LONGEST = ["--test", "names", "--", "largest_length"]
+ONWARDS = ["--test", "elements", "--", "followed"]
 SHOWN = ["--test", "elements", "--", "shown_for_any"]
 LIST = ["--test", "elements", "--", "any_length"]
 ELEMS = ["--test", "elements", "--", "short_region", "build_on"]
@@ -170,6 +171,12 @@ BUGS = [
     ("src/solve.rs", "(elem(a, back(i, k)), k as u8)", "(elem(a, back(i, k)), 0)", ["--test", "terms"], "each byte of an element is the lowest"),
     ("src/contract.rs", "(1..self.outer as u64 / self.inner as u64)", "(1..1)", ["--test", "elements"], "promises about bytes reach only the first of an element"),
     ("src/solve.rs", "a == i && !mentions(k, i) => add(at, k),", "a == i && !mentions(k, i) => sub(at, k),", ["--test", "elements"], "a place moved back is looked for ahead"),
+    ("src/solve.rs", "m: implies(ult(v, t), goal.m)", "m: implies(ule(v, t), goal.m)", ONWARDS, "onwards: the element itself is taken for granted"),
+    ("src/solve.rs", "m: implies(ult(v, t), goal.m)", "m: goal.m", ONWARDS, "onwards: all elements are taken for granted"),
+    ("src/solve.rs", "newest.into_iter().chain([any]).all(", "newest.into_iter().all(", ONWARDS, "onwards: only the newest element is shown"),
+    ("src/solve.rs", "newest.into_iter().chain([any]).all(", "[any].into_iter().all(", ONWARDS, "onwards: the newest element is left out"),
+    ("src/solve.rs", "N::Conj(a, b) => [parts(a), parts(b)].concat(),", "N::Conj(a, _) => parts(a),", ONWARDS, "onwards: only the first part of a claim is shown"),
+    ("src/solve.rs", "parts(g.m).into_iter().all(", "parts(g.m).into_iter().any(", ONWARDS, "onwards: one part of a claim is enough"),
     ("src/contract.rs", "BinOp::Mul => len[0] + len[1],", "BinOp::Mul => len[0].max(len[1]),", LONGEST, "length: a product is as long as its longer side"),
     ("src/contract.rs", "if wide && n > PRODUCT {", "if wide && n >= PRODUCT {", LONGEST, "length: the product of two of the widest is refused"),
     ("src/contract.rs", "BinOp::Add => len[0].max(len[1]) + 1,", "BinOp::Add => len[0].max(len[1]),", LONGEST, "length: the carry of a sum is not counted"),
