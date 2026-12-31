@@ -647,13 +647,20 @@ impl Solver {
         if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {
             return Verdict::Proved;
         }
+        // A state after a stretch of any length needs induction. All other ways would first use up their budgets,
+        // so in the search for repairs only the shortest of them is tried.
+        if !l0 && follows(goal) {
+            if self.prove_onwards(facts, goal, cands) {
+                return Verdict::Proved;
+            }
+            if !self.again {
+                return self.prove_at(facts, l0, goal, cands, show, Use::Once);
+            }
+        }
         let v = self.prove(facts, l0, goal, cands, show);
         // The example may be wrong if it breaks a line about `d[p + i]` at the goal's own element.
         let more = self.again && matches!(v, Verdict::Refuted(_)) && !l0 && !goal.vars.is_empty() && facts.iter().any(tried_at_few);
         if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {
-            return Verdict::Proved;
-        }
-        if self.again && v != Verdict::Proved && !l0 && self.prove_onwards(facts, goal, cands) {
             return Verdict::Proved;
         }
         v
@@ -663,9 +670,6 @@ impl Solver {
     /// at all places before, for any `t`. So a state is followed over a stretch of any length.
     pub fn prove_onwards(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
         let [v] = goal.vars[..] else { return false };
-        if !any_node(goal.m, |n| matches!(n, N::Seq(_, i) if mentions(i, v))) {
-            return false;
-        }
         // The newest place has most of the news, and knowing it by its name makes the question small.
         let newest = bound(goal.m, v, false).map(|end| add(end, b64(u64::MAX)));
         let any = var(64);
@@ -678,13 +682,14 @@ impl Solver {
             let step = [t, add(t, b64(u64::MAX))];
             let around: Vec<T> = step.iter().chain(cands).copied().collect();
             // Each part of the claim is a question of its own, with the whole claim known at the places before.
-            // What is known at the place and right before it is mostly enough, and a much smaller question.
+            // What is known at the place and right before it, about the sequences in this part, is mostly enough,
+            // and a much smaller question.
             let g = goal.at(&[t]);
             parts(g.m).into_iter().all(|m| {
                 let g = Formula { m, ..g.clone() };
-                self.within(SHIFTED, &facts, &g, &step, Use::Given)
-                    || self.within(SHIFTED, &facts, &g, &step, Use::Few)
-                    || self.within(SHIFTED, &facts, &g, &around, Use::All)
+                self.within(SHIFTED, &facts, &g, &step, Use::Few)
+                    || self.within(SHIFTED, &facts, &g, &step, Use::Given)
+                    || self.again && self.within(SHIFTED, &facts, &g, &around, Use::All)
             })
         })
     }
@@ -800,7 +805,7 @@ impl Solver {
             for few in [true, false] {
                 let facts = if few { &near } else { &asserts };
                 let (facts, more) = with_steps(facts, steps, wanted.as_ref());
-                let last = !few && (steps == 8 || !more || given);
+                let last = !few && (steps == 8 || !more || given || pick == Use::Once);
                 if last {
                     return self.sat(&facts, show);
                 }
@@ -819,6 +824,8 @@ impl Solver {
 enum Use {
     /// All of them, at every index in play.
     All,
+    /// The same, but only one step of each sequence is worked out.
+    Once,
     /// Also where a fact such as `buf[i + 1] == old buf[i]` speaks of the goal's elements.
     Shifted,
     /// Only those about the memory that the goal reads, where the goal reads it.
@@ -901,6 +908,11 @@ fn mentions(t: T, x: T) -> bool {
     }
     false
 }
+/// Is it a claim about every element of a sequence in a range?
+fn follows(g: &Formula) -> bool {
+    matches!(g.vars[..], [v] if any_node(g.m, |n| matches!(n, N::Seq(_, i) if mentions(i, v))))
+}
+
 /// The end of the range in a claim about all `v` in `a..b`: `b` in the condition `v < b`.
 fn bound(t: T, v: T, condition: bool) -> Option<T> {
     match node(t) {

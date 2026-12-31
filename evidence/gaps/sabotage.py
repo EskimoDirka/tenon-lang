@@ -11,6 +11,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[2]
 WORK = Path("/tmp/sab-gaps")
 WALK = ["--test", "walk"]
+MOVES = ["--test", "walk", "move_pointers"]
 RULES = ["--test", "rules"]
 ENC = ["--test", "encoder"]
 NAMES = ["--test", "changes"]
@@ -201,6 +202,13 @@ BUGS = [
     ("src/check.rs", "        interp::allowed(b, rs, &i).map(|_| i)\n", "        Some(i)\n", ["--test", "programs", "tables"], "an input that the solver names is not checked"),
     ("src/check.rs", "disj(any, not(eq(e.names[n], b64(*v))))", "bool(true)", ["--test", "programs", "tables"], "the solver names one input again and again"),
     ("src/check.rs", "if sv.dry > dry {", "if false {", ["--test", "programs", "hard_blocks"], "pairs of edits after the solver ran out"),
+    ("src/symex.rs", "                    st.regs[d as usize] = st.regs[s as usize];\n                    return;", "                    return;", MOVES, "pointers: `mov` of a pointer does nothing"),
+    ("src/symex.rs", "                    st.regs[d as usize] = st.regs[s as usize];\n                    return;", "                    if st.regs[d as usize] != self.e.regs[d as usize] {\n                        st.regs[d as usize] = st.regs[s as usize];\n                    }\n                    return;", MOVES, "pointers: `mov` of a pointer into a register that holds what it held at entry does nothing"),
+    ("src/symex.rs", "                    let at = |base| model::address(base, index, m.disp);", "                    let at = |base| model::address(base, index, m.disp);\n                    if d != m.base && matches!(st.regs[m.base as usize], Val::Ptr(..)) {\n                        return;\n                    }", MOVES, "pointers: `lea` from a pointer does nothing"),
+    ("src/symex.rs", "Kind::Pop(r) => st.regs[*r as usize] = st.stack.pop().expect(\"flow analysis let an empty stack be popped\"),", "Kind::Pop(r) => match st.stack.pop().unwrap() {\n                    Val::Ptr(..) => {}\n                    v => st.regs[*r as usize] = v,\n                },", MOVES, "pointers: `pop` of a pointer does nothing"),
+    ("src/symex.rs", "        for r in &info.regs {\n", "        for r in &info.regs {\n            if st.regs[*r as usize] == self.e.regs[*r as usize] {\n                continue;\n            }\n", MOVES, "pointers: a loop does not forget what a register held at entry"),
+    ("src/symex.rs", "        for r in &c.clobber {\n", "        for r in &c.clobber {\n            if st.regs[*r as usize] == self.e.regs[*r as usize] {\n                continue;\n            }\n", MOVES, "pointers: a call does not forget what a register held at entry"),
+    ("src/symex.rs", "    fn ins(&mut self, st: &mut State, x: &Ins, line: usize) {\n", "    fn ins(&mut self, st: &mut State, x: &Ins, line: usize) {\n        if matches!((x.op, x.dst, x.src), (Op::Mov, Opnd::Reg((3, _)), Opnd::Imm(_))) {\n            return;\n        }\n", MOVES, "pointers: a number put into rbx is overlooked"),
 ]
 
 
