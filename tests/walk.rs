@@ -25,13 +25,13 @@ struct Real {
     mem: Vec<Vec<u8>>,
 }
 
-/// Is it a number of its own, which no fact and no other register or flag of this state speaks of?
-fn unknown(t: T, r: u8, at: &State) -> bool {
+/// Is it a number of its own, which no fact, saved register, entry value, other register or flag of this state speaks of?
+fn unknown(t: T, r: u8, e: &Entry, at: &State) -> bool {
     let free = |x: T| subst(x, &mut HashMap::from([(t, b64(0))])) == x;
     let flags = [at.flags.cf, at.flags.zf, at.flags.sf, at.flags.of];
-    let regs = at.regs.iter().enumerate().filter(|(k, _)| *k != r as usize);
+    let regs = at.regs.iter().enumerate().filter(|(k, _)| *k != r as usize).map(|(_, v)| v);
     matches!(node(t), N::Var(..))
-        && regs.flat_map(|(_, v)| match v {
+        && regs.chain(&at.stack).chain(&e.regs).flat_map(|v| match v {
             Val::Int(x) | Val::Ptr(_, x) => vec![*x],
             Val::Near(_, null, x) => vec![*null, *x],
             Val::Vec(b) => b.to_vec(),
@@ -53,6 +53,15 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
             _ => must.push(eq(e.names[n], b64(*v))),
         }
     }
+    // What the run found in the other registers, drawn as `launch` in `interp` draws it: if the walk says that a
+    // register still holds its entry value, the run must agree.
+    let mut junk = Rng(i.mem.iter().map(|m| m.len() as u64).sum());
+    for v in &e.regs[..16] {
+        let (x, Val::Int(t)) = (junk.next(), *v) else { continue };
+        if !e.names.values().any(|n| subst(*n, &mut HashMap::from([(t, b64(0))])) != *n) {
+            must.push(eq(t, b64(x)));
+        }
+    }
     for (r, v) in &real.regs {
         match (*v, at.regs[*r as usize]) {
             (V::Int(v), Val::Int(t)) => must.push(eq(t, b64(v))),
@@ -64,7 +73,7 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
                 must.extend(t.iter().zip(bytes).map(|(t, b)| eq(*t, bv(8, b as u64))));
             }
             // A loop or a call has made the register junk for the walk, but this run did not get that far.
-            (V::Ptr(..), Val::Int(t)) if unknown(t, *r, at) => {}
+            (V::Ptr(..), Val::Int(t)) if unknown(t, *r, e, at) => {}
             // The walk may know less of it, never more.
             (V::Vec(v) | V::Wide(v, _), Val::Vec(t)) => must.extend(t.iter().zip(v.to_le_bytes()).map(|(t, b)| eq(*t, bv(8, b as u64)))),
             _ => return None,
@@ -275,4 +284,35 @@ fn runs_of_rep_stay_within_the_walk() {
     });
     println!("{done:?} states");
     assert!(done.iter().all(|n| *n >= 15));
+}
+
+/// Pointers put into registers that hold something else, where a walk that overlooks it would go on with the old value.
+/// Few real programs do this. Which mistakes this notices: `evidence/gaps/sabotage.py`.
+#[test]
+fn runs_that_move_pointers_stay_within_the_walk() {
+    let f = "block f\n  in rdi = m: &[u8; 8]\n  out rax = r: u64\n  clobber rcx\n  stack 0\n  give r == 1\n{\n  mov rcx, rdi\n  mov eax, 1\n  ret\n}\n";
+    let head = "block t\n  in rdi = b: &[u8; 8]\n  in rdx = k: u64\n  in rcx = c: u64\n  out rax = r: u64\n  clobber CLOB\n  stack STACK\n  give r == 1\n{\n";
+    let turn = |r: &str| format!("mov edx, 2\nloop @l\n  inv rdx > 0 && rdx <= 2\n  dec rdx\n  mov {r}, rdi\n  sub rdx, 1\n  jne @l");
+    // The first ones ruin `rbx`, which only the checker's later steps refuse.
+    let bodies = [
+        ("mov rbx, rdi".into(), "none", 0),
+        ("mov ebx, 5".into(), "none", 0),
+        ("lea rbx, [rdi + 1]".into(), "none", 0),
+        ("mov r8, rdi".into(), "r8", 0),
+        ("mov rdx, rdi".into(), "rdx", 0),
+        ("push rdi\n  pop r8".into(), "r8", 8),
+        ("push rdi\n  pop rcx".into(), "rcx", 8),
+        ("call f\n  push rax\n  mov rax, rdi\n  pop rcx".into(), "rcx", 8),
+        ("call f".into(), "rcx", 8),
+        (turn("rcx"), "rcx, rdx, flags", 0),
+        (turn("r8"), "r8, rdx, flags", 0),
+    ];
+    for (body, clobber, stack) in &bodies {
+        let head = head.replace("CLOB", clobber).replace("STACK", &stack.to_string());
+        let all = parse(&format!("{f}\n{head}  {body}\n  mov eax, 1\n  ret\n}}\n")).unwrap();
+        let flow = flow_of(&all[1], &all).map_err(|d| d[0].msg.clone()).unwrap();
+        let input = Input { ints: vec![("k".into(), 5), ("c".into(), 7)], mem: vec![(0..8).collect()] };
+        let found = compare(&all[1], &flow, &[input], 99, &mut Rng(1), &mut Solver::new().unwrap());
+        assert!(found >= 2, "{found} states for {body}");
+    }
 }

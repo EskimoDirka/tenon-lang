@@ -18,7 +18,7 @@ import tempfile
 import time
 
 OTHER = {"jb": "jbe", "jbe": "jb", "ja": "jae", "jae": "ja", "je": "jne", "jne": "je"}
-SLOW = ("insert_byte", "reverse_bytes")
+SLOW = ("insert_byte", "reverse_bytes", "http_headers")
 
 
 def edits(block, count, seed):
