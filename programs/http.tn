@@ -1281,40 +1281,13 @@ loop @next
   cmp r9, 6
   je @rec1
   ja @rec2
-  mov r9d, 2
-  test r12, r12
-  jne @bad0
-  cmp r15, 1
-  jbe @fine0
-  sub r15, 6
-  cmp r15, 2
-  ja @bad0
-@fine0:
-  mov r9d, 1
-@bad0:
-  mov r12, r9
+  call http_host_end
   jmp @after
 @rec1:
-  mov r9, -2
-  cmp r13, -1
-  jne @bad1
-  sub r15, 1
-  cmp r15, 1
-  ja @bad1
-  cmp r10, r9
-  cmovb r9, r10
-@bad1:
-  mov r13, r9
+  call http_size_end
   jmp @after
 @rec2:
-  mov r9d, 2
-  test r14, r14
-  jne @bad2
-  cmp r15, 7
-  jne @bad2
-  mov r9d, 1
-@bad2:
-  mov r14, r9
+  call http_coded_end
 @after:
   add rax, 1
   mov rbx, rax
@@ -1351,31 +1324,7 @@ loop @next
   mov qword [rbp + 16], r12
   mov qword [rbp + 24], r14
   pop rcx
-  mov eax, 3
-  cmp r12, 1
-  ja @out
-  je @named
-  test rcx, rcx
-  jne @out
-@named:
-  test r14, r14
-  je @plain
-  cmp r14, 1
-  jne @out
-  test rcx, rcx
-  je @out
-  cmp r13, -1
-  jne @out
-  mov eax, 2
-  jmp @out
-@plain:
-  cmp r13, -2
-  je @out
-  ja @none
-  mov eax, 1
-  jmp @out
-@none:
-  xor eax, eax
+  call http_body_kind
   jmp @out
 @done:
   mov qword [rbp], rax
@@ -1394,5 +1343,112 @@ loop @next
   pop r12
   pop rbp
   pop rbx
+  ret
+}
+
+block http_host_end
+  in r12 = before: u64
+  in r15 = state: u64
+  out r12 = after: u64
+  clobber r9, flags
+  stack 0
+  give after == (if before == 0 && (state <= 1 || state >= 6 && state <= 8) then 1 else 2)
+{
+  mov r9, r12
+  mov r12d, 2
+  test r9, r9
+  jne @done
+  cmp r15, 1
+  jbe @good
+  mov r9, r15
+  sub r9, 6
+  cmp r9, 2
+  ja @done
+@good:
+  mov r12d, 1
+@done:
+  ret
+}
+
+block http_size_end
+  in r13 = before: u64
+  in r15 = state: u64
+  in r10 = value: u64
+  out r13 = after: u64
+  clobber r9, flags
+  stack 0
+  give after == (if before == MAX && (state == 1 || state == 2) && value < MAX - 1 then value else MAX - 1)
+{
+  mov r9, r13
+  mov r13, -2
+  cmp r9, -1
+  jne @done
+  mov r9, r15
+  sub r9, 1
+  cmp r9, 1
+  ja @done
+  cmp r10, r13
+  cmovb r13, r10
+@done:
+  ret
+}
+
+block http_coded_end
+  in r14 = before: u64
+  in r15 = state: u64
+  out r14 = after: u64
+  clobber r9, flags
+  stack 0
+  give after == (if before == 0 && state == 7 then 1 else 2)
+{
+  mov r9, r14
+  mov r14d, 2
+  test r9, r9
+  jne @done
+  cmp r15, 7
+  jne @done
+  mov r14d, 1
+@done:
+  ret
+}
+
+block http_body_kind
+  in r12 = host: u64
+  in r13 = size: u64
+  in r14 = code: u64
+  in rcx = minor: u64
+  out rax = r: u64
+  clobber flags
+  stack 0
+  need host <= 2
+  give r == (if host == 2 || minor > 0 && host == 0 then 3 else if code > 0 then (if code == 1 && minor > 0 && size == MAX then 2 else 3) else if size == MAX then 0 else if size == MAX - 1 then 3 else 1)
+{
+  mov eax, 3
+  cmp r12, 1
+  ja @done
+  je @named
+  test rcx, rcx
+  jne @done
+@named:
+  test r14, r14
+  je @plain
+  cmp r14, 1
+  jne @done
+  test rcx, rcx
+  je @done
+  cmp r13, -1
+  jne @done
+  mov eax, 2
+  ret
+@plain:
+  cmp r13, -2
+  je @done
+  ja @none
+  mov eax, 1
+  ret
+@none:
+  xor eax, eax
+  ret
+@done:
   ret
 }
