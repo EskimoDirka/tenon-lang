@@ -74,8 +74,11 @@ D128 adds the first component of many blocks, `programs/http.tn`: request
 line and headers of HTTP/1.1, called from C, about as fast as `httparse`.
 [What got in the way](evidence/http/README.md#what-got-in-the-way) lists its
 gaps. D127, D130 and D132 mended three of them. D131 and D134 add the body:
-length, chunks, and the rule that decides between them. No next piece is
-chosen.
+length, chunks, and the rule that decides between them. D139 joins the last
+of these with the headers: `http_headers` reads all of them in one call, checks
+`Host`, and says how long the body is. Its contract needs the induction of
+D138. It is also the slowest block to check, about 80 s, so its speed of
+checking is the first thing to look at. No next piece is chosen.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.

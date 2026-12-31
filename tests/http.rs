@@ -60,22 +60,20 @@ fn mistakes_in_the_body_are_refused() {
         ("http_name_is", "  give r == 1 => m == e - i\n", "", "C-UNDEF"),
     ]);
 }
+/// The block for all headers is large, so most mistakes in it take minutes to refuse: `evidence/http/README.md` has some of them.
 #[test]
-fn mistakes_in_the_kind_of_body_are_refused() {
+fn mistakes_in_the_headers_are_refused() {
     refused(&[
-        // LF LF starts a line, a line right after the last one is passed over, or the first line is.
-        ("http_next_line", "  cmp byte [rdi + rax], 13\n", "  cmp byte [rdi + rax], 10\n", "E-GIVE"),
-        ("http_next_line", "  mov rax, rsi\n  ret\n", "  mov rax, rsi\n  sub rax, 1\n  ret\n", "E-GIVE"),
-        ("http_next_name", "  cmp rax, 3\n  jne @here\n", "  cmp rax, 2\n  je @here\n", "E-INV"),
-        ("http_next_name", "  cmp rax, 3\n  je @skip\n", "  cmp rax, 2\n  jae @skip\n", "E-INV"),
-        // Another letter, `Transfer\rEncoding:` counts, or one byte past the end is read as the name.
-        ("http_name_kind", "0x2d746e65746e6f63", "0x2d746e65746e6f62", "E-GIVE"),
-        ("http_name_kind", "  mov r8, 0x2020202020202000\n", "  mov r8, 0x2020202020202020\n", "E-GIVE"),
-        ("http_name_kind", "  cmp r9, 15\n", "  cmp r9, 14\n", "E-BOUNDS"),
-        // Both lengths, or a bad number.
-        ("http_body_rule", "  test rdx, rdx\n  jne @done\n", "", "E-GIVE"),
-        ("http_body_rule", "  cmp r8, -1\n  je @done\n", "", "E-GIVE"),
-        ("http_body_rule", "  give once && (minor == 0 || h == 1) && t == 0 && c == 0 => k == 0\n", "", "C-WEAK"),
+        ("http_headers", "  cmp rax, rsi\n  jae @done\n  cmp byte [rdi + rax], 10\n", "  cmp byte [rdi + rax], 10\n", "E-BOUNDS"),
+        // Another letter, or a name that is one byte longer than the check for it reads.
+        ("http_which_name", "0x2d746e65746e6f63", "0x2d746e65746e6f62", "E-GIVE"),
+        ("http_which_name", "  cmp r9, 14\n", "  cmp r9, 13\n", "E-BOUNDS"),
+        // `a]` as an address, a number that is too large, blanks inside a number, `ccc` for `chunked`.
+        ("http_address_step", "  cmp rdx, 5\n  jne @done\n  mov r8d, 6\n", "  mov r8d, 6\n", "E-GIVE"),
+        ("http_size_step", "  cmp r11, 5\n  ja @big\n", "", "E-GIVE"),
+        ("http_size_step", "  cmp rdx, 2\n", "  cmp rdx, 3\n", "E-GIVE"),
+        ("http_coded_step", "  shr r10, 8\n", "", "E-GIVE"),
+        ("http_coded_step", "  give rest == (if t == 8 then 0 else 0x64656b6e756863 >> 8 * t)\n", "", "C-WEAK"),
     ]);
 }
 fn refused(cases: &[(&str, &str, &str, &str)]) {

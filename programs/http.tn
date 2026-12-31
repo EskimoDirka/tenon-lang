@@ -835,45 +835,7 @@ loop @next
   ret
 }
 
-block http_next_line
-  in rdi = b: &[u8; n]
-  in rsi = n: u64
-  in rdx = i: u64
-  out rax = r: u64
-  clobber rcx, rdx, r8, r10, r11, flags
-  stack 24
-  need i <= n
-  give i <= r && r <= n
-  give r < n => r >= i + 2 && b[r - 2] == 13 && b[r - 1] == 10
-  give forall p in i + 2..r: b[p - 2] != 13 || b[p - 1] != 10
-{
-  mov rax, rdx
-loop @next
-  inv rax >= i && rax <= n
-  inv forall k in i..rax: k + 1 < n => b[k] != 13 || b[k + 1] != 10
-  dec n - rax
-  mov rdx, rax
-  call http_value_end
-  mov rcx, rsi
-  sub rcx, rax
-  cmp rcx, 2
-  jb @none
-  cmp byte [rdi + rax], 13
-  jne @more
-  cmp byte [rdi + rax + 1], 10
-  je @found
-@more:
-  add rax, 1
-  jmp @next
-@none:
-  mov rax, rsi
-  ret
-@found:
-  add rax, 2
-  ret
-}
-
-block http_name_kind
+block http_which_name
   in rdi = b: &[u8; n]
   in rsi = n: u64
   in rdx = s: u64
@@ -881,39 +843,45 @@ block http_name_kind
   out rax = k: u64
   clobber r8, r9, flags
   stack 0
-  def host(p) = p + 5 <= e && b[p] | 32 == 104 && b[p + 1] | 32 == 111 && b[p + 2] | 32 == 115 && b[p + 3] | 32 == 116 && b[p + 4] == 58
-  def size(p) = p + 15 <= e && b[p] | 32 == 99 && b[p + 1] | 32 == 111 && b[p + 2] | 32 == 110 && b[p + 3] | 32 == 116 && b[p + 4] | 32 == 101 && b[p + 5] | 32 == 110 && b[p + 6] | 32 == 116 && b[p + 7] == 45 && b[p + 8] | 32 == 108 && b[p + 9] | 32 == 101 && b[p + 10] | 32 == 110 && b[p + 11] | 32 == 103 && b[p + 12] | 32 == 116 && b[p + 13] | 32 == 104 && b[p + 14] == 58
-  def code(p) = p + 18 <= e && b[p] | 32 == 116 && b[p + 1] | 32 == 114 && b[p + 2] | 32 == 97 && b[p + 3] | 32 == 110 && b[p + 4] | 32 == 115 && b[p + 5] | 32 == 102 && b[p + 6] | 32 == 101 && b[p + 7] | 32 == 114 && b[p + 8] == 45 && b[p + 9] | 32 == 101 && b[p + 10] | 32 == 110 && b[p + 11] | 32 == 99 && b[p + 12] | 32 == 111 && b[p + 13] | 32 == 100 && b[p + 14] | 32 == 105 && b[p + 15] | 32 == 110 && b[p + 16] | 32 == 103 && b[p + 17] == 58
   need s <= e && e <= n
-  give k == (if host(s) then 0 else if size(s) then 1 else if code(s) then 2 else 3)
+  give k == 0 => e >= 4 && s == e - 4 && b[e - 4] | 32 == 104 && b[e - 3] | 32 == 111 && b[e - 2] | 32 == 115 && b[e - 1] | 32 == 116
+  give e >= 4 && s == e - 4 && b[e - 4] | 32 == 104 && b[e - 3] | 32 == 111 && b[e - 2] | 32 == 115 && b[e - 1] | 32 == 116 => k == 0
+  give k == 1 => e >= 14 && s == e - 14 && b[e - 14] | 32 == 99 && b[e - 13] | 32 == 111 && b[e - 12] | 32 == 110 && b[e - 11] | 32 == 116 && b[e - 10] | 32 == 101 && b[e - 9] | 32 == 110 && b[e - 8] | 32 == 116 && b[e - 7] == 45 && b[e - 6] | 32 == 108 && b[e - 5] | 32 == 101 && b[e - 4] | 32 == 110 && b[e - 3] | 32 == 103 && b[e - 2] | 32 == 116 && b[e - 1] | 32 == 104
+  give e >= 14 && s == e - 14 && b[e - 14] | 32 == 99 && b[e - 13] | 32 == 111 && b[e - 12] | 32 == 110 && b[e - 11] | 32 == 116 && b[e - 10] | 32 == 101 && b[e - 9] | 32 == 110 && b[e - 8] | 32 == 116 && b[e - 7] == 45 && b[e - 6] | 32 == 108 && b[e - 5] | 32 == 101 && b[e - 4] | 32 == 110 && b[e - 3] | 32 == 103 && b[e - 2] | 32 == 116 && b[e - 1] | 32 == 104 => k == 1
+  give k == 2 => e >= 17 && s == e - 17 && b[e - 17] | 32 == 116 && b[e - 16] | 32 == 114 && b[e - 15] | 32 == 97 && b[e - 14] | 32 == 110 && b[e - 13] | 32 == 115 && b[e - 12] | 32 == 102 && b[e - 11] | 32 == 101 && b[e - 10] | 32 == 114 && b[e - 9] == 45 && b[e - 8] | 32 == 101 && b[e - 7] | 32 == 110 && b[e - 6] | 32 == 99 && b[e - 5] | 32 == 111 && b[e - 4] | 32 == 100 && b[e - 3] | 32 == 105 && b[e - 2] | 32 == 110 && b[e - 1] | 32 == 103
+  give e >= 17 && s == e - 17 && b[e - 17] | 32 == 116 && b[e - 16] | 32 == 114 && b[e - 15] | 32 == 97 && b[e - 14] | 32 == 110 && b[e - 13] | 32 == 115 && b[e - 12] | 32 == 102 && b[e - 11] | 32 == 101 && b[e - 10] | 32 == 114 && b[e - 9] == 45 && b[e - 8] | 32 == 101 && b[e - 7] | 32 == 110 && b[e - 6] | 32 == 99 && b[e - 5] | 32 == 111 && b[e - 4] | 32 == 100 && b[e - 3] | 32 == 105 && b[e - 2] | 32 == 110 && b[e - 1] | 32 == 103 => k == 2
+  give k <= 3
 {
   mov r9, rcx
   sub r9, rdx
-  cmp r9, 5
-  jb @other
+  cmp r9, 4
+  jne @not0
   mov eax, dword [rdi + rdx]
   or eax, 0x20202020
   cmp eax, 0x74736f68
-  je @host
-  cmp r9, 15
-  jb @other
+  jne @other
+  xor eax, eax
+  ret
+@not0:
+  cmp r9, 14
+  jne @not1
   mov rax, qword [rdi + rdx]
   mov r8, 0x20202020202020
   or rax, r8
   mov r8, 0x2d746e65746e6f63
   cmp rax, r8
-  jne @code
-  mov rax, qword [rdi + rdx + 7]
-  mov r8, 0x20202020202000
+  jne @other
+  mov rax, qword [rdi + rdx + 6]
+  mov r8, 0x2020202020200020
   or rax, r8
-  mov r8, 0x3a6874676e656c2d
+  mov r8, 0x6874676e656c2d74
   cmp rax, r8
-  jne @code
+  jne @other
   mov eax, 1
   ret
-@code:
-  cmp r9, 18
-  jb @other
+@not1:
+  cmp r9, 17
+  jne @not2
   mov rax, qword [rdi + rdx]
   mov r8, 0x2020202020202020
   or rax, r8
@@ -926,136 +894,505 @@ block http_name_kind
   mov r8, 0x6e69646f636e652d
   cmp rax, r8
   jne @other
-  mov rax, qword [rdi + rdx + 10]
-  mov r8, 0x20202020202020
+  mov rax, qword [rdi + rdx + 9]
+  mov r8, 0x2020202020202020
   or rax, r8
-  mov r8, 0x3a676e69646f636e
+  mov r8, 0x676e69646f636e65
   cmp rax, r8
   jne @other
   mov eax, 2
   ret
-@host:
-  xor eax, eax
-  cmp byte [rdi + rdx + 4], 58
-  je @done
+@not2:
 @other:
   mov eax, 3
+  ret
+}
+
+block http_address_step
+  in rdx = state: u64
+  in rcx = next: u64
+  out r8 = t: u64
+  clobber r11, flags
+  stack 0
+  def blank(c) = c == 32 || c == 9
+  def digit(c) = c >= 48 && c <= 57
+  def hex(c) = digit(c) || c >= 65 && c <= 70 || c >= 97 && c <= 102
+  def plain(c) = c < 128 && ((if c < 64 then 0x2bff7fd200000000 else 0x47fffffe87fffffe) >> (c & 63)) & 1 == 1
+  def address(s, c) = if blank(c) then (if s == 0 then 0 else if s == 1 || s >= 6 && s <= 8 then 8 else 9) else if s <= 1 && plain(c) || s == 3 && hex(c) then 1 else if s <= 1 && c == 37 then 2 else if s == 2 && hex(c) then 3 else if s == 0 && c == 91 then 4 else if (s == 4 || s == 5) && (hex(c) || c == 58 || c == 46) then 5 else if s == 5 && c == 93 then 6 else if (s <= 1 || s == 6) && c == 58 || s == 7 && digit(c) then 7 else 9
+  give t == address(state, next)
+{
+  cmp rdx, 1
+  ja @other
+  mov r8d, 1
+  mov r11, rcx
+  or r11, 32
+  sub r11, 97
+  cmp r11, 26
+  jb @done
+@other:
+  mov r8d, 9
+  cmp rcx, 32
+  je @blank
+  cmp rcx, 9
+  je @blank
+  cmp rcx, 58
+  je @colon
+  cmp rcx, 91
+  je @open
+  cmp rcx, 93
+  je @close
+  mov r11, rcx
+  sub r11, 48
+  cmp r11, 9
+  jbe @digit
+  cmp rdx, 1
+  jbe @name
+  cmp rdx, 5
+  ja @done
+  cmp rcx, 46
+  je @inside
+  mov r11, rcx
+  or r11, 32
+  sub r11, 97
+  cmp r11, 5
+  ja @done
+  jmp @hex
+@digit:
+  mov r8, rdx
+  cmp rdx, 7
+  je @done
+  mov r8d, 9
+  ja @done
+  cmp rdx, 6
+  je @done
+  cmp rdx, 1
+  ja @hex
+  mov r8d, 1
+  ret
+@hex:
+  cmp rdx, 2
+  jbe @first
+  cmp rdx, 3
+  jne @five
+  mov r8d, 1
+  ret
+@first:
+  mov r8d, 3
+  ret
+@inside:
+  cmp rdx, 4
+  jb @done
+  jmp @five
+@name:
+  cmp rcx, 37
+  je @percent
+  cmp rcx, 33
+  je @letter
+  cmp rcx, 36
+  je @letter
+  mov r11, rcx
+  sub r11, 38
+  cmp r11, 8
+  jbe @letter
+  cmp rcx, 59
+  je @letter
+  cmp rcx, 61
+  je @letter
+  cmp rcx, 95
+  je @letter
+  cmp rcx, 126
+  jne @done
+@letter:
+  mov r8d, 1
+  ret
+@percent:
+  mov r8d, 2
+  ret
+@blank:
+  test rdx, rdx
+  je @zero
+  cmp rdx, 1
+  je @eight
+  cmp rdx, 6
+  jb @done
+  cmp rdx, 8
+  ja @done
+@eight:
+  mov r8d, 8
+  ret
+@zero:
+  xor r8d, r8d
+  ret
+@colon:
+  cmp rdx, 1
+  jbe @port
+  cmp rdx, 6
+  je @port
+  cmp rdx, 4
+  je @five
+  cmp rdx, 5
+  je @five
+  ret
+@port:
+  mov r8d, 7
+  ret
+@open:
+  test rdx, rdx
+  jne @done
+  mov r8d, 4
+  ret
+@close:
+  cmp rdx, 5
+  jne @done
+  mov r8d, 6
+  ret
+@five:
+  mov r8d, 5
 @done:
   ret
 }
 
-block http_next_name
+block http_size_step
+  in rdx = state: u64
+  in r10 = value: u64
+  in rcx = next: u64
+  out r8 = t: u64
+  out r10 = w: u64
+  clobber rdx, r11, flags
+  stack 0
+  def blank(c) = c == 32 || c == 9
+  def digit(c) = c >= 48 && c <= 57
+  def sum(v, c) = if blank(c) then v else if digit(c) && v <= (if c <= 53 then 0x1999999999999999 else 0x1999999999999998) then 10 * v + (c - 48) else MAX
+  def shape(s, c) = if blank(c) then (if s == 1 then 2 else s) else if digit(c) && s <= 1 then 1 else 3
+  give t == shape(state, next)
+  give w == sum(value, next)
+{
+  mov r8, rdx
+  cmp rcx, 32
+  je @blank
+  cmp rcx, 9
+  je @blank
+  mov r11, rcx
+  sub r11, 48
+  cmp r11, 9
+  ja @bad
+  cmp rdx, 2
+  mov edx, 1
+  mov r8d, 3
+  cmovb r8, rdx
+  mov rdx, 0x1999999999999999
+  cmp r10, rdx
+  jb @add
+  ja @big
+  cmp r11, 5
+  ja @big
+@add:
+  lea r10, [r10 + r10*4]
+  lea r10, [r11 + r10*2]
+  ret
+@bad:
+  mov r8d, 3
+@big:
+  mov r10, -1
+  ret
+@blank:
+  mov r11d, 2
+  cmp rdx, 1
+  cmove r8, r11
+  ret
+}
+
+block http_coded_step
+  in rdx = state: u64
+  in r10 = left: u64
+  in rcx = next: u64
+  out r8 = t: u64
+  out r10 = rest: u64
+  clobber r11, flags
+  stack 0
+  def blank(c) = c == 32 || c == 9
+  def coded(s, c) = if (s == 0 || s == 7) && blank(c) then s else if s < 7 && c | 32 == (0x64656b6e756863 >> 8 * s) & 255 then s + 1 else 8
+  need state <= 8
+  need left == (if state == 8 then 0 else 0x64656b6e756863 >> 8 * state)
+  give t == coded(state, next)
+  give rest == (if t == 8 then 0 else 0x64656b6e756863 >> 8 * t)
+{
+  cmp rcx, 32
+  je @blank
+  cmp rcx, 9
+  je @blank
+  mov r11, rcx
+  or r11, 32
+  movzx r8d, r10b
+  cmp r11, r8
+  jne @bad
+  lea r8, [rdx + 1]
+  shr r10, 8
+  ret
+@blank:
+  mov r8, rdx
+  test rdx, rdx
+  je @done
+  cmp rdx, 7
+  je @done
+@bad:
+  mov r8d, 8
+  xor r10d, r10d
+@done:
+  ret
+}
+
+block http_headers
   in rdi = b: &[u8; n]
   in rsi = n: u64
   in rdx = at: u64
-  in rcx = i: u64
-  in r8 = e: u64
+  in rcx = minor: u64
+  in r8 = o: &mut [u64; 4]
   out rax = r: u64
-  clobber rcx, rdx, rsi, r8, r9, r10, r11, flags
-  stack 48
-  def host(p) = p + 5 <= e && b[p] | 32 == 104 && b[p + 1] | 32 == 111 && b[p + 2] | 32 == 115 && b[p + 3] | 32 == 116 && b[p + 4] == 58
-  def size(p) = p + 15 <= e && b[p] | 32 == 99 && b[p + 1] | 32 == 111 && b[p + 2] | 32 == 110 && b[p + 3] | 32 == 116 && b[p + 4] | 32 == 101 && b[p + 5] | 32 == 110 && b[p + 6] | 32 == 116 && b[p + 7] == 45 && b[p + 8] | 32 == 108 && b[p + 9] | 32 == 101 && b[p + 10] | 32 == 110 && b[p + 11] | 32 == 103 && b[p + 12] | 32 == 116 && b[p + 13] | 32 == 104 && b[p + 14] == 58
-  def code(p) = p + 18 <= e && b[p] | 32 == 116 && b[p + 1] | 32 == 114 && b[p + 2] | 32 == 97 && b[p + 3] | 32 == 110 && b[p + 4] | 32 == 115 && b[p + 5] | 32 == 102 && b[p + 6] | 32 == 101 && b[p + 7] | 32 == 114 && b[p + 8] == 45 && b[p + 9] | 32 == 101 && b[p + 10] | 32 == 110 && b[p + 11] | 32 == 99 && b[p + 12] | 32 == 111 && b[p + 13] | 32 == 100 && b[p + 14] | 32 == 105 && b[p + 15] | 32 == 110 && b[p + 16] | 32 == 103 && b[p + 17] == 58
-  def any(p) = host(p) || size(p) || code(p)
-  def starts(p) = p == at || p >= at + 2 && b[p - 2] == 13 && b[p - 1] == 10
-  need at <= i && i <= e && e <= n
-  give i <= r && r <= e
-  give forall p in i..r: !(starts(p) && any(p))
-  give r < e => starts(r) && any(r)
+  clobber rcx, rdx, r8, r9, r10, r11, flags
+  stack 80
+  def token(c) = c < 128 && ((if c < 64 then 0x3ff6cfa00000000 else 0x57ffffffc7fffffe) >> (c & 63)) & 1 == 1
+  def text(c) = c >= 32 && c != 127 || c == 9
+  def blank(c) = c == 32 || c == 9
+  def digit(c) = c >= 48 && c <= 57
+  def hex(c) = digit(c) || c >= 65 && c <= 70 || c >= 97 && c <= 102
+  def plain(c) = c < 128 && ((if c < 64 then 0x2bff7fd200000000 else 0x47fffffe87fffffe) >> (c & 63)) & 1 == 1
+  def address(s, c) = if blank(c) then (if s == 0 then 0 else if s == 1 || s >= 6 && s <= 8 then 8 else 9) else if s <= 1 && plain(c) || s == 3 && hex(c) then 1 else if s <= 1 && c == 37 then 2 else if s == 2 && hex(c) then 3 else if s == 0 && c == 91 then 4 else if (s == 4 || s == 5) && (hex(c) || c == 58 || c == 46) then 5 else if s == 5 && c == 93 then 6 else if (s <= 1 || s == 6) && c == 58 || s == 7 && digit(c) then 7 else 9
+  def sum(v, c) = if blank(c) then v else if digit(c) && v <= (if c <= 53 then 0x1999999999999999 else 0x1999999999999998) then 10 * v + (c - 48) else MAX
+  def shape(s, c) = if blank(c) then (if s == 1 then 2 else s) else if digit(c) && s <= 1 then 1 else 3
+  def coded(s, c) = if (s == 0 || s == 7) && blank(c) then s else if s < 7 && c | 32 == (0x64656b6e756863 >> 8 * s) & 255 then s + 1 else 8
+  def is_host(e) = b[e - 4] | 32 == 104 && b[e - 3] | 32 == 111 && b[e - 2] | 32 == 115 && b[e - 1] | 32 == 116
+  def is_size(e) = b[e - 14] | 32 == 99 && b[e - 13] | 32 == 111 && b[e - 12] | 32 == 110 && b[e - 11] | 32 == 116 && b[e - 10] | 32 == 101 && b[e - 9] | 32 == 110 && b[e - 8] | 32 == 116 && b[e - 7] == 45 && b[e - 6] | 32 == 108 && b[e - 5] | 32 == 101 && b[e - 4] | 32 == 110 && b[e - 3] | 32 == 103 && b[e - 2] | 32 == 116 && b[e - 1] | 32 == 104
+  def is_code(e) = b[e - 17] | 32 == 116 && b[e - 16] | 32 == 114 && b[e - 15] | 32 == 97 && b[e - 14] | 32 == 110 && b[e - 13] | 32 == 115 && b[e - 12] | 32 == 102 && b[e - 11] | 32 == 101 && b[e - 10] | 32 == 114 && b[e - 9] == 45 && b[e - 8] | 32 == 101 && b[e - 7] | 32 == 110 && b[e - 6] | 32 == 99 && b[e - 5] | 32 == 111 && b[e - 4] | 32 == 100 && b[e - 3] | 32 == 105 && b[e - 2] | 32 == 110 && b[e - 1] | 32 == 103
+  need at <= n
+  seq x[0] = 0, x[k + 1] = if k < at then 0 else if x[k] == 2 then (if text(b[k]) then 2 else if b[k] == 13 then 3 else 6) else if x[k] <= 1 && token(b[k]) then 1 else if x[k] == 1 && b[k] == 58 then 2 else if x[k] == 3 && b[k] == 10 then 0 else if x[k] == 0 && b[k] == 13 then 4 else if x[k] == 4 && b[k] == 10 then 5 else 6, k < n
+  seq line[0] = 0, line[k + 1] = if k < at || x[k] == 3 then k + 1 else line[k], k < n
+  seq kind[0] = 0, kind[k + 1] = if x[k] == 2 then kind[k] else if x[k] != 1 || b[k] != 58 then 0 else if k >= 4 && line[k] == k - 4 && is_host(k) then 1 else if k >= 14 && line[k] == k - 14 && is_size(k) then 2 else if k >= 17 && line[k] == k - 17 && is_code(k) then 3 else 0, k < n
+  seq addr[0] = 0, addr[k + 1] = if kind[k] == 1 then address(addr[k], b[k]) else 0, k < n
+  seq host[0] = 0, host[k + 1] = if k < at then 0 else if x[k] == 2 && kind[k] == 1 && b[k] == 13 then (if host[k] == 0 && (addr[k] <= 1 || addr[k] >= 6 && addr[k] <= 8) then 1 else 2) else host[k], k < n
+  seq form[0] = 0, form[k + 1] = if kind[k] == 2 then shape(form[k], b[k]) else 0, k < n
+  seq total[0] = 0, total[k + 1] = if kind[k] == 2 then sum(total[k], b[k]) else 0, k < n
+  seq size[0] = MAX, size[k + 1] = if k < at then MAX else if x[k] == 2 && kind[k] == 2 && b[k] == 13 then (if size[k] == MAX && (form[k] == 1 || form[k] == 2) && total[k] < MAX - 1 then total[k] else MAX - 1) else size[k], k < n
+  seq chunk[0] = 0, chunk[k + 1] = if kind[k] == 3 then coded(chunk[k], b[k]) else 0, k < n
+  seq code[0] = 0, code[k + 1] = if k < at then 0 else if x[k] == 2 && kind[k] == 3 && b[k] == 13 then (if code[k] == 0 && chunk[k] == 7 then 1 else 2) else code[k], k < n
+  give at <= o[0] && o[0] <= n
+  give forall k in at..o[0] + 1: x[k] < 5
+  give o[0] < n => x[o[0] + 1] >= 5
+  give o[1] == size[o[0]]
+  give o[2] == host[o[0]]
+  give o[3] == code[o[0]]
+  give r == (if o[0] == n then 4 else if x[o[0] + 1] != 5 then 5 else if o[2] == 2 || minor > 0 && o[2] == 0 then 3 else if o[3] > 0 then (if o[3] == 1 && minor > 0 && o[1] == MAX then 2 else 3) else if o[1] == MAX then 0 else if o[1] == MAX - 1 then 3 else 1)
 {
   push rbx
   push rbp
-  mov rbx, rcx
+  push r12
+  push r13
+  push r14
+  push r15
+  push rcx
   mov rbp, r8
-  mov rsi, r8
-  cmp rcx, rbp
-  jae @none
-  sub rcx, rdx
-  je @first
   mov rbx, rdx
-  cmp rcx, 2
-  jb @skip
-  lea rbx, [rdx + rcx]
-  sub rbx, 2
-  jmp @skip
-@first:
-  mov rcx, rbp
-  call http_name_kind
-  cmp rax, 3
-  jne @here
-loop @skip
-  inv rbp == e
-  inv rsi == e
-  inv at <= rbx && rbx < e
-  inv rbx + 2 >= i
-  inv forall p in i..rbx + 2: p < e => !(starts(p) && any(p))
-  dec e - rbx
-  mov rdx, rbx
-  call http_next_line
-  mov rbx, rax
-  cmp rbx, rbp
-  jae @none
-  mov rdx, rbx
-  mov rcx, rbp
-  call http_name_kind
-  cmp rax, 3
-  je @skip
-@here:
-  mov rax, rbx
-  jmp @done
-@none:
-  mov rax, rbp
-@done:
-  pop rbp
-  pop rbx
-  ret
-}
-
-block http_body_rule
-  in rdi = minor: u64
-  in rsi = h: u64
-  in rdx = c: u64
-  in rcx = t: u64
-  in r8 = length: u64
-  in r9 = chunked: u64
-  out rax = k: u64
-  clobber flags
-  stack 0
-  def once = h <= 1 && c <= 1 && t <= 1
-  give !once || minor > 0 && h == 0 => k == 3
-  give once && (minor == 0 || h == 1) && t == 1 => k == (if minor > 0 && c == 0 && chunked == 1 then 2 else 3)
-  give once && (minor == 0 || h == 1) && t == 0 && c == 1 => k == (if length != MAX then 1 else 3)
-  give once && (minor == 0 || h == 1) && t == 0 && c == 0 => k == 0
-{
-  mov eax, 3
-  cmp rsi, 1
-  ja @done
-  je @host
-  test rdi, rdi
-  jne @done
-@host:
-  cmp rdx, 1
-  ja @done
-  cmp rcx, 1
-  ja @done
-  je @coded
-  test rdx, rdx
-  je @none
-  cmp r8, -1
-  je @done
-  mov eax, 1
-  ret
-@coded:
-  test rdi, rdi
-  je @done
-  test rdx, rdx
-  jne @done
+  mov rax, rdx
+  xor r9d, r9d
+  xor r12d, r12d
+  mov r13, -1
+  xor r14d, r14d
+  xor r15d, r15d
+  xor r10d, r10d
+loop @next
+  inv at <= rbx && rbx <= rax && rax <= n
+  inv r9 <= 7
+  inv r12 <= 2
+  inv r9 == 0 => rbx == rax
+  inv r9 == 1 => rbx > at
+  inv r9 == 1 && rax < n => !token(b[rax])
+  inv r9 == 3 && rax < n => !text(b[rax])
+  inv r9 == 2 || r9 > 4 => rbx == rax
+  inv forall k in at..rax + 1: x[k] < 5 && (k >= rbx => x[k] == (if r9 <= 2 then r9 else if r9 == 4 then 3 else 2) && (r9 <= 1 => line[k] == rbx - r9) && (r9 >= 2 && r9 != 4 => kind[k] == (if r9 > 4 then r9 - 4 else 0)) && host[k] == r12 && size[k] == r13 && code[k] == r14)
+  inv r9 == 5 => r15 == addr[rax]
+  inv r9 == 6 => r15 == form[rax] && r10 == total[rax]
+  inv r9 == 7 => r15 == chunk[rax]
+  inv r9 == 7 => r15 <= 8 && r10 == (if r15 == 8 then 0 else 0x64656b6e756863 >> 8 * r15)
+  dec (n - rax) * 2 + (if r9 == 2 then 1 else 0)
+  cmp rax, rsi
+  jae @done
+  movzx ecx, byte [rdi + rax]
   cmp r9, 1
+  je @colon
+  jb @line
+  cmp r9, 3
+  jb @value
+  je @end
+  cmp r9, 5
+  jae @judge
+  cmp rcx, 10
   jne @done
+  add rax, 1
+  mov rbx, rax
+  xor r9d, r9d
+  jmp @next
+@line:
+  cmp rcx, 13
+  je @last
+  mov rdx, rax
+  call http_token_end
+  xor r10d, r10d
+  cmp rax, rdx
+  je @done
+  lea rbx, [rdx + 1]
+  mov r9d, 1
+  jmp @next
+@colon:
+  cmp rcx, 58
+  jne @done
+  mov rdx, rbx
+  sub rdx, 1
+  mov rcx, rax
+  lea rbx, [rax + 1]
+  call http_which_name
+  lea r9, [rax + 5]
+  mov rax, rbx
+  xor r15d, r15d
+  xor r10d, r10d
+  mov rcx, 0x64656b6e756863
+  cmp r9, 7
+  cmove r10, rcx
+  cmp r9, 7
+  jbe @next
+  mov r9d, 2
+  jmp @next
+@value:
+  mov rdx, rax
+  call http_value_end
+  xor r10d, r10d
+  mov r9d, 3
+  jmp @next
+@end:
+  cmp rcx, 13
+  je @after
+  jmp @done
+@judge:
+  cmp rcx, 32
+  jae @text
+  cmp rcx, 9
+  je @text
+  cmp rcx, 13
+  jne @done
+  cmp r9, 6
+  je @rec1
+  ja @rec2
+  mov r9d, 2
+  test r12, r12
+  jne @bad0
+  cmp r15, 1
+  jbe @fine0
+  sub r15, 6
+  cmp r15, 2
+  ja @bad0
+@fine0:
+  mov r9d, 1
+@bad0:
+  mov r12, r9
+  jmp @after
+@rec1:
+  mov r9, -2
+  cmp r13, -1
+  jne @bad1
+  sub r15, 1
+  cmp r15, 1
+  ja @bad1
+  cmp r10, r9
+  cmovb r9, r10
+@bad1:
+  mov r13, r9
+  jmp @after
+@rec2:
+  mov r9d, 2
+  test r14, r14
+  jne @bad2
+  cmp r15, 7
+  jne @bad2
+  mov r9d, 1
+@bad2:
+  mov r14, r9
+@after:
+  add rax, 1
+  mov rbx, rax
+  mov r9d, 4
+  jmp @next
+@text:
+  cmp rcx, 127
+  je @done
+  mov rdx, r15
+  add rax, 1
+  mov rbx, rax
+  cmp r9, 6
+  je @step1
+  ja @step2
+  call http_address_step
+  mov r15, r8
+  jmp @next
+@step1:
+  call http_size_step
+  mov r15, r8
+  jmp @next
+@step2:
+  call http_coded_step
+  mov r15, r8
+  jmp @next
+@last:
+  add rax, 1
+  cmp rax, rsi
+  jae @done
+  cmp byte [rdi + rax], 10
+  jne @done
+  mov qword [rbp], rax
+  mov qword [rbp + 8], r13
+  mov qword [rbp + 16], r12
+  mov qword [rbp + 24], r14
+  pop rcx
+  mov eax, 3
+  cmp r12, 1
+  ja @out
+  je @named
+  test rcx, rcx
+  jne @out
+@named:
+  test r14, r14
+  je @plain
+  cmp r14, 1
+  jne @out
+  test rcx, rcx
+  je @out
+  cmp r13, -1
+  jne @out
   mov eax, 2
-@done:
-  ret
+  jmp @out
+@plain:
+  cmp r13, -2
+  je @out
+  ja @none
+  mov eax, 1
+  jmp @out
 @none:
   xor eax, eax
+  jmp @out
+@done:
+  mov qword [rbp], rax
+  mov qword [rbp + 8], r13
+  mov qword [rbp + 16], r12
+  mov qword [rbp + 24], r14
+  pop rcx
+  mov ecx, 5
+  cmp rax, rsi
+  mov eax, 4
+  cmovne rax, rcx
+@out:
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
   ret
 }
