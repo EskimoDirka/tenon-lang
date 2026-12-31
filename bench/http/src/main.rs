@@ -12,8 +12,7 @@ extern "sysv64" {
     fn http_chunk_line(b: *const u8, n: u64, at: u64, o: *mut [u64; 4]) -> u64;
     fn http_chunk_size(b: *const u8, n: u64, i: u64, e: u64) -> u64;
     fn http_header_line(b: *const u8, n: u64, at: u64, o: *mut [u64; 5]) -> u64;
-    fn http_next_name(b: *const u8, n: u64, at: u64, i: u64, e: u64) -> u64;
-    fn http_name_kind(b: *const u8, n: u64, s: u64, e: u64) -> u64;
+    fn http_headers(b: *const u8, n: u64, at: u64, minor: u64, o: *mut [u64; 4]) -> u64;
 }
 
 const MOST: usize = 64;
@@ -250,50 +249,50 @@ fn time() {
     }
 }
 
-/// Which lines of a head that was read already say how long the body is? Both count them by name.
-fn time_names() {
-    for (name, b) in [("short", SHORT), ("api", API), ("long", LONG)] {
-        let mut h = Head::new();
-        tenon(b, &mut h);
-        let (first, end) = (h.headers[0].0 .0 as u64, b.len() as u64 - 2);
-        let mut took: [Vec<f64>; 2] = Default::default();
+/// All header lines and how long the body is. `httparse` finds the lines, and a loop looks at the names and reads the length.
+/// Only Tenon looks at the value of `Host`.
+fn time_headers() {
+    for (name, b, minor, want) in [("short", SHORT, 0, 0), ("api", API, 1, 1), ("long", LONG, 1, 0)] {
+        let first = b.iter().position(|c| *c == 10).unwrap() + 1;
+        let mut took: [Vec<f64>; 3] = Default::default();
         for round in 0..101 {
-            let mut seen = [[0u64; 3]; 2];
             for k in [round % 2, 1 - round % 2] {
                 let t = Instant::now();
                 for _ in 0..5_000 {
-                    let mut n = [0u64; 3];
+                    let b = black_box(b);
                     if k == 0 {
-                        let (p, len) = (black_box(b).as_ptr(), b.len() as u64);
-                        let mut i = first;
-                        loop {
-                            i = unsafe { http_next_name(p, len, first, i, end) };
-                            if i == end {
-                                break;
-                            }
-                            n[unsafe { http_name_kind(p, len, i, end) } as usize] += 1;
-                            i += 1;
-                        }
+                        let mut o = [0u64; 4];
+                        let r = unsafe { http_headers(b.as_ptr(), b.len() as u64, first as u64, minor, &mut o) };
+                        assert!(r == want && o[0] as usize == b.len() - 1);
+                        black_box(o);
                     } else {
-                        let h = black_box(&h);
-                        for ((s, e), _) in &h.headers[..h.count] {
-                            let name = &b[*s..*e];
-                            for (k, want) in [&b"host"[..], b"content-length", b"transfer-encoding"].iter().enumerate() {
-                                n[k] += name.eq_ignore_ascii_case(want) as u64;
+                        let mut space = [httparse::EMPTY_HEADER; MOST];
+                        let Ok(httparse::Status::Complete((_, all))) = httparse::parse_headers(&b[first..], &mut space) else { panic!() };
+                        let (mut n, mut length) = ([0u64; 3], None);
+                        for h in all {
+                            if h.name.eq_ignore_ascii_case("host") {
+                                n[0] += 1;
+                            } else if h.name.eq_ignore_ascii_case("content-length") {
+                                n[1] += 1;
+                                length = std::str::from_utf8(h.value).ok().and_then(|v| v.parse::<u64>().ok());
+                            } else if h.name.eq_ignore_ascii_case("transfer-encoding") {
+                                n[2] += 1;
                             }
                         }
+                        assert!(n[1] == want && length.is_some() == (want == 1));
+                        black_box((n, length));
                     }
-                    seen[k] = black_box(n);
                 }
                 took[k].push(t.elapsed().as_nanos() as f64 / 5_000.0);
             }
-            assert!(seen[0] == seen[1]);
+            let ratio = took[0][round] / took[1][round];
+            took[2].push(ratio);
         }
-        let [a, c] = took.map(|mut v| {
+        let [a, c, ratio] = took.map(|mut v| {
             v.sort_by(f64::total_cmp);
             v[v.len() / 2]
         });
-        println!("names in {name}, {} headers: {a:.0} ns with Tenon, {c:.0} ns with a loop in Rust over the headers it already has", h.count);
+        println!("headers and body of {name}: {a:.0} ns with Tenon, {c:.0} ns with httparse and a loop, {ratio:.2}");
     }
 }
 
@@ -330,7 +329,7 @@ fn main() {
         }
         _ => {
             time();
-            time_names();
+            time_headers();
             time_chunks();
         }
     }
