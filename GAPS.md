@@ -40,7 +40,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | The table of all headers of a request, with every rule about each line, is too much for one contract: the check for one result gave no answer in 100 s (D132) | Return one line for each call, as the HTTP parser does, or say where entries start by the bytes before them. Simple lists work since D132 |
 | Elements that build on those after them, from the last to the first, are refused as not proven (D132) | When a real routine works that way |
 | Once an online test machine refused to start a process, and the cause is not known (D129) | The runner now waits and tries again, and names the reason if that does not help. Look at it again if a check ever ends with "fork failed: ..." |
-| On a busy machine `tenon build` can refuse a right program: it failed twice on `http_chunk_line` while several test suites ran. Likely cause, not seen directly: Bitwuzla has 30 s for a question, and one that takes 5 s alone took longer. The message then says that the step budget ran out, which is not the reason (found in the review of D133). It can only refuse, never accept | Run it again on a quiet machine. With the next change of `src/solve.rs`: name the first reason, and count steps instead of time where Bitwuzla allows it |
+| The limit for a solver is 120 s of its own processor time, since Bitwuzla has no step budget (D135). A question near that limit could be answered on one machine and not on a slower one; the slowest so far takes 10 s. It can only refuse, never accept, and the message says so | A step budget, if a later Bitwuzla has one |
 | A few weak contracts with a short region are refused with "could not prove" and no example of two results, such as `forall i in 0..14: d[i] == d[i + 1]` with `loose d[6..8]` (found in the review of D127) | The search for two results tries a `forall` at 0 to 4 only. Try it at all places of a short region |
 | A chain of plain `def`s that each multiply the wide number before by itself can still take over 40 s to check: the numbers double in length (found in the review of D130) | Nobody needs such lengths yet. If so, limit the length of a wide number, not only the pieces of a line |
 | Whether agents write shorter and better contracts with parameters in `def` is assumed, not measured (D130) | Look at it in the next test with fresh agents |
@@ -55,7 +55,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A contract that fixes a position through new values, such as `forall i in r + 1..len + 1: a[i] > v`, is not shown to allow one result, although the same rule with `old a[i]` is (D44) | Accepted for now: the error says so |
 | No recursion (D36), no local arrays or arguments on the stack (D37) | Not planned for v0.1: pass scratch space as a region |
 | A right but hard block takes 5 to 12 s to check, and a wrong one up to 14 s in what we measured, before D79 and D80 up to 40 s (D52, D57, D77) | 6. The three real routines take under 1 s |
-| `build` depends on the time Bitwuzla takes, because it has no step budget (D49) | Accepted: it can only refuse |
 | Each way into a loop is followed on its own, so work grows with the number of paths (D19) | 6, if real routines hit the limit |
 | A register known on only one possible path counts as junk (D20) | Accepted: set the register first |
 | A pointer kept from before `free` leads to the new owner's memory once the same block is handed out again, and the `live` line is true there (D91). Only `give` lines about contents can notice | Accepted for now: owned pieces (D87 c) when real code needs them |
@@ -143,6 +142,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Contracts could not describe checksums, running totals, bit operations or numbers over 64 bits | D53. Tests: `real_routines_are_proven`, `both_readings_agree`, `sequences_describe_loops` |
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
+| On a busy machine `tenon build` refused a correct program, because Bitwuzla had 30 s by the clock, and named the wrong reason (D49) | D135. Test: `a_solver_that_has_to_wait_is_not_given_up` |
 | Code could not be called from C | `build` (D49). Tests: `c_calls_proven_code`, `what_c_can_call` |
 | A region of 2^64 - 1 bytes counted as possible, so an end index beside `MAX` was refused (D45) | D50. Tests: `regions_have_a_real_size`, `calls_keep_the_limit` |
 | A `forall` up to `MAX` was refused with `E-INTERNAL` (D47) | D50. Test: `long_ranges_are_skipped_not_undefined` |

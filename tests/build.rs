@@ -17,6 +17,14 @@ impl Dir {
         std::fs::write(self.0.join(n), text).unwrap();
         self.0.join(n)
     }
+    /// A program in place of Bitwuzla, which gets the question as its input.
+    fn second(&self, version: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let n = format!("fake{}", std::fs::read_dir(&self.0).unwrap().count());
+        let p = self.put(&n, &format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo {version}; exit; fi\n{script}\n"));
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
 }
 impl Drop for Dir {
     fn drop(&mut self) {
@@ -129,25 +137,82 @@ fn nothing_is_written_without_proof() {
 /// A second solver that is absent, another version, silent, or of another opinion gives no proof.
 #[test]
 fn both_solvers_must_agree() {
-    use std::os::unix::fs::PermissionsExt;
     let d = Dir::new("second");
     let out = d.0.join("x");
     let copy = Path::new(ROOT).join("samples/copy.tn");
-    let fake = |version: &str, answer: &str| {
-        let p = d.put("fake", &format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo {version}; exit; fi\ncat >/dev/null\n{answer}\n"));
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        build(&copy, &out, Some(&p))
-    };
+    let fake = |version: &str, answer: &str| build(&copy, &out, Some(&d.second(version, &format!("cat >/dev/null\n{answer}"))));
     let missing = build(&copy, &out, Some(&d.0.join("missing")));
     assert_eq!(missing.status.code(), Some(2), "{}", text(&missing.stdout));
     assert_eq!(fake("0.11.0", "echo unsat").status.code(), Some(2));
-    for answer in ["echo sat", "echo unknown", "true", "exit 1", "echo unsat; echo sat"] {
+    for (answer, why) in [
+        ("echo sat", "the solvers do not agree: Z3 says unsat, Bitwuzla says sat"),
+        ("echo unknown", "Z3 says unsat, but Bitwuzla gave no clear answer: it said `unknown`"),
+        ("true", "it said ``"),
+        ("exit 1", "it said ``"),
+        ("echo unsat; echo sat", "it said `unsat sat`"),
+        ("echo unsat; echo", "it said `unsat `"),
+    ] {
         let o = fake("0.11.1", answer);
         assert_eq!(o.status.code(), Some(1), "{answer}: {}", text(&o.stdout));
         let j = text(&o.stdout);
-        assert!(j.contains("E-UNKNOWN") && j.contains("the solvers do not agree") && !j.contains(r#""level":"L2""#), "{answer}: {j}");
+        assert!(j.contains("E-UNKNOWN") && j.contains(why) && !j.contains(r#""level":"L2""#), "{answer}: {j}");
     }
     assert!(!d.0.join("x.s").exists() && !d.0.join("x.h").exists());
+
+    // The reason is named wherever an answer is missing. This one has none for questions about 0x4d2 and some kind of answer.
+    let real = std::env::var("TENON_BITWUZLA").unwrap_or(format!("{ROOT}/tools/bitwuzla"));
+    let gone = d.second("0.11.1", "");
+    std::fs::write(&gone, "#!/bin/sh\necho 0.11.1\nrm \"$0\"\n").unwrap();
+    for (fake, why) in [(gone, "Bitwuzla gave no answer: "), (d.second("0.11.1", &format!("'{real}' \"$@\"; echo more")), "sat more`")] {
+        let j = text(&build(&copy, &out, Some(&fake)).stdout);
+        assert!(j.contains("E-UNKNOWN") && j.contains(why) && !j.contains(r#""level":"L2""#), "{why}: {j}");
+    }
+    let deaf = |to: &str| d.second("0.11.1", &format!("q=$(cat); case $q in {to}) echo unknown;; *) echo \"$q\" | '{real}' \"$@\";; esac"));
+    let one = |need: &str| d.put("one.tn", &format!("block one\n  in rdi = a: u64\n  out rax = r: u64\n  clobber none\n  stack 0\n{need}  give r >= 1234\n  loose r\n{{\n  mov eax, 2000\n  ret\n}}\n"));
+    for (need, to, why) in [
+        ("", "nothing", None),
+        ("", "*4d2*", Some("could not decide whether `loose r` is needed: Z3 says sat, but Bitwuzla gave no clear answer")),
+        ("  need a > 77\n", "*4d2*4d2*4d2*", None),
+        ("  need a > 77\n", "*4d*", Some("could not find an input that satisfies every `need` line: Z3 says sat, but Bitwuzla gave no clear answer")),
+    ] {
+        let o = build(&one(need), &out, Some(&deaf(to)));
+        let j = text(&o.stdout);
+        // `loose` needs an approval, so this is never built. Nothing else may be wrong.
+        assert_eq!(j.matches(r#""code":""#).count(), 1 + why.is_some() as usize, "{to}: {j}");
+        assert!(why.is_none_or(|w| j.contains(w) && j.contains("E-UNKNOWN")), "{to}: {j}");
+    }
+}
+
+/// What else the machine does decides nothing: a solver is given up by the processor time that it used, not by the clock.
+#[test]
+fn a_solver_that_has_to_wait_is_not_given_up() {
+    use std::time::{Duration, Instant};
+    use tenon::solve::Proc;
+    let ms = Duration::from_millis;
+    let ask = |script: &str, work, hang| {
+        let mut p = Proc::start("/bin/sh", &["-c", script]).unwrap();
+        p.close();
+        let t = Instant::now();
+        (p.lines(&None, work, hang), t.elapsed())
+    };
+    // It waits longer than it may work, and gets its answer.
+    assert_eq!(ask("sleep 1; echo unsat", ms(300), ms(20_000)).0, Ok(vec!["unsat".to_string()]));
+    // So does one that works for longer than it may be idle.
+    let count = "i=0; while [ $i -lt 2500000 ]; do i=$((i+1)); done; echo sat";
+    assert_eq!(ask(count, ms(60_000), ms(700)).0, Ok(vec!["sat".to_string()]));
+    let (busy, t) = ask("while :; do :; done", ms(1000), ms(20_000));
+    assert_eq!(busy, Err("no answer after 1 s of processor time".into()));
+    assert!(t >= ms(1000), "{t:?}");
+    assert_eq!(ask("exec sleep 30", ms(20_000), ms(500)).0, Err("the solver hung".into()));
+    // What it said before is no answer.
+    assert_eq!(ask("echo unsat; exec sleep 30", ms(20_000), ms(500)).0, Err("the solver hung".into()));
+
+    // Bitwuzla's own limits in seconds go by the clock. This one is on a machine so busy that any such time is over at once.
+    let d = Dir::new("slow");
+    let real = std::env::var("TENON_BITWUZLA").unwrap_or(format!("{ROOT}/tools/bitwuzla"));
+    let slow = d.second("0.11.1", &format!("case \"$*\" in *time*|*-t*|*-T*) cat >/dev/null; echo unknown;; *) exec '{real}' \"$@\";; esac"));
+    let o = build(&Path::new(ROOT).join("samples/copy.tn"), &d.0.join("x"), Some(&slow));
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stdout));
 }
 
 /// With `TENON_CHECK`, a call that breaks what the header asks for is stopped, with the line that it breaks.

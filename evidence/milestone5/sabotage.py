@@ -23,8 +23,8 @@ def programs(*names):
 
 
 BUGS = [
-    ("src/solve.rs", "if got != want {", "if false {", BUILD, "the second solver is asked but not heard"),
-    ("src/solve.rs", "if got != want {", "if got == \"sat\" && want == \"unsat\" {", BUILD, "a second solver without an answer counts as agreement"),
+    ("src/solve.rs", "Ok(got) if got == want => {}", "Ok(_) => {}", BUILD, "the second solver is asked but not heard"),
+    ("src/solve.rs", "Ok(got) if got == want => {}", "Ok(got) if got == want || got != \"sat\" && got != \"unsat\" => {}", BUILD, "a second solver without an answer counts as agreement"),
     ("src/solve.rs", "        pinned(\"Bitwuzla\", &path, 0, BITWUZLA_VERSION)?;\n", "", BUILD, "any version of the second solver will do"),
     ("src/solve.rs", "|| var(64)), (i % 8) as u8),", "|| var(64)), 0),", TERMS, "bytes of a word are mixed up"),
     ("src/solve.rs", "word.entry(i / 8)", "word.entry(0)", TERMS, "all words of a region are one"),

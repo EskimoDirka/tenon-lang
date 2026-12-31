@@ -212,7 +212,7 @@ Every block gets a level. A level is granted only when every obligation below it
 
 - L0 does not promise that the block ends or gives the right answer.
 - **L0 uses only facts that do not mention memory contents.** If safety depends on a value read from memory, compare it in code. A `need`, `inv` or callee `give` that mentions `REGION[...]` is ignored for L0, all of it: write `need n > 0` and `need d[0] == 0` as two lines, not one with `&&`. An `inv` without `REGION[...]` is itself part of L0.
-- The solver has a fixed step budget, not a time limit. Running out is `E-UNKNOWN`, never a pass.
+- The solver has a fixed step budget, not a time limit. Running out is `E-UNKNOWN`, never a pass. As a backstop, a solver is given up after 120 s of its own processor time for one question; how busy the machine is does not count.
 - `check` uses one solver, Z3. `build` puts every question to a second one too, Bitwuzla, which shares no code with it. If their answers differ, or one has none, the result is `E-UNKNOWN`. The report names those used in `solvers`. An L2 from `check` is good for working; what you ship comes from `build`.
 
 **Contract checks**, run on every block before L2:
