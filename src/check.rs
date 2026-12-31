@@ -326,11 +326,12 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
     let flow = flow_of(b, all);
     let ran = flow.as_ref().map_or(vec![], |f| runs(b, f, &inputs.all, true));
     let mut seen = broken(&inputs.all, &ran);
-    // Where a line of a loop is false, the results of the same run may be wrong too.
+    // Where a line of a loop is false, the results of the same run may be wrong too. That it also leaves a region then
+    // says no more than the line does.
     if let Ok(f) = &flow {
         let past: Vec<Input> = seen.iter().filter(|x| ["E-INV", "E-DEC"].contains(&x.1.code)).map(|x| x.0.clone()).collect();
         let on = runs(b, f, &past, false);
-        for x in broken(&past, &on) {
+        for x in broken(&past, &on).into_iter().filter(|x| x.1.code == "E-GIVE") {
             if !seen.iter().any(|y| (y.1.code, y.1.line, &y.1.place) == (x.1.code, x.1.line, &x.1.place)) {
                 seen.push(x);
             }

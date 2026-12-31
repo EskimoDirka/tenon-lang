@@ -443,6 +443,25 @@ fn steps_back_miss_no_case() {
     }
 }
 
+/// A claim that begins one step after a known element and goes on past the steps that are followed: by induction.
+#[test]
+fn a_known_element_does_not_end_the_search() {
+    let proven = |step: &str, give: &str| {
+        let head = |more: &str| format!("  in rdi = b: &[u8; n]\n  in rsi = n: u64\n  out rax = r: u64\n  clobber {more}\n  need n >= 40\n  need forall k in 0..n: b[k] == 32\n  seq x[0] = 2, x[k + 1] = if b[k] == 32 then {step} else 3, k < n\n");
+        // Whether the called block keeps its promise is not the question here.
+        let known = format!("block known\n{}  give r == x[20] && r == 2\n{{\n  mov eax, 2\n  ret\n}}\n", head("none\n  stack 0"));
+        let c = check(&format!("{known}\nblock t\n{}  give r == 2\n  give {give}\n{{\n  call known\n  ret\n}}\n", head("none\n  stack 8")));
+        assert!(!codes(&c).iter().any(|c| ["E-PARSE", "E-CANON", "C-UNDEF"].contains(c)), "{}", c.json);
+        c.reports.iter().find(|r| r.id == "t").unwrap().problems.is_empty()
+    };
+    for (step, give) in [("x[k] & 3", "forall i in 22..41: x[i] <= 2"), ("x[k]", "forall i in 22..41: x[i] == 2"), ("x[k] & 3", "forall i in 22..n: x[i] <= 2")] {
+        assert!(proven(step, give), "{step}: {give}");
+    }
+    for (step, give) in [("x[k] & 3", "forall i in 22..41: x[i] < 2"), ("if k == 38 then 3 else x[k]", "forall i in 22..41: x[i] <= 2")] {
+        assert!(!proven(step, give), "{step}: {give}");
+    }
+}
+
 /// One wrong instruction makes several lines false, and a run shows all of them, with the wrong result.
 #[test]
 fn a_run_shows_every_false_line() {

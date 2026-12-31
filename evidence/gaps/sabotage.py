@@ -34,6 +34,7 @@ SECOND = ["--test", "build", "--", "solver"]
 NATIVE = ["--test", "native"]
 DEFS = ["--test", "names"]
 OWN = ["--test", "elements", "--", "own_earlier", "false_line"]
+KNOWN = ["--test", "elements", "--", "known_element"]
 BACK = ["--test", "elements", "--", "no_case", "own_earlier"]
 SUMS = ["--test", "language", "--", "both_read", "long_sums"]
 # Scripts, not Rust tests.
@@ -228,6 +229,7 @@ BUGS = [
     ("src/solve.rs", "for c in [*c, not(*c)] {", "for c in [not(*c)] {", BACK, "steps: only the other case is looked at"),
     ("src/solve.rs", "if self.sat(&ask, &[]) == Verdict::Proved {\n                memo.insert(v, b64(k));", "if self.sat(&ask, &[]) != Verdict::out_of_steps() {\n                memo.insert(v, b64(k));", BACK, "steps: a place is taken for the one tried"),
     ("src/solve.rs", "says.retain(|(_, yes)| now.next() == Some(*yes as u64));", "says.retain(|_| now.next().is_some());\n                    break;", BACK, "steps: a comparison is taken as in the one case tried"),
+    ("src/solve.rs", "if follows(goal) && self.prove_onwards(facts, goal, cands) || self", "if self", KNOWN, "steps: a known element ends the search"),
     ("src/solve.rs", "let each = (0..n).map(|k| self.prove_back", "let each = (1..n).map(|k| self.prove_back", BACK, "steps: the first element is left out"),
     ("src/solve.rs", "let each = (0..n).map(|k| self.prove_back", "let each = (0..n - 1).map(|k| self.prove_back", BACK, "steps: the last element is left out"),
     ("src/solve.rs", "self.closed = true;\n", "self.closed = true;\n        let goal = &Formula { m: bool(true), ..goal.clone() };\n", BACK, "steps: nothing is asked about elements as numbers"),

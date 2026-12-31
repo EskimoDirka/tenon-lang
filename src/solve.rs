@@ -663,13 +663,12 @@ impl Solver {
             if self.prove_closed(facts, goal, cands) {
                 return Verdict::Proved;
             }
-            match back {
-                // It was a matter of these steps, so the other ways seldom help and would use up their budgets.
-                Verdict::Refuted(_) => {
-                    let short = self.within(SHORT, facts, goal, cands, Use::All);
-                    return if short { Verdict::Proved } else { self.prove_at(facts, l0, goal, cands, show, Use::Once) };
+            // It was a matter of these steps, so the other ways seldom help and would use up their budgets.
+            if matches!(back, Verdict::Refuted(_)) {
+                if follows(goal) && self.prove_onwards(facts, goal, cands) || self.within(SHORT, facts, goal, cands, Use::All) {
+                    return Verdict::Proved;
                 }
-                _ => {}
+                return self.prove_at(facts, l0, goal, cands, show, Use::Once);
             }
         }
         // A state after a stretch of any length needs induction. All other ways would first use up their budgets,
@@ -1102,7 +1101,8 @@ fn follows(g: &Formula) -> bool {
     matches!(g.vars[..], [v] if any_node(g.m, |n| matches!(n, N::Seq(_, i) if mentions(i, v))))
 }
 
-/// The end of the range in a claim about all `v` in `a..b`: `b` in the condition `v < b`.
+/// The end of the range in a claim about all `v` in `a..b`: `b` in the condition `v < b`. The range is the first condition
+/// of every `forall`, and this takes the first that it finds, so nothing may be put before it: see `prove_back`.
 fn bound(t: T, v: T, condition: bool) -> Option<T> {
     match node(t) {
         N::Ult(a, b) => (condition && a == v && !mentions(b, v)).then_some(b),
