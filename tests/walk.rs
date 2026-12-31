@@ -6,13 +6,14 @@
 //! anything about the runs.
 mod common;
 use common::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tenon::calls::flow_of;
 use tenon::check::in_parallel;
 use tenon::flow::Flow;
 use tenon::interp::{self, Input, Rng, Step, V};
+use tenon::long::written;
 use tenon::model::Flags;
-use tenon::solve::{Solver, Verdict};
+use tenon::solve::{conjuncts, Solver, Verdict};
 use tenon::symex::{self, Entry, State, Val};
 use tenon::syntax::*;
 use tenon::term::*;
@@ -100,7 +101,103 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
         }
         must.extend(all.iter().map(|p| f.f.at(p).m));
     }
-    Some(must.into_iter().map(|t| subst(t, &mut to)).filter(|t| as_bool(*t) != Some(true)).collect())
+    // Definitions of sequences, which come in later, speak of the entry values.
+    let entry: Vec<T> = to.iter().filter(|(t, _)| matches!(node(**t), N::Var(64, _))).map(|(t, v)| eq(*t, *v)).collect();
+    Some(must.into_iter().map(|t| subst(t, &mut to)).filter(|t| as_bool(*t) != Some(true)).chain(entry).collect())
+}
+/// The same facts with each term that one of them calls a number replaced by that number in the others, which saves the
+/// solver from multiplying what is known. The definition says what the elements of a sequence are. If a
+/// number is only known by its remainder, the last answer takes the remainder for it.
+fn settled(mut facts: Vec<T>) -> [Vec<T>; 2] {
+    let mut is: HashMap<T, T> = HashMap::new();
+    let mut defined: HashSet<T> = HashSet::new();
+    let ends = |facts: &[T], is: &HashMap<T, T>| {
+        let mut all: Vec<T> = facts.iter().copied().chain(is.iter().map(|(t, v)| eq(*t, *v))).collect();
+        all.sort();
+        all
+    };
+    let mut without = None;
+    loop {
+        let mut memo = HashMap::new();
+        let put = |f: &T| {
+            let f = subst(*f, &mut is.clone());
+            let mut parts: HashMap<T, T> = nodes(f).into_iter().filter(|t| matches!(node(*t), N::Part(..))).map(|t| (t, written(t, &mut memo))).filter(|p| as_const(p.1).is_some()).collect();
+            conjuncts(subst(f, &mut parts))
+        };
+        facts = facts.iter().flat_map(put).filter(|t| as_bool(*t) != Some(true)).collect();
+        let n = is.len() + defined.len();
+        let mut rests: HashMap<T, Vec<(T, T)>> = HashMap::new();
+        for f in &facts {
+            let N::Eq(a, b) = node(*f) else { continue };
+            let (t, v) = if as_const(b).is_some() { (a, b) } else { (b, a) };
+            if as_const(v).is_none() {
+                continue;
+            }
+            match node(t) {
+                N::Seq(..) | N::Var(..) | N::Sel(..) => {
+                    is.entry(t).or_insert(v);
+                }
+                N::Add(x, y) if as_const(y).is_some() && matches!(node(x), N::Var(..)) => {
+                    is.entry(x).or_insert(sub(v, y));
+                }
+                N::Part(_, m) => rests.entry(m).or_default().push((t, v)),
+                _ => {}
+            }
+        }
+        if is.len() + defined.len() == n {
+            let open: Vec<T> = facts.iter().flat_map(|f| nodes(*f)).filter(|t| matches!(node(*t), N::Seq(_, i) if as_const(i).is_some()) && defined.insert(*t)).collect();
+            facts.extend(open.into_iter().map(unfold));
+        }
+        if is.len() + defined.len() == n {
+            let mut found: Vec<Vec<(T, T)>> = rests.values().filter_map(|parts| fitting(parts)).collect();
+            found.sort();
+            let Some(guess) = found.pop() else {
+                let all = ends(&facts, &is);
+                return [without.unwrap_or(all.clone()), all];
+            };
+            without.get_or_insert(ends(&facts, &is));
+            is.extend(guess);
+        }
+    }
+}
+/// The facts themselves. With long numbers it is too much for the solver to find what the registers held at the last loop
+/// head, so there are more versions, each with more said about them. Numbers that fit one of these fit the facts.
+fn closer(facts: Vec<T>, long: bool) -> Vec<Vec<T>> {
+    if !long {
+        return vec![facts];
+    }
+    let mut places: Vec<T> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Seq(_, i) = node(t) { Some(i) } else { None }).filter(|i| matches!(node(*i), N::Var(..))).collect();
+    places.sort();
+    places.dedup();
+    let mut all = settled(facts.clone()).to_vec();
+    if let [i] = places[..] {
+        all.extend((0..8).flat_map(|k| settled(facts.iter().copied().chain([eq(i, b64(k))]).collect())));
+    }
+    all
+}
+/// Values for the two or three unknowns of a remainder that make its parts these numbers: the numbers themselves, in some order.
+fn fitting(parts: &[(T, T)]) -> Option<Vec<(T, T)>> {
+    let vars: Vec<T> = nodes(parts[0].0).into_iter().filter(|t| matches!(node(*t), N::Var(64, _))).collect();
+    let n = parts.len();
+    if vars.len() != n || n > 3 || nodes(parts[0].0).iter().any(|t| matches!(node(*t), N::Seq(..) | N::Sel(..))) {
+        return None;
+    }
+    (0..n * n * n).map(|k| [k % n, k / n % n, k / n / n]).find_map(|order| {
+        let to: Vec<(T, T)> = vars.iter().zip(order).map(|(x, k)| (*x, parts[k].1)).collect();
+        let put = |t: T| written(subst(t, &mut to.iter().copied().collect()), &mut HashMap::new());
+        parts.iter().all(|(t, v)| put(*t) == *v).then_some(to)
+    })
+}
+fn nodes(t: T) -> Vec<T> {
+    let (mut todo, mut seen) = (vec![t], HashSet::new());
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            todo.extend(kids(node(t)));
+        }
+    }
+    let mut all: Vec<T> = seen.into_iter().collect();
+    all.sort();
+    all
 }
 
 /// Compare one block on these inputs, at up to `most` places of each run. How many states were found.
@@ -153,7 +250,7 @@ fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, s
             let ways = known.entry(at).or_insert_with(|| symex::arrivals(b, flow, &e, at).ok().map(|x| x.0));
             let Some(ways) = ways else { return found };
             // An answer that ran out of steps is no answer.
-            let fits = ways.iter().any(|w| agree(&e, w, &real, i).is_some_and(|m| matches!(sv.sat(&m, &[]), Verdict::Refuted(_))));
+            let fits = ways.iter().any(|w| agree(&e, w, &real, i).is_some_and(|m| closer(m, b.long).iter().any(|m| matches!(sv.sat(m, &[]), Verdict::Refuted(_)))));
             assert!(fits, "no state of the walk fits this run, before line {} on {i:?}\n{}", steps[k].line, print_block(b));
             found += 1;
         }
@@ -178,7 +275,10 @@ fn runs_of_real_programs_stay_within_the_walk() {
         let (small, more) = (interp::small_inputs(b), interp::generated(b, 1, 60));
         let short = |i: &&Input| i.mem.iter().all(|m| m.len() <= 80);
         let inputs: Vec<Input> = small.iter().step_by(small.len() / 6 + 1).chain(more.iter().filter(short).take(6)).cloned().collect();
-        compare(b, &flow, &inputs, 8, &mut Rng(k as u64), &mut Solver::new().unwrap())
+        let mut sv = Solver::new().unwrap();
+        // The numbers of a run are known, so remainders of any count can be worked out.
+        sv.rests = 100;
+        compare(b, &flow, &inputs, 8, &mut Rng(k as u64), &mut sv)
     });
     println!("{} states of {} blocks", found.iter().sum::<usize>(), found.iter().filter(|n| **n > 0).count());
     assert!(found.iter().sum::<usize>() > 2000 && found.iter().filter(|n| **n > 0).count() > 30, "{found:?}");

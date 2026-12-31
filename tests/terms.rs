@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use tenon::contract::Formula;
 use tenon::interp::Rng;
-use tenon::solve::{of_division, of_product, Solver, Verdict, MEND};
+use tenon::solve::{high_zeros, of_division, of_product, of_small, Solver, Verdict, MEND};
 use tenon::symex::Fact;
 use tenon::term::*;
 
@@ -191,9 +191,29 @@ fn facts_about_products_and_quotients_are_true() {
         let (quot, rem) = (a.checked_div(b).unwrap_or(u64::MAX), a.checked_rem(b).unwrap_or(a));
         assert!(holds(of_division(b64(a), b64(b), b64(quot), b64(rem))), "{a} / {b}");
         refused[0] += !holds(of_product(Some(b64(a)), b64(b))) as u32;
+        // With zeros on top of a factor, and what tells that it has some.
+        for k in 0..=b.leading_zeros() as u8 {
+            assert!(holds(of_small(b64(a), b64(b), k, Some(b64(two as u64)), Some(b64((two >> 64) as u64)))), "{a} * {b}, {k}");
+        }
         refused[1] += !holds(of_division(b64(a), b64(b), b64(few()), b64(few()))) as u32;
     }
     assert!(refused.iter().all(|n| *n > 1000), "{refused:?}");
+    let (x, y) = (var(64), var(64));
+    let m = b64(0x0fff_fffc_0fff_ffff);
+    for (t, fact, zeros) in [
+        (and(x, m), bool(true), 4),
+        (zx(64, ext(31, 0, x)), bool(true), 32),
+        (or(x, b64(1)), bool(true), 0),
+        (x, eq(and(x, m), x), 4),
+        (x, eq(and(x, m), y), 0),
+        (x, eq(and(y, m), y), 0),
+        (x, ult(x, b64(16)), 59),
+        (x, ult(b64(16), x), 0),
+        (x, not(ult(b64(4), x)), 61),
+        (x, not(ult(x, b64(4))), 0),
+    ] {
+        assert_eq!(high_zeros(t, &[fact]), zeros, "{:?} {:?}", node(t), node(fact));
+    }
     // And the solver agrees where the numbers are unknown, except for the free ones.
     let mut sv = Solver::new().unwrap();
     let x = var(64);

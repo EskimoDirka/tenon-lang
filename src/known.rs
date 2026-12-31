@@ -123,6 +123,16 @@ impl Text {
             }
             N::Moved(m, k) => (format!("{} from {}", self.go(m).0, self.go(k).0), true),
             N::Fill(v) => (format!("copies of {}", self.go(v).0), true),
+            N::Zero => ("0".into(), false),
+            N::Long(a, b) => match node(b) {
+                N::Zero => self.go(a),
+                _ => (format!("{} + 2^64 * {}", self.sub(a), self.sub(b)), true),
+            },
+            N::Plus(a, b) => self.two(a, "+", b),
+            N::Times(a, b) => self.two(a, "*", b),
+            N::Mod(k, 0, a) => (format!("{} % 2^{k}", self.sub(a)), true),
+            N::Mod(k, c, a) => (format!("{} % (2^{k} - {})", self.sub(a), num(c)), true),
+            N::Part(j, m) => (format!("part{j}({})", self.go(m).0), false),
             N::Sel(m, i) => (format!("{}[{}]", self.sub(m), self.go(i).0), false),
         }
     }

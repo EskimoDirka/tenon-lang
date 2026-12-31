@@ -2,6 +2,7 @@
 //! independent concrete evaluator used to confirm counterexamples.
 //!
 //! TRUSTED: `resolve` and `Cx`.
+use crate::long::*;
 use crate::syntax::*;
 use crate::term::*;
 use crate::Diag;
@@ -120,6 +121,10 @@ impl Rs<'_> {
         use Sort::*;
         Ok(match e {
             Expr::Num(_) | Expr::Max => Int,
+            Expr::Big(n) => match n.len() as u64 {
+                n @ ..=WIDEST => Wide(n),
+                _ => return self.bad(format!("a number of more than {WIDEST} times 64 bits")),
+            },
             Expr::Reg(r) => {
                 if self.place != Place::Inv {
                     return self.bad(format!("register `{}` may only be named in `inv` and `dec`", reg_name(*r)));
@@ -168,29 +173,31 @@ impl Rs<'_> {
                         return self.bad(format!("`old {own}[..]`: a sequence never changes; drop `old`"));
                     }
                     self.want(ix, Int)?;
-                    return Ok(Int);
+                    return Ok(self.element(region));
                 }
                 if self.seqs.contains(&region.as_str()) {
                     if *old {
                         return self.bad(format!("`old {region}[..]`: a sequence never changes; drop `old`"));
                     }
-                } else {
-                    self.region(*old, region)?;
+                    self.want(ix, Int)?;
+                    return Ok(self.element(region));
                 }
+                self.region(*old, region)?;
                 self.want(ix, Int)?;
                 Int
             }
             Expr::Wide { .. } if self.place == Place::Loose => {
                 return self.bad("a `loose` range cannot read memory; name the value with `def` first");
             }
-            Expr::Wide { old, region, lo, hi } => {
-                if self.region(*old, region)? != 8 {
-                    return self.bad(format!("`{region}[{lo}..{hi}]`: only `u64` elements make a wide number"));
+            Expr::Wide { old, region, at, n } => {
+                let size = self.region(*old, region)? as u64;
+                self.want(at, Int)?;
+                let bytes = n.saturating_mul(size);
+                if bytes % 8 != 0 || !(2..=WIDEST).contains(&(bytes / 8)) {
+                    let most = 8 * WIDEST;
+                    return self.bad(format!("`{}` has {bytes} bytes; a wide number has 16 to {most}, in steps of 8", print_expr(e)));
                 }
-                if !(2..=WIDEST).contains(&hi.saturating_sub(*lo)) {
-                    return self.bad(format!("`{region}[{lo}..{hi}]`: a wide number has 2 to {WIDEST} elements"));
-                }
-                Wide(hi - lo)
+                Wide(bytes / 8)
             }
             Expr::If(c, a, b) => {
                 self.want(c, Bool)?;
@@ -232,6 +239,30 @@ impl Rs<'_> {
                 }
                 Bool
             }
+            Expr::Bin(BinOp::BitAnd, a, c) if length(self.b, a).max(length(self.b, c)) > 1 => {
+                let mut n = WIDEST;
+                for x in [a, c] {
+                    n = n.min(match self.go(x, false)? {
+                        Wide(k) => k,
+                        Int => 1,
+                        Bool => return self.not(x, Int),
+                    });
+                }
+                if n > 1 { Wide(n) } else { Int }
+            }
+            Expr::Bin(o @ (BinOp::Div | BinOp::Rem), a, c) if length(self.b, a).max(length(self.b, c)) > 1 => {
+                if self.go(a, false)? == Bool {
+                    return self.not(a, Int);
+                }
+                let by = if *o == BinOp::Rem { divisor_of(self.b, c) } else { None };
+                let Some((k, _)) = by else {
+                    return self.bad(format!("`{}`: a wide number takes only `%`, by a written-out number from 2^64 on that is a power of two or just below one, such as 2^130 - 5", print_expr(e)));
+                };
+                match parts_for(k) as u64 {
+                    1 => Int,
+                    n => Wide(n),
+                }
+            }
             Expr::Bin(o, a, c) => {
                 let (arg, res) = match o {
                     BinOp::Or | BinOp::And => (Bool, Bool),
@@ -267,6 +298,12 @@ impl Rs<'_> {
                 res
             }
         })
+    }
+    fn element(&self, seq: &str) -> Sort {
+        match self.b.seqs.iter().find(|q| q.name == *seq).map_or(1, |q| q.size) {
+            1 => Sort::Int,
+            n => Sort::Wide(n),
+        }
     }
     /// May this line read this region? Returns the size of its elements.
     fn region(&self, old: bool, region: &str) -> Result<u8, Diag> {
@@ -393,14 +430,18 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
     lines(&mut rs, Place::Need, b.need.iter().collect(), Sort::Bool)?;
     for q in &b.seqs {
         (rs.place, rs.line) = (Place::Seq, q.line);
-        rs.want(&q.first, Sort::Int)?;
+        if q.size > WIDEST {
+            return bad(q.line, format!("the elements of `{}` have {} times 64 bits; {WIDEST} is the most", q.name, q.size));
+        }
+        let number = |rs: &mut Rs, e| if rs.go(e, false)? == Sort::Bool { rs.not(e, Sort::Int) } else { Ok(()) };
+        number(&mut rs, &q.first)?;
         rs.want(&q.end, Sort::Int)?;
         if taken(b, &q.var) {
             return bad(q.line, format!("`{}` is already a name", q.var));
         }
         rs.bound.push(q.var.clone());
         rs.own = Some(&q.name);
-        rs.want(&q.step, Sort::Int)?;
+        number(&mut rs, &q.step)?;
         rs.own = None;
         rs.bound.pop();
         rs.seqs.push(&q.name);
@@ -460,9 +501,9 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
 fn names_in(e: &Expr, n: &str) -> bool {
     match e {
         Expr::Name(x) => x == n,
-        Expr::Num(_) | Expr::Max | Expr::Reg(_) | Expr::Wide { .. } => false,
+        Expr::Num(_) | Expr::Big(_) | Expr::Max | Expr::Reg(_) => false,
         Expr::If(x, y, z) => [x, y, z].iter().any(|x| names_in(x, n)),
-        Expr::Elem { ix: x, .. } | Expr::Not(x) | Expr::Call { is: x, .. } => names_in(x, n),
+        Expr::Elem { ix: x, .. } | Expr::Wide { at: x, .. } | Expr::Not(x) | Expr::Call { is: x, .. } => names_in(x, n),
         Expr::Bin(_, x, y) | Expr::Implies(x, y) => names_in(x, n) || names_in(y, n),
         Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().any(|x| names_in(x, n)),
     }
@@ -470,12 +511,11 @@ fn names_in(e: &Expr, n: &str) -> bool {
 /// The regions that a line reads. In a `live` line, no `def` hides one.
 pub fn regions_read(e: &Expr, out: &mut Vec<String>) {
     match e {
-        Expr::Elem { region, ix, .. } => {
+        Expr::Elem { region, ix, .. } | Expr::Wide { region, at: ix, .. } => {
             out.push(region.clone());
             regions_read(ix, out)
         }
-        Expr::Wide { region, .. } => out.push(region.clone()),
-        Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) => {}
+        Expr::Num(_) | Expr::Big(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) => {}
         Expr::If(x, y, z) => [x, y, z].iter().for_each(|x| regions_read(x, out)),
         Expr::Not(x) | Expr::Call { is: x, .. } => regions_read(x, out),
         Expr::Bin(_, x, y) | Expr::Implies(x, y) => [x, y].iter().for_each(|x| regions_read(x, out)),
@@ -488,7 +528,7 @@ pub fn reads_region(b: &Block, e: &Expr) -> bool {
     match e {
         Expr::Elem { .. } | Expr::Wide { .. } => true,
         Expr::If(c, a, d) => [c, a, d].iter().any(|x| reads_region(b, x)),
-        Expr::Num(_) | Expr::Max | Expr::Reg(_) => false,
+        Expr::Num(_) | Expr::Big(_) | Expr::Max | Expr::Reg(_) => false,
         Expr::Name(n) => b.defs.iter().any(|d| d.0 == *n && reads_region(b, &d.1.e)),
         Expr::Not(a) | Expr::Call { is: a, .. } => reads_region(b, a),
         Expr::Bin(_, a, c) | Expr::Implies(a, c) => reads_region(b, a) || reads_region(b, c),
@@ -504,9 +544,9 @@ pub fn regs_in(e: &Expr, out: &mut Vec<Reg>) {
                 out.push(*r)
             }
         }
-        Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Wide { .. } => {}
+        Expr::Num(_) | Expr::Big(_) | Expr::Max | Expr::Name(_) => {}
         Expr::If(c, a, b) => [c, a, b].iter().for_each(|x| regs_in(x, out)),
-        Expr::Elem { ix: a, .. } | Expr::Not(a) | Expr::Call { is: a, .. } => regs_in(a, out),
+        Expr::Elem { ix: a, .. } | Expr::Wide { at: a, .. } | Expr::Not(a) | Expr::Call { is: a, .. } => regs_in(a, out),
         Expr::Bin(_, a, b) | Expr::Implies(a, b) => {
             regs_in(a, out);
             regs_in(b, out)
@@ -586,6 +626,9 @@ enum Value {
 }
 use Value::*;
 impl Value {
+    fn of(mut parts: Vec<T>) -> Value {
+        if parts.len() == 1 { One(parts.remove(0)) } else { Wide(parts) }
+    }
     fn one(self) -> T {
         match self {
             One(t) => t,
@@ -608,57 +651,6 @@ impl Value {
         }
     }
 }
-/// a < b, for numbers of equal length: the borrow of a - b, as `sbb` finds it.
-fn below(a: &[T], b: &[T]) -> T {
-    a.iter().zip(b).fold(bool(false), |low, (x, y)| disj(ult(*x, *y), conj(low, eq(*x, *y))))
-}
-/// a * b, as long as both together, so nothing is lost. One row for each element of b, as on paper.
-fn wide_mul(a: &[T], b: &[T]) -> Vec<T> {
-    let mut sum = vec![b64(0); a.len() + b.len()];
-    for (k, y) in b.iter().enumerate() {
-        let mut row = vec![];
-        let mut carry = b64(0);
-        for x in a {
-            let two = wide_add(&[mul(*x, *y), mul_high(*x, *y)], &[carry, b64(0)]);
-            row.push(two[0]);
-            carry = two[1];
-        }
-        row.push(carry);
-        // The rows so far stay below what this one can add to.
-        let part = wide_add(&sum[k..k + row.len()], &row);
-        sum[k..k + row.len()].copy_from_slice(&part[..row.len()]);
-    }
-    sum
-}
-/// Did the sum r of a, b and perhaps 1 pass 2^64? Its top bit tells: both numbers have theirs
-/// set, or one has and it is gone in r. Solvers handle this better than comparisons.
-fn carry_out(a: T, b: T, r: T) -> T {
-    let top = or(and(a, b), and(or(a, b), xor(r, b64(u64::MAX))));
-    eq(ext(63, 63, top), bv(1, 1))
-}
-/// a + b, one element longer than both, so nothing is lost.
-fn wide_add(a: &[T], b: &[T]) -> Vec<T> {
-    let mut carry = bool(false);
-    let mut out = vec![];
-    for (x, y) in a.iter().zip(b) {
-        let r = add(add(*x, *y), ite(carry, b64(1), b64(0)));
-        carry = if as_bool(carry) == Some(false) { ult(r, *x) } else { carry_out(*x, *y, r) };
-        out.push(r);
-    }
-    out.push(ite(carry, b64(1), b64(0)));
-    out
-}
-/// a - b, for a >= b.
-fn wide_sub(a: &[T], b: &[T]) -> Vec<T> {
-    let mut borrow = bool(false);
-    let mut out = vec![];
-    for (x, y) in a.iter().zip(b) {
-        out.push(sub(sub(*x, *y), ite(borrow, b64(1), b64(0))));
-        borrow = disj(ult(*x, *y), conj(borrow, eq(*x, *y)));
-    }
-    out
-}
-
 /// Byte offset of element `i`.
 pub fn elem_off(i: T, elem: u8) -> T {
     shl(i, elem.trailing_zeros() as u8)
@@ -710,15 +702,17 @@ impl Cx<'_> {
     }
     /// The definition of a sequence, and when it makes sense. The step must do so for every
     /// index below the end and whatever the elements before may be.
-    pub fn sequence(&self, q: &Seq) -> (SeqDef, Vec<Formula>) {
+    pub fn sequence(&self, q: &Seq) -> (Vec<SeqDef>, Vec<Formula>) {
         let index = seq_index();
         let mut s = St { in_def: true, ..St::default() };
-        let (first, end) = (self.val(&q.first, &mut s), self.val(&q.end, &mut s));
+        let size = q.size as usize;
+        let (first, end) = (self.value(&q.first, &mut s).limbs(size), self.val(&q.end, &mut s));
         s.guard.push(ult(index, end));
         s.bound.push((q.var.clone(), index));
         s.own = Some((q.name.clone(), index));
-        let step = self.val(&q.step, &mut s);
-        (SeqDef { first, step, end }, s.defined)
+        let step = self.value(&q.step, &mut s).limbs(size);
+        let parts = first.into_iter().zip(step).enumerate();
+        (parts.map(|(j, (first, step))| SeqDef { first, step, end, limb: j as u8 }).collect(), s.defined)
     }
 
     fn need(&self, s: &mut St, c: T) {
@@ -774,6 +768,7 @@ impl Cx<'_> {
     fn value(&self, e: &Expr, s: &mut St) -> Value {
         One(match e {
             Expr::Num(n) => b64(*n),
+            Expr::Big(n) => return Wide(n.iter().map(|x| b64(*x)).collect()),
             Expr::Max => b64(u64::MAX),
             Expr::Reg(r) => (self.reg)(*r),
             Expr::Name(n) => {
@@ -794,21 +789,30 @@ impl Cx<'_> {
                 let i = self.val(ix, s);
                 if let Some((_, last)) = s.own.clone().filter(|o| o.0 == *region) {
                     self.need(s, ule(i, last));
-                    return One(own(i));
+                    let size = self.b.seqs.iter().find(|q| q.name == *region).map_or(1, |q| q.size);
+                    return Value::of((0..size).map(|j| own(j as u8, i)).collect());
                 }
                 if let Some(q) = self.b.seqs.iter().find(|q| q.name == *region) {
                     // Whether the definition itself makes sense is checked with the contract.
                     let d = self.sequence(q).0;
                     s.idx.push(i);
-                    self.need(s, ule(i, d.end));
-                    return One(seq(d, i));
+                    self.need(s, ule(i, d[0].end));
+                    return Value::of(seq(&d, i));
                 }
                 let k = self.regions.iter().position(|r| r.name == *region).unwrap();
                 self.elem(*old, k, i, s)
             }
-            Expr::Wide { old, region, lo, hi } => {
+            Expr::Wide { old, region, at, n } => {
+                let at = self.val(at, s);
                 let k = self.regions.iter().position(|r| r.name == *region).unwrap();
-                return Wide((*lo..*hi).map(|i| self.elem(*old, k, b64(i), s)).collect());
+                let size = self.regions[k].elem as u64;
+                if as_const(at).is_none() {
+                    self.need(s, ule(at, add(at, b64(*n - 1))));
+                }
+                let all: Vec<T> = (0..*n).map(|i| self.elem(*old, k, add(at, b64(i)), s)).collect();
+                // Elements of fewer bits lie side by side in each part of the number.
+                let side = |v: &[T]| v.iter().map(|x| ext(8 * size as u8 - 1, 0, *x)).reduce(|low, x| cat(x, low)).unwrap();
+                return Wide(all.chunks(8 / size as usize).map(side).collect());
             }
             Expr::If(c, a, b) => {
                 let c = self.val(c, s);
@@ -831,9 +835,14 @@ impl Cx<'_> {
             Expr::Not(a) => not(self.val(a, s)),
             Expr::Call { is, .. } => return self.value(is, s),
             Expr::Implies(..) | Expr::Forall { .. } => self.top(e, s),
+            Expr::Bin(BinOp::Rem, a, c) if length(self.b, c) > 1 => {
+                let (k, c) = divisor_of(self.b, c).expect("`resolve` has looked at it");
+                let m = modulo(k, c, self.number(a, s));
+                return Value::of((0..parts_for(k)).map(|j| part(j as u8, m)).collect());
+            }
             Expr::Bin(o, a, c) => {
                 let a = match self.value(a, s) {
-                    One(a) if !is_wide(self.b, c) => a,
+                    One(a) if length(self.b, c) == 1 => a,
                     a => {
                         let c = self.value(c, s);
                         return self.wide(*o, a, c, s);
@@ -886,8 +895,29 @@ impl Cx<'_> {
             }
         })
     }
-    /// Sums, differences, products and comparisons with a wide number on at least one side.
+    /// The number before `%`, with its sums and products as they are written, for the rules in `modulo`.
+    fn number(&self, e: &Expr, s: &mut St) -> T {
+        match e {
+            Expr::Bin(o @ (BinOp::Add | BinOp::Mul), a, c) if length(self.b, e) > 1 => {
+                let (a, c) = (self.number(a, s), self.number(c, s));
+                if *o == BinOp::Add { plus(a, c) } else { times(a, c) }
+            }
+            Expr::Call { is, .. } => self.number(is, s),
+            Expr::Name(n) if length(self.b, e) > 1 => {
+                let d = self.b.defs.iter().find(|d| d.0 == *n).unwrap();
+                let was = std::mem::replace(&mut s.in_def, true);
+                let t = self.number(&d.1.e, s);
+                s.in_def = was;
+                t
+            }
+            _ => long(&self.value(e, s).limbs(1)),
+        }
+    }
+    /// Everything else with a wide number on at least one side.
     fn wide(&self, o: BinOp, a: Value, c: Value, s: &mut St) -> Value {
+        if o == BinOp::BitAnd {
+            return Value::of(a.limbs(1).into_iter().zip(c.limbs(1)).map(|(x, y)| and(x, y)).collect());
+        }
         if o == BinOp::Mul {
             return Wide(wide_mul(&a.limbs(1), &c.limbs(1)));
         }
@@ -909,14 +939,40 @@ impl Cx<'_> {
         })
     }
 }
-/// Is this number longer than 64 bits? The line has passed `resolve`.
-fn is_wide(b: &Block, e: &Expr) -> bool {
+/// How many times 64 bits this number has, if the line passes `resolve`. Truth has 1, too.
+pub fn length(b: &Block, e: &Expr) -> u64 {
     match e {
-        Expr::Wide { .. } => true,
-        Expr::Name(n) => b.defs.iter().any(|d| d.0 == *n && is_wide(b, &d.1.e)),
-        Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, x, y) | Expr::If(_, x, y) => is_wide(b, x) || is_wide(b, y),
-        Expr::Call { is, .. } => is_wide(b, is),
-        _ => false,
+        _ if !b.long => 1,
+        Expr::Big(n) => n.len() as u64,
+        Expr::Wide { region, n, .. } => match b.ins.iter().find(|x| x.name == *region).map(|x| &x.ty) {
+            Some(Ty::Region { elem, .. }) => (n.saturating_mul(*elem as u64) / 8).max(1),
+            _ => 1,
+        },
+        Expr::Elem { region, .. } => b.seqs.iter().find(|q| q.name == *region).map_or(1, |q| q.size),
+        Expr::Name(n) => b.defs.iter().find(|d| d.0 == *n).map_or(1, |d| length(b, &d.1.e)),
+        Expr::Call { is, .. } => length(b, is),
+        Expr::If(_, x, y) => length(b, x).max(length(b, y)),
+        Expr::Bin(BinOp::Rem, _, y) => divisor_of(b, y).map_or(1, |d| parts_for(d.0) as u64),
+        Expr::Bin(o @ (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::BitAnd), x, y) => {
+            let (x, y) = (length(b, x), length(b, y));
+            match o {
+                BinOp::BitAnd => x.min(y),
+                _ if x.max(y) == 1 => 1,
+                BinOp::Add => x.max(y).saturating_add(1),
+                BinOp::Mul => x.saturating_add(y),
+                _ => x.max(y),
+            }
+        }
+        _ => 1,
+    }
+}
+/// The number after `%`, if it is one that `%` takes for wide numbers.
+fn divisor_of(b: &Block, e: &Expr) -> Option<(u16, u64)> {
+    match e {
+        Expr::Big(n) => modulus(n),
+        Expr::Name(n) => b.defs.iter().find(|d| d.0 == *n).and_then(|d| divisor_of(b, &d.1.e)),
+        Expr::Call { is, .. } => divisor_of(b, is),
+        _ => None,
     }
 }
 
@@ -935,7 +991,7 @@ pub struct World<'a> {
 /// Elements of sequences found so far. They depend on the input alone, so one input can share them.
 #[derive(Default)]
 pub struct Seqs {
-    /// The first ones without a gap, and others.
+    /// The first ones without a gap, and others. A long number has several places, side by side.
     known: RefCell<HashMap<String, (Vec<u64>, HashMap<u64, u64>)>>,
     /// The steps in work: the sequence, the element, and an earlier one that it needs and that is not known.
     now: RefCell<Vec<(String, u64, Option<u64>)>>,
@@ -953,6 +1009,12 @@ use NoValue::*;
 const LONGEST: u64 = 1 << 20;
 const FIRST: u64 = 1 << 12;
 
+/// The first `n` groups of 8 bytes, with zeros where there are none.
+fn words(v: &[u8], n: u64) -> Vec<u64> {
+    let byte = |k: u64| v.get(k as usize).copied().unwrap_or(0) as u64;
+    (0..n).map(|j| (0..8).fold(0, |x, k| x | byte(8 * j + k) << (8 * k))).collect()
+}
+
 impl World<'_> {
     pub fn truth(&self, e: &Expr) -> Result<bool, NoValue> {
         self.ev(e, &mut vec![], false).map(|v| v != 0)
@@ -964,13 +1026,21 @@ impl World<'_> {
     pub fn int(&self, e: &Expr) -> Result<u64, NoValue> {
         self.ev(e, &mut vec![], false)
     }
-    /// Element `i` of a sequence, worked out from the elements that it needs: a step says which one is missing, and is
+    /// All bytes of element `i` of a sequence.
+    fn long_element(&self, q: &Seq, i: u64) -> Result<Vec<u8>, NoValue> {
+        let parts = (0..q.size).map(|j| self.seq(q, i, j)).collect::<Result<Vec<u64>, _>>()?;
+        Ok(parts.iter().flat_map(|x| x.to_le_bytes()).collect())
+    }
+    /// 64 bits, the ones from `64 * part` on, of element `i` of a sequence, worked out from the elements that it needs: a step says which one is missing, and is
     /// tried again once that one is known. The next few are worked out in order, which is what most steps need.
-    fn seq(&self, q: &Seq, i: u64) -> Result<u64, NoValue> {
+    fn seq(&self, q: &Seq, i: u64, part: u64) -> Result<u64, NoValue> {
         const NEXT: u64 = 1024;
         // Only elements up to the end are ever stored.
-        let known = |i: u64| self.seqs.known.borrow().get(&q.name).and_then(|(first, far)| first.get(i as usize).or(far.get(&i)).copied());
-        if let Some(v) = known(i) {
+        let known = |i: u64, part: u64| {
+            let at = i.checked_mul(q.size)? + part;
+            self.seqs.known.borrow().get(&q.name).and_then(|(first, far)| first.get(at as usize).or(far.get(&at)).copied())
+        };
+        if let Some(v) = known(i, part) {
             return Ok(v);
         }
         if i > self.ev(&q.end, &mut vec![], true)? {
@@ -981,11 +1051,11 @@ impl World<'_> {
             x.2 = x.2.or((i < x.1).then_some(i));
             return Err(Undefined);
         }
-        let n = self.seqs.known.borrow().get(&q.name).map_or(0, |v| v.0.len()) as u64;
+        let n = self.seqs.known.borrow().get(&q.name).map_or(0, |v| v.0.len()) as u64 / q.size;
         let mut todo: Vec<u64> = if i < n + NEXT { (n..=i).rev().collect() } else { vec![i] };
         let mut tries = 0;
         while let Some(&k) = todo.last() {
-            if known(k).is_some() {
+            if known(k, 0).is_some() {
                 todo.pop();
                 continue;
             }
@@ -994,9 +1064,10 @@ impl World<'_> {
                 return Err(TooLong);
             }
             self.seqs.now.borrow_mut().push((q.name.clone(), k, None));
-            let v = match k {
-                0 => self.ev(&q.first, &mut vec![], true),
-                _ => self.ev(&q.step, &mut vec![(q.var.clone(), k - 1)], true),
+            let (e, mut env) = if k == 0 { (&q.first, vec![]) } else { (&q.step, vec![(q.var.clone(), k - 1)]) };
+            let v = match q.size {
+                1 => self.ev(e, &mut env, true).map(|v| vec![v]),
+                n => self.big(e, &mut env, true).map(|v| words(&v, n)),
             };
             let (_, _, missing) = self.seqs.now.borrow_mut().pop().unwrap();
             if let Some(m) = missing {
@@ -1006,13 +1077,13 @@ impl World<'_> {
             let v = v?;
             let mut all = self.seqs.known.borrow_mut();
             let (first, far) = all.entry(q.name.clone()).or_default();
-            if k == first.len() as u64 {
-                first.push(v);
+            if k * q.size == first.len() as u64 {
+                first.extend(v);
             } else {
-                far.insert(k, v);
+                far.extend((k * q.size..).zip(v));
             }
         }
-        Ok(known(i).unwrap())
+        Ok(known(i, part).unwrap())
     }
     /// The bytes of `n` elements from `i` on, as they are now or on entry.
     fn bytes(&self, entry: bool, region: &str, i: u64, n: u64) -> Result<&[u8], NoValue> {
@@ -1026,17 +1097,50 @@ impl World<'_> {
     /// A number of any size as bytes, lowest first, with as many zeros at the top as come up.
     /// Written apart from `Cx`, which works on 64-bit elements, so that one can catch the other's mistakes.
     fn big(&self, e: &Expr, env: &mut Vec<(String, u64)>, in_def: bool) -> Result<Vec<u8>, NoValue> {
-        if !is_wide(self.b, e) {
+        if length(self.b, e) == 1 {
             return Ok(self.ev(e, env, in_def)?.to_le_bytes().to_vec());
         }
+        self.both(e, env, in_def)
+    }
+    /// The same for what is long, or has a long number in it.
+    fn both(&self, e: &Expr, env: &mut Vec<(String, u64)>, in_def: bool) -> Result<Vec<u8>, NoValue> {
         match e {
-            Expr::Wide { old, region, lo, hi } => Ok(self.bytes(*old || in_def, region, *lo, hi - lo)?.to_vec()),
+            Expr::Big(n) => Ok(n.iter().flat_map(|x| x.to_le_bytes()).collect()),
+            Expr::Wide { old, region, at, n } => Ok(self.bytes(*old || in_def, region, self.ev(at, env, in_def)?, *n)?.to_vec()),
+            Expr::Elem { region, ix, .. } => {
+                let i = self.ev(ix, env, in_def)?;
+                self.long_element(self.b.seqs.iter().find(|q| q.name == *region).ok_or(Undefined)?, i)
+            }
             Expr::Name(n) => {
                 let d = self.b.defs.iter().find(|d| d.0 == *n).ok_or(Undefined)?;
                 self.big(&d.1.e, env, true)
             }
             Expr::Call { is, .. } => self.big(is, env, in_def),
             Expr::If(c, x, y) => self.big(if self.ev(c, env, in_def)? != 0 { x } else { y }, env, in_def),
+            Expr::Bin(BinOp::BitAnd, x, y) => {
+                let (x, y) = (self.big(x, env, in_def)?, self.big(y, env, in_def)?);
+                Ok(x.iter().zip(&y).map(|(a, b)| a & b).collect())
+            }
+            // Bit by bit, as on paper, and for any number.
+            Expr::Bin(BinOp::Rem, x, y) => {
+                let (x, mut y) = (self.big(x, env, in_def)?, self.big(y, env, in_def)?);
+                y.push(0);
+                let mut rest = vec![0u8; y.len()];
+                for bit in (0..8 * x.len()).rev() {
+                    let mut carry = x[bit / 8] >> (bit % 8) & 1;
+                    for r in &mut rest {
+                        (*r, carry) = (*r << 1 | carry, *r >> 7);
+                    }
+                    if rest.iter().rev().ge(y.iter().rev()) {
+                        let mut take = 0;
+                        for (r, d) in rest.iter_mut().zip(&y) {
+                            let left = *r as i32 - *d as i32 - take;
+                            (*r, take) = (left as u8, (left < 0) as i32);
+                        }
+                    }
+                }
+                Ok(rest)
+            }
             Expr::Bin(BinOp::Mul, x, y) => {
                 let (x, y) = (self.big(x, env, in_def)?, self.big(y, env, in_def)?);
                 let mut out = vec![0u8; x.len() + y.len()];
@@ -1073,6 +1177,7 @@ impl World<'_> {
     fn ev(&self, e: &Expr, env: &mut Vec<(String, u64)>, in_def: bool) -> Result<u64, NoValue> {
         Ok(match e {
             Expr::Num(n) => *n,
+            Expr::Big(_) => unreachable!("`resolve` lets no wide number get here"),
             Expr::Max => u64::MAX,
             Expr::Reg(r) => (self.reg)(*r).ok_or(Undefined)?,
             Expr::Name(n) => {
@@ -1087,7 +1192,7 @@ impl World<'_> {
             Expr::Elem { old, region, ix } => {
                 let i = self.ev(ix, env, in_def)?;
                 if let Some(q) = self.b.seqs.iter().find(|q| q.name == *region) {
-                    return self.seq(q, i);
+                    return self.seq(q, i, 0);
                 }
                 self.bytes(*old || in_def, region, i, 1)?.iter().rev().fold(0, |v, b| v << 8 | *b as u64)
             }
@@ -1119,7 +1224,9 @@ impl World<'_> {
             }
             Expr::If(c, x, y) => self.ev(if self.ev(c, env, in_def)? != 0 { x } else { y }, env, in_def)?,
             Expr::Wide { .. } => unreachable!("`resolve` lets no wide number get here"),
-            Expr::Bin(o, a, c) if o.compares() && (is_wide(self.b, a) || is_wide(self.b, c)) => {
+            // The lowest 64 bits of a long number.
+            Expr::Bin(BinOp::BitAnd | BinOp::Rem, a, c) if length(self.b, a).max(length(self.b, c)) > 1 => words(&self.both(e, env, in_def)?, 1)[0],
+            Expr::Bin(o, a, c) if o.compares() && length(self.b, a).max(length(self.b, c)) > 1 => {
                 let (mut x, mut y) = (self.big(a, env, in_def)?, self.big(c, env, in_def)?);
                 let n = x.len().max(y.len());
                 for v in [&mut x, &mut y] {

@@ -37,6 +37,9 @@ OWN = ["--test", "elements", "--", "own_earlier", "false_line"]
 KNOWN = ["--test", "elements", "--", "known_element"]
 BACK = ["--test", "elements", "--", "no_case", "own_earlier"]
 SUMS = ["--test", "language", "--", "both_read", "long_sums"]
+REST = ["--test", "remainders"]
+READ = ["--test", "language", "--", "both_read"]
+FACTS = ["--test", "terms"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
@@ -53,7 +56,7 @@ BUGS = [
     ("src/contract.rs", "Expr::Not(x) | Expr::Call { is: x, .. } => regions_read(x, out),", "Expr::Not(x) => regions_read(x, out),\n        Expr::Call { .. } => {}", DEFS, "parameters: memory read in a use inside a `def` is not seen"),
     ("src/contract.rs", "Expr::Not(x) | Expr::Call { is: x, .. } => names_in(x, n),", "Expr::Not(x) => names_in(x, n),\n        Expr::Call { .. } => false,", DEFS, "parameters: names used in a use are not seen"),
     ("src/contract.rs", "            Expr::Call { is, .. } => return self.value(is, s),", "            Expr::Call { is, .. } => return self.value(match &**is { Expr::Not(a) => a, a => a }, s),", SUMS, "parameters: the solver drops a `!` at the front of the text"),
-    ("src/contract.rs", "        Expr::Call { is, .. } => is_wide(b, is),", "", SUMS, "parameters: a wide result is read as a number"),
+    ("src/contract.rs", "        Expr::Call { is, .. } => length(b, is),", "", SUMS, "parameters: a wide result is read as a number"),
     ("src/contract.rs", "                                Int => {}\n                                Bool => return self.not(x, Int),", "                                Int | Bool => {}", SUMS, "a truth may be added to a number"),
     ("src/native.rs", "Some(libc::EAGAIN | libc::ENOMEM)", "Some(libc::ENOMEM)", NATIVE, "waiting: a lack of processes ends the run at once"),
     ("src/native.rs", "Some(libc::EAGAIN | libc::ENOMEM)", "Some(_)", NATIVE, "waiting: any error is waited for"),
@@ -142,8 +145,8 @@ BUGS = [
     ("src/contract.rs", "let is = conj(range, m);", "let is = m;", SOME, "exists forgets its range"),
     ("src/contract.rs", "if (r? != 0) == *some {", "if r? == 0 {", SOME, "the test runner reads exists as forall"),
     ("src/symex.rs", "let claim = self.claim(&st, &names, &c.e);\n            self.line(&st, false, Diag::new(\"E-GIVE\"", "let claim = crate::contract::Claim { goal: f.clone(), denied: None };\n            self.line(&st, false, Diag::new(\"E-GIVE\"", SOME, "a give with exists names its own element"),
-    ("src/contract.rs", "let two = wide_add(&[mul(*x, *y), mul_high(*x, *y)], &[carry, b64(0)]);", "let two = wide_add(&[mul(*x, *y), b64(0)], &[carry, b64(0)]);", LONG, "a long product without upper halves"),
-    ("src/contract.rs", "let top = or(and(a, b), and(or(a, b), xor(r, b64(u64::MAX))));", "let top = and(a, b);", LONG, "a carry gets lost in a contract"),
+    ("src/long.rs", "let two = wide_add(&[mul(*x, *y), mul_high(*x, *y)], &[carry, b64(0)]);", "let two = wide_add(&[mul(*x, *y), b64(0)], &[carry, b64(0)]);", LONG, "a long product without upper halves"),
+    ("src/long.rs", "let top = or(and(a, b), and(or(a, b), xor(r, b64(u64::MAX))));", "let top = and(a, b);", LONG, "a carry gets lost in a contract"),
     ("src/contract.rs", "let mut out = vec![0u8; x.len() + y.len()];", "let mut out = vec![0u8; x.len()];", LONG, "a long product is cut off in runs"),
     ("src/contract.rs", "self.need(s, not(eq(c, b64(0))));", "", DIV, "a contract divides by 0"),
     ("src/contract.rs", "if *o == BinOp::Div { udiv(a, c) } else { urem(a, c) }", "udiv(a, c)", DIV, "a remainder is a quotient"),
@@ -224,7 +227,7 @@ BUGS = [
     ("src/term.rs", "    if left == 0 {\n        return mk(N::Seq(k, i));\n    }\n", "", RULES, "steps: a long index is cut off"),
     ("src/term.rs", "if m & m.wrapping_add(1) == 0 && m != 0 =>", "if m != 0 =>", RULES, "steps: any mask cuts to low bits"),
     ("src/term.rs", "cat(zx(32, x), zx(32, x))", "cat(zx(32, x), bv(32, 0))", RULES, "steps: only one copy for a rotation"),
-    ("src/term.rs", "N::Seq(OWN, _) => element(own, k[0]),", "N::Seq(OWN, _) => element(own, add(k[0], b64(1))),", OWN, "steps: a step takes the element after"),
+    ("src/term.rs", "(Some(j), Some(own)) => element(own + j, k[0]),", "(Some(j), Some(own)) => element(own + j, add(k[0], b64(1))),", OWN, "steps: a step takes the element after"),
     ("src/solve.rs", "for c in [*c, not(*c)] {", "for c in [*c] {", BACK, "steps: only one case is looked at"),
     ("src/solve.rs", "for c in [*c, not(*c)] {", "for c in [not(*c)] {", BACK, "steps: only the other case is looked at"),
     ("src/solve.rs", "if self.sat(&ask, &[]) == Verdict::Proved {\n                memo.insert(v, b64(k));", "if self.sat(&ask, &[]) != Verdict::out_of_steps() {\n                memo.insert(v, b64(k));", BACK, "steps: a place is taken for the one tried"),
@@ -233,6 +236,30 @@ BUGS = [
     ("src/solve.rs", "let each = (0..n).map(|k| self.prove_back", "let each = (1..n).map(|k| self.prove_back", BACK, "steps: the first element is left out"),
     ("src/solve.rs", "let each = (0..n).map(|k| self.prove_back", "let each = (0..n - 1).map(|k| self.prove_back", BACK, "steps: the last element is left out"),
     ("src/solve.rs", "self.closed = true;\n", "self.closed = true;\n        let goal = &Formula { m: bool(true), ..goal.clone() };\n", BACK, "steps: nothing is asked about elements as numbers"),
+    ('src/algebra.rs', 'self.and_power(sum, w, &over, true)?', 'self.and_power(sum, w, &over, false)?', REST, 'remainders: a dropped carry is added'),
+    ('src/algebra.rs', 'let sum = self.plus(x, &y)?;\n                self.and_power(sum, w, &over, true)?', 'self.plus(x, &y)?', REST, 'remainders: a sum never passes 2^64'),
+    ('src/algebra.rs', 'self.and_power(less, w, &under, false)?', 'less', REST, 'remainders: a difference never goes below zero'),
+    ('src/algebra.rs', 'self.and_power(product, 64, &high, true)?', 'product', REST, 'remainders: a product never passes 2^64'),
+    ('src/algebra.rs', 'let (x, above) = (self.moved(a, l)?, self.moved(a, h + 1)?);\n                self.and_power(x, w, &above, true)?', 'self.moved(a, l)?', REST, 'remainders: bits above a cut stay in'),
+    ('src/algebra.rs', 'if may_be_set(a) & may_be_set(b) == 0 =>', 'if true =>', REST, 'remainders: `or` is always a sum'),
+    ('src/algebra.rs', 'if as_const(m).is_some_and(|m| one_run(m)) =>', 'if as_const(m).is_some() =>', REST, 'remainders: a mask with a hole is one stretch'),
+    ('src/algebra.rs', 'vec![over(a, b), over(sum, x)]', 'vec![over(a, b)]', REST, 'remainders: the carry of a carry is left out'),
+    ('src/algebra.rs', 'matches!(node(p[0]), N::Var(..)) && alone(p[0], &zero)', 'matches!(node(p[0]), N::Var(..))', REST, 'remainders: an unknown goes out that is on both sides'),
+    ('src/algebra.rs', 'let value = self.times(&zero, &self.minus(&self.power(0)))?;', 'let value = zero;', REST, 'remainders: an unknown goes out with the wrong sign'),
+    ('src/long.rs', 'sum(&low, &wide_mul(&high, &[b64(c)]))', 'sum(&low, &high)', REST, 'remainders: 2^k counts as 1'),
+    ('src/long.rs', 'let twice = wide_add(&p, &p);', 'let twice = wide_add(&wide_add(&p, &p)[..p.len()], &p);', REST, 'remainders: folding ends one multiple early'),
+    ('src/long.rs', 'ite(less, *a, b)).collect()', 'ite(bool(true), *a, b)).collect()', REST, 'remainders: the last subtraction is left out'),
+    ('src/long.rs', 'if last.is_power_of_two() && rest.iter().all(|x| *x == 0) {', 'if last.is_power_of_two() {', REST, 'remainders: any P with one high bit is a power of two'),
+    ('src/long.rs', '(turned.next().is_none() && ', '(', REST, 'remainders: P may be far below a power of two'),
+    ('src/solve.rs', '_ => false,\n    };\n    parts.into_iter().filter(|(a, b, found)|', '_ => false,\n    };\n    let all = |m: T, m2: T, found: &[u8]| all(m, m2, found) || !found.is_empty();\n    parts.into_iter().filter(|(a, b, found)|', REST, 'remainders: remainders are equal if one part is'),
+    ('src/solve.rs', 'left.retain(|p, _| !p.contains(&t));\n            }', 'left.retain(|p, _| !p.contains(&t));\n            }\n            left.retain(|p, _| !p.contains(&t));', REST, 'remainders: an unknown carry counts as 0'),
+    ('src/solve.rs', 'out.push(ule(v, b64(mask((k % 64) as u8))));', 'out.push(ult(v, b64(mask((k % 64) as u8))));', REST, 'remainders: the highest part of a remainder is too small'),
+    ('src/solve.rs', 'if self.congruent(&facts, &equal, a, b) {', 'if self.congruent(&facts, &equal, a, b) || true {', REST, 'remainders: all remainders are equal'),
+    ('src/solve.rs', 'let small = eq(shr(a, k), b64(0));', 'let small = bool(true);', FACTS, 'remainders: a product of a small factor never passes 2^64'),
+    ('src/solve.rs', 'high.map(|high| ule(high, shr(a, k)))', 'high.map(|high| ult(high, shr(a, k)))', FACTS, 'remainders: the high half of a small product is too small'),
+    ('src/solve.rs', 'N::And(a, m) => above(m).max(above(a)),', 'N::And(a, m) | N::Or(a, m) => above(m).max(above(a)),', FACTS, 'remainders: zeros on top of `or`'),
+    ('src/syntax.rs', 'let n = [&q.first, &q.step].map(|e| crate::contract::length(b, e)).into_iter().max().unwrap();', 'let n = crate::contract::length(b, &q.first);', REST, 'remainders: an element is as long as the first one'),
+    ('src/term.rs', '(Some(j), Some(own)) => element(own + j, k[0]),', '(Some(j), Some(own)) => element(own + j / 2, k[0]),', REST, 'remainders: parts of an element get mixed up'),
 ]
 
 

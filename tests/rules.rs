@@ -138,9 +138,10 @@ fn every_rewrite_of_truth_is_proven() {
 fn every_index_of_an_element_is_proven() {
     let mut sv = Solver::new().unwrap();
     let (x, y) = (var(64), var(64));
-    let s = SeqDef { first: b64(7), step: add(own(seq_index()), b64(1)), end: x };
+    let s = SeqDef { first: b64(7), step: add(own(0, seq_index()), b64(1)), end: x, limb: 0 };
+    let seq = |i: T| seq(&[s], i)[0];
     let parts = operands(64, x, y);
-    let index = |i: T| kids(node(seq(s, i)))[0];
+    let index = |i: T| kids(node(seq(i)))[0];
     let mut forms = 0;
     for a in &parts {
         for b in &parts {
@@ -152,16 +153,16 @@ fn every_index_of_an_element_is_proven() {
     }
     assert!(forms > 100, "{forms}");
     // Sums of the same parts in another order of the constants are one term.
-    assert_eq!(seq(s, add(add(x, y), b64(2))), seq(s, add(add(x, b64(5)), sub(y, b64(3)))));
+    assert_eq!(seq(add(add(x, y), b64(2))), seq(add(add(x, b64(5)), sub(y, b64(3)))));
     let eight = |t| mul(t, b64(8));
-    assert_eq!(seq(s, eight(sub(x, sub(y, b64(1))))), seq(s, add(eight(sub(x, y)), b64(8))));
+    assert_eq!(seq(eight(sub(x, sub(y, b64(1))))), seq(add(eight(sub(x, y)), b64(8))));
     // A sum that is shared so often that nobody can write it out.
     let mut long = x;
     for _ in 0..60 {
         long = add(long, long);
     }
     assert_eq!(index(long), long);
-    assert_ne!(seq(s, add(x, b64(2))), seq(s, add(x, b64(3))));
+    assert_ne!(seq(add(x, b64(2))), seq(add(x, b64(3))));
 }
 
 /// `narrow` works numbers out with fewer bits, and they stay the same numbers.
