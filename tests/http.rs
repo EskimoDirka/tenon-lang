@@ -29,9 +29,8 @@ fn c_calls_the_parser() {
 
 /// Mistakes that parsers have made, and contracts that say too little.
 #[test]
-fn mistakes_are_refused() {
-    let src = std::fs::read_to_string(FILE).unwrap();
-    for (name, from, to, code) in [
+fn mistakes_in_the_head_are_refused() {
+    refused(&[
         ("http_header_line", "  cmp byte [rdi + rax], 58\n  jne @stop\n", "", "E-GIVE"),
         ("http_header_line", "  cmp byte [rdi + rax], 10\n  jne @stop\n", "", "E-GIVE"),
         ("http_header_line", "  cmp rax, rsi\n  jae @stop\n", "", "E-BOUNDS"),
@@ -43,14 +42,38 @@ fn mistakes_are_refused() {
         ("http_version_end", "  cmp byte [rdi + rax], 49\n", "  cmp byte [rdi + rax], 50\n", "E-GIVE"),
         ("http_empty_lines", "  give s + 1 < n && b[s] == 13 => b[s + 1] != 10\n", "", "C-WEAK"),
         ("http_trim_end", "  give t > s => b[t - 1] != 32 && b[t - 1] != 9\n", "", "C-WEAK"),
-    ] {
+    ]);
+}
+#[test]
+fn mistakes_in_the_body_are_refused() {
+    refused(&[
+        ("http_chunk_line", "  cmp rax, rdx\n  je @stop\n", "", "E-GIVE"),
+        ("http_chunk_line", "  cmp rax, rdx\n  jne @stop\n  jmp @end\n", "  jmp @end\n", "E-GIVE"),
+        ("http_hex_end", "  cmp rax, r10\n  jae @done\n", "", "E-INV"),
+        ("http_chunk_size", "  add r11, 9\n", "  add r11, 10\n", "E-INV"),
+        ("http_chunk_size", "  need i <= e && e <= n && e <= i + 16\n", "  need i <= e && e <= n\n", "C-UNDEF"),
+        ("http_chunk_end", "  cmp byte [rdi + rcx], 10\n  jne @done\n", "", "E-GIVE"),
+        ("http_length", "  cmp r8, 5\n  ja @bad\n", "", "E-INV"),
+        ("http_length", "  cmp rdx, rcx\n  jae @bad\n", "", "E-INV"),
+        ("http_length", "  give r != MAX => i < e\n", "", "C-WEAK"),
+        ("http_name_is", "  sub r10, 97\n  cmp r10, 25\n  ja @done\n", "", "E-INV"),
+        ("http_name_is", "  give r == 1 => m == e - i\n", "", "C-UNDEF"),
+    ]);
+}
+fn refused(cases: &[(&str, &str, &str, &str)]) {
+    let src = std::fs::read_to_string(FILE).unwrap();
+    let mut passed = vec![];
+    for (name, from, to, code) in cases {
         let mut blocks: Vec<String> = src.trim_end().split("\n\n").map(|b| b.to_owned()).collect();
         let b = blocks.iter_mut().find(|b| b.starts_with(&format!("block {name}\n"))).unwrap();
         assert!(b.contains(from), "{name}: {from}");
         *b = b.replacen(from, to, 1);
         let c = check_only(&(blocks.join("\n\n") + "\n"), name);
-        assert!(c.contains(&code), "{name}: {from} -> {to}: {c:?}");
+        if !c.contains(code) {
+            passed.push(format!("{name}: {from} -> {to}: {c:?}"));
+        }
     }
+    assert!(passed.is_empty(), "{passed:#?}");
 }
 fn check_only(src: &str, name: &str) -> Vec<&'static str> {
     let scope = Scope { rest: &[], only: Some(&[name]) };

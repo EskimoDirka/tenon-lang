@@ -58,6 +58,108 @@ static uint64_t header_line(const uint8_t *b, uint64_t n, uint64_t at, uint64_t 
   return o[4] = i, i == n ? PARTIAL : WRONG;
 }
 
+/* `SIZE[blanks][;extension]` CR LF, at most 16 digits. */
+static int hex(int c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; }
+static uint64_t chunk_line(const uint8_t *b, uint64_t n, uint64_t at, uint64_t o[4]) {
+  uint64_t i = at, r = WRONG;
+  while (i < n && i < at + 16 && hex(b[i]) >= 0) i++;
+  o[0] = o[1] = o[2] = i;
+  if (i > at) {
+    while (i < n && blank(b[i])) i++;
+    o[1] = o[2] = i;
+    int more = i < n && b[i] == ';';
+    if (more) {
+      i++;
+      while (i < n && value(b[i])) i++;
+      o[2] = i;
+    }
+    if ((more || o[1] == o[0]) && i < n && b[i] == '\r' && ++i < n && b[i] == '\n') i++, r = DONE;
+  }
+  o[3] = i;
+  return r == DONE ? DONE : i == n ? PARTIAL : WRONG;
+}
+
+/* An example for callers: how long is the body of this request? Refuses what could hide a second request in it:
+   both ways to say the length, or one of them twice, or a value that is not plain. */
+enum { REFUSED = -1, PLAIN, CHUNKED };
+static int framing(const uint8_t *b, uint64_t n, uint64_t *length, uint64_t *end) {
+  static const uint8_t names[3][18] = {"host", "content-length", "transfer-encoding"};
+  uint64_t l[4], o[5], r, at = http_empty_lines(b, n), seen[3] = {0};
+  r = http_request_line(b, n, at, l);
+  *length = 0;
+  for (o[4] = l[3]; r == DONE;) {
+    at = o[4];
+    r = http_header_line(b, n, at, o);
+    for (int k = 0; r == DONE && k < 3; k++) {
+      if (!http_name_is(b, n, at, o[0], names[k], strlen((const char *)names[k]))) continue;
+      if (seen[k]++) return REFUSED;
+      if (k == 1 && (*length = http_length(b, n, o[1], o[3])) == UINT64_MAX) return REFUSED;
+      if (k == 2 && !http_name_is(b, n, o[1], o[3], (const uint8_t *)"chunked", 7)) return REFUSED;
+    }
+  }
+  *end = o[4];
+  if (r != END || (l[2] > 0 && !seen[0]) || (seen[2] && (seen[1] || l[2] == 0))) return REFUSED;
+  return seen[2] ? CHUNKED : PLAIN;
+}
+/* The bytes of a chunked body, put together in `to`. Gives the place after it, or 0. */
+static uint64_t unchunk(const uint8_t *b, uint64_t n, uint64_t at, char *to) {
+  uint64_t o[5];
+  for (;;) {
+    if (http_chunk_line(b, n, at, o) != DONE) return 0;
+    uint64_t length = http_chunk_size(b, n, at, o[0]);
+    at = o[3];
+    if (length == 0) break;
+    if (length > n - at || http_chunk_end(b, n, at + length) != DONE) return 0;
+    memcpy(to, b + at, length);
+    to += length;
+    at += length + 2;
+  }
+  *to = 0;
+  for (o[4] = at;;) {
+    uint64_t r = http_header_line(b, n, o[4], o);
+    if (r == END) return o[4];
+    if (r != DONE) return 0;
+  }
+}
+static int bodies(void) {
+  static const struct { const char *head; int kind; uint64_t length; } heads[] = {
+      {"Host: a\r\n", PLAIN, 0},
+      {"Host: a\r\nCONTENT-length: 0012 \r\n", PLAIN, 12},
+      {"Host: a\r\nContent-Length: 18446744073709551614\r\n", PLAIN, UINT64_MAX - 1},
+      {"Host: a\r\nTransfer-Encoding: Chunked\r\n", CHUNKED, 0},
+      {"Host: a\r\nContent-Lengt: 1\r\nContent-Lengthy: 2\r\nContent\\Length: 3\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Lengt: 1\r\nContent-Lengthy: 2\r\nContent_Length: 3\r\nContent\x0dLength: 1\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Lengt: 1\r\nContent-Lengthy: 2\r\nContent_Length: 3\r\n", PLAIN, 0},
+      {"", REFUSED, 0},
+      {"Host: a\r\nhost: a\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: 1\r\nContent-Length: 1\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: 1, 1\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: +1\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length:\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: 0x1\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: 18446744073709551615\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: 18446744073709551616\r\n", REFUSED, 0},
+      {"Host: a\r\nContent-Length: 99999999999999999999\r\n", REFUSED, 0},
+      {"Host: a\r\nTransfer-Encoding: gzip, chunked\r\n", REFUSED, 0},
+      {"Host: a\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: x\r\n", REFUSED, 0},
+      {"Host: a\r\nTransfer-Encoding: xchunked\r\n", REFUSED, 0},
+  };
+  char text[512], got[64];
+  uint64_t length, end;
+  for (size_t k = 0; k < sizeof heads / sizeof *heads; k++) {
+    snprintf(text, sizeof text, "GET / HTTP/1.1\r\n%s\r\nrest", heads[k].head);
+    int kind = framing((const uint8_t *)text, strlen(text), &length, &end);
+    if (kind != heads[k].kind || (kind != REFUSED && (length != heads[k].length || end != strlen(text) - 4))) return printf("%s: %d\n", heads[k].head, kind), 1;
+  }
+  const char *body = "4\r\nWiki\r\n005 ; a=\"b\"\r\npedia\r\nB\r\n in\r\nchunks\r\n0\r\nX: y\r\n\r\n";
+  size_t n = strlen(body);
+  for (size_t len = 0; len < n; len++)
+    if (unchunk((const uint8_t *)body, len, 0, got)) return printf("a chunked body cut at %zu\n", len), 1;
+  if (unchunk((const uint8_t *)body, n, 0, got) != n || strcmp(got, "Wikipedia in\r\nchunks")) return printf("chunked: %s\n", got), 1;
+  return 0;
+}
+
 static size_t size, count[4];
 static uint8_t *page;
 /* The whole head. Gives 1 if an answer differs. */
@@ -83,6 +185,40 @@ static int compare(const uint8_t *text, size_t n) {
   }
   count[r]++;
   return memcmp(b, text, n) != 0;
+}
+
+/* One line of a chunked body, and the end of a chunk, on any bytes. */
+static int compare_chunk(const uint8_t *text, size_t n) {
+  uint8_t *b = page + size - n;
+  memcpy(b, text, n);
+  for (uint64_t at = 0; at <= n && at < 3; at++) {
+    uint64_t a[4], c[4], r = http_chunk_line(b, n, at, a), want = chunk_line(b, n, at, c), left = n - at;
+    if (r != want || memcmp(a, c, sizeof a)) return printf("chunk line: %d, not %d\n", (int)r, (int)want), 1;
+    uint64_t v = 0;
+    for (uint64_t i = at; i < a[0]; i++) v = v * 16 + hex(b[i]);
+    if (http_chunk_size(b, n, at, a[0]) != v) return puts("chunk size"), 1;
+    want = left == 0 ? PARTIAL : b[at] != '\r' ? WRONG : left == 1 ? PARTIAL : b[at + 1] == '\n' ? DONE : WRONG;
+    if (http_chunk_end(b, n, at) != want) return puts("chunk end"), 1;
+    count[r]++;
+  }
+  return memcmp(b, text, n) != 0;
+}
+static int chunks(void) {
+  static const char *const texts[] = {"0123456789abcdef\r\n", "FEDCBA9876543210;\xff\t~\r\nxx", "7a \t;x=\"y\" \r\n", "0\r\n", "8 \r\n"};
+  uint8_t b[64];
+  for (size_t t = 0; t < sizeof texts / sizeof *texts; t++) {
+    size_t n = strlen(texts[t]);
+    for (size_t at = 0; at < n; at++)
+      for (int c = 0; c < 256; c++) {
+        memcpy(b, texts[t], n);
+        b[at] = c;
+        for (size_t len = at; len <= n; len++)
+          if (compare_chunk(b, len)) return 1;
+        memmove(b + at + 1, b + at, n - at);
+        if (compare_chunk(b, n + 1)) return 1;
+      }
+  }
+  return 0;
 }
 
 int main(void) {
@@ -123,6 +259,7 @@ int main(void) {
       if (compare(b, n + 1)) return 1;
     }
   }
+  if (chunks() || bodies()) return 1;
   if (count[PARTIAL] < 1000 || count[WRONG] < 1000 || count[END] < 1000) return puts("too few of one kind"), 1;
   puts("all right");
   return 0;
