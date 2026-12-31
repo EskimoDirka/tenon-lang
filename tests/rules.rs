@@ -21,6 +21,14 @@ fn operands(w: u8, x: T, y: T) -> Vec<T> {
         v.push(zx(w, ext(w / 2 - 1, 0, x)));
         v.push(sx(w, ext(w / 2 - 1, 0, x)));
     }
+    if w >= 3 {
+        // Known low bits: of a product, and of a sum with one.
+        let four = mul(x, bv(w, 4));
+        v.extend([bv(w, 3), four, add(four, bv(w, 1)), add(mul(y, bv(w, 4)), four)]);
+    }
+    if w >= 7 {
+        v.push(mul(cat(ext(w - 4, 0, x), bv(3, 5)), bv(w, 3)));
+    }
     if w < 60 {
         let long = var(w + 4);
         v.extend([ext(w - 1, 0, long), ext(w + 1, 2, long), ext(w + 3, 4, long)]);
@@ -123,6 +131,60 @@ fn every_rewrite_of_truth_is_proven() {
             }
         }
     }
+}
+
+/// The index of an element is put into one form, and it stays the same number.
+#[test]
+fn every_index_of_an_element_is_proven() {
+    let mut sv = Solver::new().unwrap();
+    let (x, y) = (var(64), var(64));
+    let s = SeqDef { first: b64(7), step: add(own(seq_index()), b64(1)), end: x };
+    let parts = operands(64, x, y);
+    let index = |i: T| kids(node(seq(s, i)))[0];
+    let mut forms = 0;
+    for a in &parts {
+        for b in &parts {
+            for i in [add(*a, *b), add(add(*a, b64(3)), add(*b, b64(u64::MAX))), sub(add(*a, *b), b64(9)), mul(sub(*a, sub(*b, b64(1))), b64(8)), sub(b64(5), add(*a, *b))] {
+                forms += (index(i) != i) as u32;
+                assert!(index(i) == i || sv.sat(&[not(eq(index(i), i))], &[]) == Verdict::Proved, "{:?}", node(i));
+            }
+        }
+    }
+    assert!(forms > 100, "{forms}");
+    // Sums of the same parts in another order of the constants are one term.
+    assert_eq!(seq(s, add(add(x, y), b64(2))), seq(s, add(add(x, b64(5)), sub(y, b64(3)))));
+    let eight = |t| mul(t, b64(8));
+    assert_eq!(seq(s, eight(sub(x, sub(y, b64(1))))), seq(s, add(eight(sub(x, y)), b64(8))));
+    // A sum that is shared so often that nobody can write it out.
+    let mut long = x;
+    for _ in 0..60 {
+        long = add(long, long);
+    }
+    assert_eq!(index(long), long);
+    assert_ne!(seq(s, add(x, b64(2))), seq(s, add(x, b64(3))));
+}
+
+/// `narrow` works numbers out with fewer bits, and they stay the same numbers.
+#[test]
+fn every_narrow_form_is_proven() {
+    let mut sv = Solver::new().unwrap();
+    let mut narrower = 0;
+    for w in [7, 8, 16, 32, 64] {
+        let all = operands(w, var(w), var(w));
+        // Masks from the lowest bit up, one bit, no bits, and masks with a hole or without the lowest bit.
+        for m in [0, 1, 3, 0x7f, 0xff, 0xffff, 0xffff_ffff, mask(w), mask(w) - 1, 0x5].into_iter().filter(|m| m & !mask(w) == 0) {
+            for a in &all {
+                let c = ult(var(8), var(8));
+                let twice = |t: T| if w == 64 { and(shr(mul(t, b64(0x1_0000_0001)), 25), b64(0xffff_ffff)) } else { t };
+                for t in [and(*a, bv(w, m)), and(ite(c, *a, all[0]), bv(w, m)), twice(and(*a, bv(w, m))), twice(*a)] {
+                    let n = narrow(t, &mut std::collections::HashMap::new());
+                    narrower += (n != t) as u32;
+                    assert!(n == t || sv.sat(&[not(eq(n, t))], &[]) == Verdict::Proved, "{w} {m:x} {:?}", node(*a));
+                }
+            }
+        }
+    }
+    assert!(narrower > 500, "{narrower}");
 }
 
 /// A read, of memory made in every way: stores, a part laid over it, moved, filled, and these on top of each other.

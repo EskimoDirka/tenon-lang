@@ -1,0 +1,94 @@
+block pad
+  in rdi = o: &mut [u32; 4]
+  in ecx = start: u32
+  in rdx = j: u64
+  clobber rcx, rdx, flags
+  stack 0
+  need j < 0x1000000
+  seq w[0] = start, w[k + 1] = (w[k] & 0xffffffff) + 0x9e3779b9 & 0xffffffff, k < 0x100000000
+  give forall i in 0..4: o[i] == w[4 * j + i]
+  secret o
+  secret start
+{
+  mov ecx, ecx
+  test rdx, rdx
+  je @write
+loop @skip
+  inv rdx > 0
+  inv rdx <= j
+  inv rcx == w[4 * (j - rdx)]
+  dec rdx
+  add ecx, 0x9e3779b9
+  add ecx, 0x9e3779b9
+  add ecx, 0x9e3779b9
+  add ecx, 0x9e3779b9
+  sub rdx, 1
+  jne @skip
+@write:
+  mov dword [rdi], ecx
+  add ecx, 0x9e3779b9
+  mov dword [rdi + 4], ecx
+  add ecx, 0x9e3779b9
+  mov dword [rdi + 8], ecx
+  add ecx, 0x9e3779b9
+  mov dword [rdi + 12], ecx
+  ret
+}
+
+block xor_4
+  in rsi = d: &mut [u32; 4]
+  in rdi = o: &[u32; 4]
+  clobber rax, flags
+  stack 0
+  give forall i in 0..4: d[i] == old d[i] ^ o[i]
+  secret d
+  secret o
+{
+  mov rax, qword [rdi]
+  xor qword [rsi], rax
+  mov rax, qword [rdi + 8]
+  xor qword [rsi + 8], rax
+  ret
+}
+
+block pad_xor
+  in rbx = d: &mut [u32; len]
+  in rax = len: u64
+  in rbp = n: u64
+  in rdi = o: &mut [u32; 4]
+  in r8d = start: u32
+  clobber rax, rcx, rdx, rsi, r9, flags
+  stack 8
+  need n < 0x1000000
+  need len == 4 * n
+  seq w[0] = start, w[k + 1] = (w[k] & 0xffffffff) + 0x9e3779b9 & 0xffffffff, k < 0x100000000
+  give forall i in 0..len: d[i] == old d[i] ^ w[i]
+  give forall i in 0..4: o[i] == 0
+  secret d
+  secret o
+  secret start
+{
+  xor r9d, r9d
+  test rbp, rbp
+  je @done
+loop @next
+  inv r9 < n
+  inv forall i in 0..4 * r9: d[i] == old d[i] ^ w[i]
+  inv forall i in 4 * r9..len: d[i] == old d[i]
+  dec n - r9
+  mov ecx, r8d
+  mov rdx, r9
+  call pad
+  mov rsi, r9
+  shl rsi, 4
+  lea rsi, [rbx + rsi]
+  call xor_4
+  add r9, 1
+  cmp r9, rbp
+  jb @next
+@done:
+  xor eax, eax
+  mov qword [rdi], rax
+  mov qword [rdi + 8], rax
+  ret
+}

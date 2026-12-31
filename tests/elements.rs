@@ -338,3 +338,144 @@ fn no_place_is_left_out() {
     let next = term::add(p, b64(1));
     assert!(!says(&[at(p, 1), at(next, 2)], false));
 }
+
+/// A step that uses elements further back than the one before: two before, a round of four, and a key stream over a region.
+#[test]
+fn a_step_may_use_its_own_earlier_elements() {
+    let two = program("two_before");
+    proven("two_before", &two);
+    for (from, to) in [("mov ecx, 1", "mov ecx, 2"), ("add ecx, edx", "sub ecx, edx"), ("inv rcx == f[n - rdi + 1]", "inv rcx == f[n - rdi]")] {
+        refused(&two, from, to);
+    }
+    // Only elements up to `f[k]`, whatever the step does with the others.
+    for (from, to) in [
+        ("f[k - 1]", "f[k + 1]"),
+        ("f[k - 1]", "f[k - 2]"),
+        ("f[k - 1]", "f[k + 2]"),
+        ("f[k - 1]", "(f[k + 1] & 0)"),
+        ("f[k - 1]", "f[f[k]]"),
+        ("if k == 0", "if k == 1"),
+        ("f[k + 1] = if k == 0 then 1 else (f[k] & 0xffffffff) + (f[k - 1] & 0xffffffff) & 0xffffffff", "f[k + 1] = f[k + 1]"),
+    ] {
+        assert!(two.contains(from), "{from}");
+        let c = check(&two.replacen(from, to, 1));
+        assert!(!c.ok && codes(&c).contains(&"C-UNDEF"), "{from} -> {to}: {}", c.json);
+    }
+
+    assert_eq!(codes(&check(&two.replacen("f[k - 1]", "old f[k - 1]", 1))), ["E-PARSE"]);
+
+    let mix = program("mix_rounds");
+    proven("mix_rounds", &mix);
+    // Two elements in one claim.
+    let both = "inv rcx == x[4 * (n - rdx) + 1] && r8 == x[4 * (n - rdx) + 2]";
+    proven("two in one", &mix.replacen("inv rcx == x[4 * (n - rdx) + 1]", both, 1));
+    for (from, to) in [
+        ("rol r9d, 16", "rol r9d, 15"),
+        ("rol ecx, 12", "rol ecx, 13"),
+        ("xor r9d, eax", "xor r9d, ecx"),
+        ("add r8d, r9d", "add r8d, eax"),
+        ("== x[4 * n + i]", "== x[4 * n + 3 - i]"),
+        ("mov r9d, dword [rsi + 12]", "mov r9d, dword [rsi + 8]"),
+        ("mov dword [rdi + 12], r9d", "mov dword [rdi + 12], r8d"),
+    ] {
+        refused(&mix, from, to);
+    }
+
+    // Two rounds in each pass, so a word leads back over several steps.
+    let quarter = program("quarter_rounds");
+    proven("quarter_rounds", &quarter);
+    for (from, to) in [
+        ("rol r9d, 8", "rol r9d, 7"),
+        ("rol ecx, 7", "rol ecx, 8"),
+        ("inv r8 == x[8 * (n - rdx) + 2]", "inv r8 == x[8 * (n - rdx) + 3]"),
+        ("== x[8 * n + i]", "== x[8 * n + 3 - i]"),
+        ("then 12 else 7", "then 12 else 8"),
+    ] {
+        refused(&quarter, from, to);
+    }
+
+    proven("pad_xor", &program("pad_xor"));
+    refused(&program("pad_xor"), "  mov rdx, r9\n", "  lea rdx, [r9 + 1]\n");
+    let stream = program("stream_xor");
+    proven("stream_xor", &stream);
+    for (from, to) in [
+        ("add edx, r9d", "add edx, r8d"),
+        ("xor dword [rdi + rcx*4], edx", "xor dword [rdi + rcx*4], r8d"),
+        ("old d[i] ^ w[i]\n  secret", "old d[i] ^ w[i + 1]\n  secret"),
+        ("  inv forall i in 0..rcx: d[i] == old d[i] ^ w[i]", "  inv forall i in 0..rcx: d[i] == old d[i] ^ w[i + 1]"),
+        ("if k < 2", "if k < 3"),
+    ] {
+        refused(&stream, from, to);
+    }
+}
+
+/// What is wrong only far from the places that test runs get to: at one index, in one element, in one case of a step.
+#[test]
+fn steps_back_miss_no_case() {
+    let not_proven = |name: &str, from: &str, to: &str| {
+        let src = program(name);
+        assert!(src.contains(from), "{from}");
+        let c = check(&src.replacen(from, to, 1));
+        assert!(codes(&c).iter().all(|c| ["E-INV", "E-GIVE", "E-UNKNOWN"].contains(c)), "{to}: {}", c.json);
+        assert_ne!(c.reports.last().unwrap().level, Level::Proven, "{to}");
+        codes(&c)
+    };
+    for at in ["k == 5000", "k & 0xfff == 0xfff", "n > 5000 && k == n - 1"] {
+        not_proven("two_before", "if k == 0 then 1 else", &format!("if k == 0 then 1 else if {at} then 9 else"));
+    }
+    not_proven("two_before", "  give r == f[n]\n", "  give r == (if n > 5000 then f[n - 1] else f[n])\n");
+    // Both callees say what they do, and the claim about any element follows from that, but for one.
+    not_proven("pad_xor", "give forall i in 0..len: d[i] == old d[i] ^ w[i]", "give forall i in 0..len: d[i] == old d[i] ^ (if i == 5000 then 0 else w[i])");
+    // One step for each pass, and several.
+    for (at, wrong) in [("k & 3 == 3 && k > 9000", "x[k]"), ("n > 5000 && k == 4 * n + 2", "x[k - 3]")] {
+        not_proven("mix_rounds", "else next(k + 1 & 3,", &format!("else if {at} then {wrong} else next(k + 1 & 3,"));
+    }
+    for at in ["k & 7 == 6 && k > 9000", "k == 9001", "n > 5000 && k == 8 * n + 2", "n > 5000", "k + 8 >= 8 * n && n > 5000"] {
+        let c = not_proven("quarter_rounds", "else next(k + 1 & 3,", &format!("else if {at} then x[k - 1] else next(k + 1 & 3,"));
+        // Only the third is right about all passes: the comparison is false there. The last is wrong where one is false.
+        assert_eq!(c.contains(&"E-INV"), !at.contains("+ 2"), "{at}: {c:?}");
+    }
+    for i in [0, 1, 3] {
+        let more = |j: &str| format!("  give forall i in 0..4: n > 5000 && i == {i} => o[i] == x[8 * n + {j}]\n  secret key\n");
+        not_proven("quarter_rounds", "  secret key\n", &more("(i + 1 & 3)"));
+        // The same line, said rightly.
+        proven("said twice", &program("quarter_rounds").replacen("  secret key\n", &more(&i.to_string()), 1));
+    }
+}
+
+/// A claim that begins one step after a known element and goes on past the steps that are followed: by induction.
+#[test]
+fn a_known_element_does_not_end_the_search() {
+    let proven = |step: &str, give: &str| {
+        let head = |more: &str| format!("  in rdi = b: &[u8; n]\n  in rsi = n: u64\n  out rax = r: u64\n  clobber {more}\n  need n >= 40\n  need forall k in 0..n: b[k] == 32\n  seq x[0] = 2, x[k + 1] = if b[k] == 32 then {step} else 3, k < n\n");
+        // Whether the called block keeps its promise is not the question here.
+        let known = format!("block known\n{}  give r == x[20] && r == 2\n{{\n  mov eax, 2\n  ret\n}}\n", head("none\n  stack 0"));
+        let c = check(&format!("{known}\nblock t\n{}  give r == 2\n  give {give}\n{{\n  call known\n  ret\n}}\n", head("none\n  stack 8")));
+        assert!(!codes(&c).iter().any(|c| ["E-PARSE", "E-CANON", "C-UNDEF"].contains(c)), "{}", c.json);
+        c.reports.iter().find(|r| r.id == "t").unwrap().problems.is_empty()
+    };
+    for (step, give) in [("x[k] & 3", "forall i in 22..41: x[i] <= 2"), ("x[k]", "forall i in 22..41: x[i] == 2"), ("x[k] & 3", "forall i in 22..n: x[i] <= 2")] {
+        assert!(proven(step, give), "{step}: {give}");
+    }
+    for (step, give) in [("x[k] & 3", "forall i in 22..41: x[i] < 2"), ("if k == 38 then 3 else x[k]", "forall i in 22..41: x[i] <= 2")] {
+        assert!(!proven(step, give), "{step}: {give}");
+    }
+}
+
+/// One wrong instruction makes several lines false, and a run shows all of them, with the wrong result.
+#[test]
+fn a_run_shows_every_false_line() {
+    let c = check(&program("mix_rounds").replacen("rol r9d, 16", "rol r9d, 15", 1));
+    assert_eq!(codes(&c), ["E-GIVE", "E-INV", "E-INV", "E-INV"], "{}", c.json);
+    let c = check(&program("mix_rounds").replacen("rol ecx, 12", "rol ecx, 13", 1));
+    assert_eq!(codes(&c), ["E-GIVE", "E-INV"], "{}", c.json);
+    // Both from runs, so the solver was not needed.
+    assert_eq!(c.json.to_string().matches("\"kind\":\"run\"").count(), 2, "{}", c.json);
+    // Every run breaks a line on the first arrival at the loop, and goes on to the wrong result.
+    let c = check(&program("two_before").replacen("mov ecx, 1", "mov ecx, 2", 1));
+    assert_eq!(codes(&c), ["E-GIVE", "E-INV"], "{}", c.json);
+    assert_eq!(c.json.to_string().matches("\"kind\":\"run\"").count(), 2, "{}", c.json);
+    // A right result, reached with a wrong line about the way there: only the line is false.
+    let c = check(&program("mix_rounds").replacen("inv rdx <= n", "inv rdx < n", 1));
+    assert_eq!(codes(&c), ["E-INV"], "{}", c.json);
+}

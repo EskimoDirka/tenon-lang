@@ -53,6 +53,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | `Host` between `[` and `]` may be any hexadecimal digits, colons and dots, and the form `[v1.x]` is refused (D139) | When a server uses the address: it has to read the address itself then, which finds the rest |
 | `http_headers` takes 22 to 29 s to check, before D141 and D142 73 to 96 s, and a wrong edit of it up to 1 minute | No single cause is left: about 400 claims, and for a wrong edit up to 12 repairs. Next would be fewer claims for each path |
 | A contract with several results in memory that build on each other and a `seq` can run out of budget with some solver seeds (D131) | Split it: places in one block, the number in another |
+| Wrong lines about a cipher's state take 5 to 50 s to refuse when the code is right, wrong code about 2 s (D144) | When a second cipher shows which questions to leave out |
+| Contracts have no rotation. `(x & 0xffffffff) * 0x100000001 >> 32 - m & 0xffffffff` says it, and the checker knows this form (D144) | A word for it if agents get it wrong in a test |
 | An element of a sequence more than 8 steps on is not worked out (D53). A `forall` about all elements between is, by induction (D138), if it follows from the elements just before | Accepted: say what holds all along the way |
 | `exists` stands alone on a line or after `=>`, not under a `forall` and with no `forall` inside. The solver finds the element only among the indices that the code used (D97) | Accepted: both cover the uses we know, "the buffers differ" and "a zero is there". Deeper nesting is where solvers stop giving answers |
 | `div` takes 64-bit numbers with `rdx` = 0, so it cannot divide a longer number, and contracts have no division of wide numbers (D99). Dividing by a constant through a multiplication, as compilers do, is not proven: neither solver manages it in 40 s | When a routine needs one of them |
@@ -150,6 +152,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Nothing checked that timing is independent of secrets (D32) | `secret` (D54). Tests: `secrets_stay_out_of_jumps_and_addresses`, `secrets_cross_calls_only_where_the_callee_agrees` |
 | One solver decided L2 (D10) | `build` asks Bitwuzla too (D49). Test: `both_solvers_must_agree` |
 | On a busy machine `tenon build` refused a correct program, because Bitwuzla had 30 s by the clock, and named the wrong reason (D49) | D135. Test: `a_solver_that_has_to_wait_is_not_given_up` |
+| A step of a sequence could use only the element just before, so the rounds of a cipher could not be specified | D143, D144. Tests: `a_step_may_use_its_own_earlier_elements`, `steps_back_miss_no_case` |
+| A run stopped at the first false line of a loop, so the report did not say which other lines and results one mistake makes wrong | D145. Test: `a_run_shows_every_false_line` |
 | A state could not be followed through a sequence over a stretch that a called block describes, only over 8 steps | D138, by induction. Test: `a_state_is_followed_over_a_stretch` |
 | A weak contract about a short region was refused without an example of two results | D137. Test: `two_results_are_shown_for_any_short_region` |
 | A chain of `def`s that each multiply the wide number before by itself took over 40 s to check | D136. Test: `a_wide_number_has_a_largest_length` |

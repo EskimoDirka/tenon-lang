@@ -315,7 +315,7 @@ fn reading_a_ring_buffer_is_proven() {
     assert!(c.ok, "{}", c.json);
     // Copies one byte too many when the head is just past the end.
     let c = check(&good.replacen("  cmp r9, rcx\n  jae @bad\n", "  cmp r9, rcx\n  ja @bad\n", 1));
-    assert!(c.reports[0].level == Level::None && codes(&c) == [("E-INV", 41)], "{}", c.json);
+    assert!(c.reports[0].level == Level::None && codes(&c) == [("E-INV", 41), ("E-INV", 42)], "{}", c.json);
     // One store left out. The tests must reach the case where the buffer is usable, or they show nothing.
     let c = check(&good.replacen("  mov byte [rdi + rax], r11b\n", "", 1));
     let r = &c.reports[0];

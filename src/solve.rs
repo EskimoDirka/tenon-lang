@@ -21,6 +21,8 @@ pub const Z3_VERSION: &str = "5.5.0";
 const MOVES: usize = 32;
 /// Solver steps per question. Repeatable, unlike a time limit.
 pub const RLIMIT: u64 = 20_000_000;
+/// The longest question. The budget does not count the time to read one: 8 MB took minutes, and gave no answer.
+const LARGEST: usize = 2_000_000;
 /// The budget of a first try with few facts.
 const SHORT: u64 = 2_000_000;
 /// The budget of each question while repairs are compared. Not `SHORT`, whose tries do not count as a budget that ran out.
@@ -178,6 +180,8 @@ pub struct Solver {
     pub odd: Option<String>,
     /// Ask a failed claim once more with lines about `d[p + i]`? Not in the search for repairs, where it takes too long.
     pub again: bool,
+    /// Elements of sequences are any numbers for now: no step is worked out.
+    closed: bool,
 }
 
 fn find(name: &str, var: &str) -> Result<String, String> {
@@ -220,7 +224,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -251,7 +255,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -331,6 +335,9 @@ impl Solver {
         }
         let steps = self.steps.min(self.most);
         let (mut text, names) = smt(&asserts, &show, steps);
+        if text.len() > LARGEST {
+            return Verdict::out_of_steps();
+        }
         if let Some(n) = self.seed {
             let set = format!("(reset)\n(set-option :smt.random_seed {n})\n(set-option :sat.random_seed {n})\n");
             text = text.replacen("(reset)\n", &set, 1);
@@ -647,6 +654,23 @@ impl Solver {
         if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {
             return Verdict::Proved;
         }
+        if !l0 && !elements(&[goal.m], &mut HashSet::new()).is_empty() {
+            let back = self.prove_back(facts, goal, cands);
+            if back == Verdict::Proved {
+                return back;
+            }
+            // What a callee or a line of a loop says about elements is often enough, whatever they are.
+            if self.prove_closed(facts, goal, cands) {
+                return Verdict::Proved;
+            }
+            // It was a matter of these steps, so the other ways seldom help and would use up their budgets.
+            if matches!(back, Verdict::Refuted(_)) {
+                if follows(goal) && self.prove_onwards(facts, goal, cands) || self.within(SHORT, facts, goal, cands, Use::All) {
+                    return Verdict::Proved;
+                }
+                return self.prove_at(facts, l0, goal, cands, show, Use::Once);
+            }
+        }
         // A state after a stretch of any length needs induction. All other ways would first use up their budgets,
         // so in the search for repairs only the shortest of them is tried.
         if !l0 && follows(goal) {
@@ -664,6 +688,41 @@ impl Solver {
             return Verdict::Proved;
         }
         v
+    }
+
+    /// A claim about any element that follows from lines about any element, at the place that it is about, with elements as
+    /// numbers of which nothing else is known.
+    fn prove_closed(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
+        let of = |t: T| elements(&[t], &mut HashSet::new()).into_iter().filter_map(|e| match node(e) {
+            N::Seq(s, _) => Some(s),
+            _ => None,
+        }).collect::<HashSet<u32>>();
+        let ours = of(goal.m);
+        if goal.vars.is_empty() || !facts.iter().any(|f| !f.f.vars.is_empty() && !f.views.is_empty() && !of(f.f.m).is_disjoint(&ours)) {
+            return false;
+        }
+        self.closed = true;
+        let proved = self.within(SHIFTED, facts, goal, cands, Use::Here);
+        self.closed = false;
+        proved
+    }
+
+    /// A claim about elements a few steps after those that the facts speak of: each round of a cipher, say. One about
+    /// a few elements in a row is proved for each.
+    fn prove_back(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> Verdict {
+        const MOST: u64 = 64;
+        let none = Verdict::Unknown("not a matter of a few steps".into());
+        match goal.vars[..] {
+            [] => self.prove_at(facts, false, goal, cands, &[], Use::Back),
+            [v] => match bound(goal.m, v, false).and_then(as_const) {
+                Some(n @ 1..=MOST) => {
+                    let each = (0..n).map(|k| self.prove_back(facts, &goal.at(&[b64(k)]), cands));
+                    each.into_iter().find(|v| *v != Verdict::Proved).unwrap_or(Verdict::Proved)
+                }
+                _ => none,
+            },
+            _ => none,
+        }
     }
 
     /// A claim about every element of a sequence in a range, by complete induction: it holds at `t` if it holds
@@ -757,7 +816,11 @@ impl Solver {
         // A promise from a callee can lead to elements that only another promise
         // describes, so those are followed a few steps.
         let follow = !given && facts.iter().any(|f| !f.views.is_empty() && !f.f.vars.is_empty());
-        let rounds = if follow { 3 } else { 1 };
+        let rounds = match follow {
+            true if pick == Use::Here && self.closed => 2,
+            true => 3,
+            false => 1,
+        };
         let mut asserts = vec![];
         // Those that speak of the goal's memory, or come from facts without `forall`.
         let mut near = vec![];
@@ -800,7 +863,13 @@ impl Solver {
         asserts.push(not(g.m));
         // The claim is about some sequences, so the steps of others would only make the question larger.
         let wanted = (pick == Use::Few).then(|| sequences(g.m));
+        if pick == Use::Back {
+            return self.back_to_known(&asserts, 8, 3);
+        }
         // Most proofs need one step of a sequence, but eight steps for each byte are common too.
+        if self.closed {
+            return self.sat(&asserts, &[]);
+        }
         for steps in [1, 8] {
             for few in [true, false] {
                 let facts = if few { &near } else { &asserts };
@@ -816,6 +885,123 @@ impl Solver {
             }
         }
         unreachable!()
+    }
+
+    /// The facts, and the steps that lead from the elements in the goal, the last of these terms, back to elements that the
+    /// other facts speak of, if some of them are more than one step apart. Where the facts say which case of a step
+    /// applies, only that case is there, so the solver can put in the element what it is.
+    /// A comparison that they do not settle, such as whether a place is 0, makes two questions, up to `splits` deep.
+    fn back_to_known(&mut self, facts: &[T], most: usize, splits: usize) -> Verdict {
+        let none = Verdict::Unknown("not a matter of a few steps".into());
+        let given = self.pinned(facts);
+        let mut memo = written_out(&given);
+        let Some((_, rest)) = given.split_last() else { return none };
+        let known = elements(rest, &mut HashSet::new());
+        let known: HashSet<T> = known.into_iter().map(|t| match node(t) {
+            N::Seq(k, i) => element(k, narrow(i, &mut memo)),
+            _ => t,
+        }).collect();
+        let facts: Vec<T> = given.iter().map(|t| narrow(*t, &mut memo)).filter(|t| as_bool(*t) != Some(true)).collect();
+        let Some((goal, rest)) = facts.split_last() else { return none };
+        let numbers: Vec<T> = rest.iter().filter(|t| !reads_memory(**t)).copied().collect();
+        if !leads_back(*goal, &known, most) {
+            return none;
+        }
+        let mut seen = known.clone();
+        let mut now = elements(&[*goal], &mut seen);
+        let (mut means, mut rest) = (HashMap::new(), facts.clone());
+        let mut order: Vec<T> = vec![];
+        for _ in 0..most {
+            let mut cases = self.cases(&numbers, &now.iter().map(|t| unfold(*t)).collect::<Vec<T>>());
+            let steps: Vec<T> = now.iter().map(|t| subst(unfold(*t), &mut cases)).collect();
+            if let (Some(c), true) = (comparisons(&steps).first(), splits > 0) {
+                for c in [*c, not(*c)] {
+                    let mut facts = given.clone();
+                    facts.insert(facts.len() - 1, c);
+                    let v = self.back_to_known(&facts, most, splits - 1);
+                    if v != Verdict::Proved {
+                        return v;
+                    }
+                }
+                return Verdict::Proved;
+            }
+            for (e, says) in now.iter().zip(&steps) {
+                match node(*says) {
+                    N::Eq(a, v) if a == *e => {
+                        means.insert(*e, v);
+                    },
+                    N::Eq(v, a) if a == *e => {
+                        means.insert(*e, v);
+                    },
+                    _ => rest.push(*says),
+                }
+            }
+            order.extend(&now);
+            now = elements(&steps, &mut seen);
+            if now.is_empty() {
+                break;
+            }
+        }
+        // The furthest back come first, so that each element is written out all the way.
+        let mut memo = HashMap::new();
+        for t in &known {
+            let is = rest.iter().find_map(|f| match node(*f) {
+                N::Eq(a, v) if a == *t && elements(&[v], &mut HashSet::new()).is_empty() => Some(v),
+                N::Eq(v, a) if a == *t && elements(&[v], &mut HashSet::new()).is_empty() => Some(v),
+                _ => None,
+            });
+            if let Some(v) = is {
+                memo.insert(*t, v);
+            }
+        }
+        for e in order.into_iter().rev() {
+            write_out(e, &mut means, &mut memo);
+        }
+        let facts: Vec<T> = rest.into_iter().map(|t| narrow(t, &mut memo)).collect();
+        self.sat(&facts, &[])
+    }
+    /// The same facts, with the numbers in places of elements that can have one value only written as that value: after the
+    /// last pass of a loop, `k < 10` and `k + 1 >= 10` make `k` 9.
+    fn pinned(&mut self, facts: &[T]) -> Vec<T> {
+        let numbers: Vec<T> = facts.iter().filter(|t| !reads_memory(**t)).copied().collect();
+        let places = elements(facts, &mut HashSet::new()).into_iter().flat_map(|e| kids(node(e)));
+        let vars: HashSet<T> = places.flat_map(|i| variables(i, |n| matches!(n, N::Var(64, _)))).collect();
+        let mut vars: Vec<T> = vars.into_iter().collect();
+        vars.sort();
+        let Verdict::Refuted(guess) = self.sat(&numbers, &vars) else { return facts.to_vec() };
+        let mut memo = HashMap::new();
+        for (v, k) in vars.into_iter().zip(guess) {
+            let mut ask = numbers.clone();
+            ask.push(not(eq(v, b64(k))));
+            if self.sat(&ask, &[]) == Verdict::Proved {
+                memo.insert(v, b64(k));
+            }
+        }
+        facts.iter().map(|t| subst(*t, &mut memo)).filter(|t| as_bool(*t) != Some(true)).collect()
+    }
+    /// The comparisons of numbers in these terms whose answer the facts settle, with the answer.
+    fn cases(&mut self, facts: &[T], terms: &[T]) -> HashMap<T, T> {
+        let open = comparisons(terms);
+        // What holds in one case that fits the facts is the guess, for all at once.
+        let show: Vec<T> = open.iter().map(|c| ite(*c, b64(1), b64(0))).collect();
+        let Verdict::Refuted(guess) = self.sat(facts, &show) else { return HashMap::new() };
+        let mut says: Vec<(T, bool)> = open.into_iter().zip(guess).map(|(c, v)| (c, v == 1)).collect();
+        loop {
+            let all = says.iter().map(|(c, yes)| if *yes { *c } else { not(*c) }).fold(bool(true), conj);
+            let mut ask = facts.to_vec();
+            ask.push(not(all));
+            let show: Vec<T> = says.iter().map(|(c, _)| ite(*c, b64(1), b64(0))).collect();
+            match self.sat(&ask, &show) {
+                Verdict::Proved => break,
+                // Those that are otherwise in another case are not settled.
+                Verdict::Refuted(now) => {
+                    let mut now = now.into_iter();
+                    says.retain(|(_, yes)| now.next() == Some(*yes as u64));
+                }
+                _ => return HashMap::new(),
+            }
+        }
+        says.into_iter().map(|(c, yes)| (c, bool(yes))).collect()
     }
 }
 
@@ -836,6 +1022,8 @@ enum Use {
     Given,
     /// The same, and only the steps of sequences that the goal needs.
     Few,
+    /// All of them, and only the steps from the goal's elements back to those that the facts speak of.
+    Back,
 }
 
 /// The places in runs in which each is one more than the place before. `at` starts with the newest write.
@@ -913,7 +1101,8 @@ fn follows(g: &Formula) -> bool {
     matches!(g.vars[..], [v] if any_node(g.m, |n| matches!(n, N::Seq(_, i) if mentions(i, v))))
 }
 
-/// The end of the range in a claim about all `v` in `a..b`: `b` in the condition `v < b`.
+/// The end of the range in a claim about all `v` in `a..b`: `b` in the condition `v < b`. The range is the first condition
+/// of every `forall`, and this takes the first that it finds, so nothing may be put before it: see `prove_back`.
 fn bound(t: T, v: T, condition: bool) -> Option<T> {
     match node(t) {
         N::Ult(a, b) => (condition && a == v && !mentions(b, v)).then_some(b),
@@ -1234,6 +1423,71 @@ fn with_steps(facts: &[T], steps: usize, wanted: Option<&HashSet<u32>>) -> (Vec<
     }
     let more = !elements(&out[from..], &mut seen).is_empty();
     (out, more)
+}
+/// Puts in place of an element what its step says it is, after the elements that the step speaks of.
+fn write_out(e: T, means: &mut HashMap<T, T>, memo: &mut HashMap<T, T>) {
+    if let Some(v) = means.remove(&e) {
+        for before in elements(&[v], &mut HashSet::new()) {
+            write_out(before, means, memo);
+        }
+        let v = narrow(v, memo);
+        memo.insert(e, v);
+    }
+}
+/// The comparisons of numbers in these terms.
+fn comparisons(terms: &[T]) -> Vec<T> {
+    let (mut todo, mut seen, mut out) = (terms.to_vec(), HashSet::new(), vec![]);
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            match node(t) {
+                N::Eq(..) | N::Ult(..) if !reads_memory(t) => out.push(t),
+                n => todo.extend(kids(n)),
+            }
+        }
+    }
+    out
+}
+/// Are there elements in the goal that lead back to known ones in more than one step? A look at the terms alone.
+fn leads_back(goal: T, known: &HashSet<T>, most: usize) -> bool {
+    const MOST: usize = 400;
+    let mut seen = known.clone();
+    let mut now = elements(&[goal], &mut seen);
+    let mut count = 0;
+    for step in 0..most {
+        let steps: Vec<T> = now.iter().map(|t| unfold(*t)).collect();
+        if step > 0 && elements(&steps, &mut HashSet::new()).iter().any(|e| known.contains(e)) {
+            return true;
+        }
+        now = elements(&steps, &mut seen);
+        count += now.len();
+        if now.is_empty() || count > MOST {
+            return false;
+        }
+    }
+    false
+}
+/// What to put in place of each variable that one of the facts gives a value. It speaks only of variables
+/// that are older, so this comes to an end.
+fn written_out(facts: &[T]) -> HashMap<T, T> {
+    let older = |v: T, t: T| variables(t, |n| matches!(n, N::Var(..))).iter().all(|x| *x < v);
+    let mut is: Vec<(T, T)> = vec![];
+    for f in facts {
+        if let N::Eq(a, b) = node(*f) {
+            for (v, t) in [(a, b), (b, a)] {
+                if matches!(node(v), N::Var(..)) && !is.iter().any(|x| x.0 == v) && older(v, t) {
+                    is.push((v, t));
+                    break;
+                }
+            }
+        }
+    }
+    is.sort();
+    let mut memo = HashMap::new();
+    for (v, t) in is {
+        let t = narrow(t, &mut memo);
+        memo.insert(v, t);
+    }
+    memo
 }
 /// The sequences that a term speaks of, and those that their steps are defined with.
 fn sequences(t: T) -> HashSet<u32> {

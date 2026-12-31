@@ -33,13 +33,14 @@ HTTP = ["--test", "http", "--", "c_calls"]
 SECOND = ["--test", "build", "--", "solver"]
 NATIVE = ["--test", "native"]
 DEFS = ["--test", "names"]
+OWN = ["--test", "elements", "--", "own_earlier", "false_line"]
+KNOWN = ["--test", "elements", "--", "known_element"]
+BACK = ["--test", "elements", "--", "no_case", "own_earlier"]
 SUMS = ["--test", "language", "--", "both_read", "long_sums"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
-    ("src/contract.rs", "let ix = if let Expr::Call { is, .. } = &**ix { is } else { ix };", "", DEFS, "parameters: a step of a sequence does not see through a use"),
-    ("src/contract.rs", "if *old || **ix != Expr::Name(var.into()) {", "if *old {", DEFS, "parameters: a step of a sequence may use any element of its own"),
     ("src/syntax.rs", "if params.len() != args.len() {", "if params.len() < args.len() {", DEFS, "parameters: one argument may be missing"),
     ("src/syntax.rs", "params.iter().zip(args).collect();", "params.iter().zip(args.into_iter().rev()).collect();", DEFS, "parameters: arguments in the wrong order"),
     ("src/syntax.rs", "matches!(e, Expr::Name(n) if n == w.0)", "matches!(e, Expr::Name(n) if n == with[0].0)", DEFS, "parameters: only the first is put in"),
@@ -209,6 +210,29 @@ BUGS = [
     ("src/symex.rs", "        for r in &info.regs {\n", "        for r in &info.regs {\n            if st.regs[*r as usize] == self.e.regs[*r as usize] {\n                continue;\n            }\n", MOVES, "pointers: a loop does not forget what a register held at entry"),
     ("src/symex.rs", "        for r in &c.clobber {\n", "        for r in &c.clobber {\n            if st.regs[*r as usize] == self.e.regs[*r as usize] {\n                continue;\n            }\n", MOVES, "pointers: a call does not forget what a register held at entry"),
     ("src/symex.rs", "    fn ins(&mut self, st: &mut State, x: &Ins, line: usize) {\n", "    fn ins(&mut self, st: &mut State, x: &Ins, line: usize) {\n        if matches!((x.op, x.dst, x.src), (Op::Mov, Opnd::Reg((3, _)), Opnd::Imm(_))) {\n            return;\n        }\n", MOVES, "pointers: a number put into rbx is overlooked"),
+    # Earlier elements in a step, and steps back to known elements (D143, D144).
+    ("src/contract.rs", "self.need(s, ule(i, last));", "", OWN, "steps: any element of its own may be used"),
+    ("src/contract.rs", "self.need(s, ule(i, last));", "self.need(s, ule(i, add(last, b64(1))));", OWN, "steps: the element itself may be used"),
+    ("src/contract.rs", "vec![(q.var.clone(), k - 1)]", "vec![(q.var.clone(), k)]", OWN, "steps: a run works out the next element"),
+    ("src/interp.rs", "Ok(false) => wrong.push(c.line),", "Ok(false) if wrong.is_empty() => wrong.push(c.line),\n                        Ok(false) => {}", OWN, "steps: a run shows only the first false line"),
+    ("src/check.rs", "let on = runs(b, f, &past, false);", "let on = runs(b, f, &past, true);", OWN, "steps: a run stops at the false line"),
+    ("src/term.rs", "n > 0 && m & !mask(n) == 0", "n > 0", RULES, "steps: a mask with bits that are not known"),
+    ("src/term.rs", ".min(width(t)), v.wrapping_mul(k))", ".min(width(t)), v)", RULES, "steps: low bits of a product"),
+    ("src/term.rs", "as_const(c).unwrap().wrapping_mul(k)", "as_const(c).unwrap()", RULES, "steps: a product of a sum"),
+    ("src/term.rs", "*plus = plus.wrapping_add(v.wrapping_mul(times))", "*plus = plus.wrapping_add(v)", RULES, "steps: a constant in an index is not multiplied"),
+    ("src/term.rs", "go(b, times.wrapping_neg(), sum, plus, left);", "go(b, times, sum, plus, left);", RULES, "steps: a difference in an index is taken for a sum"),
+    ("src/term.rs", "    if left == 0 {\n        return mk(N::Seq(k, i));\n    }\n", "", RULES, "steps: a long index is cut off"),
+    ("src/term.rs", "if m & m.wrapping_add(1) == 0 && m != 0 =>", "if m != 0 =>", RULES, "steps: any mask cuts to low bits"),
+    ("src/term.rs", "cat(zx(32, x), zx(32, x))", "cat(zx(32, x), bv(32, 0))", RULES, "steps: only one copy for a rotation"),
+    ("src/term.rs", "N::Seq(OWN, _) => element(own, k[0]),", "N::Seq(OWN, _) => element(own, add(k[0], b64(1))),", OWN, "steps: a step takes the element after"),
+    ("src/solve.rs", "for c in [*c, not(*c)] {", "for c in [*c] {", BACK, "steps: only one case is looked at"),
+    ("src/solve.rs", "for c in [*c, not(*c)] {", "for c in [not(*c)] {", BACK, "steps: only the other case is looked at"),
+    ("src/solve.rs", "if self.sat(&ask, &[]) == Verdict::Proved {\n                memo.insert(v, b64(k));", "if self.sat(&ask, &[]) != Verdict::out_of_steps() {\n                memo.insert(v, b64(k));", BACK, "steps: a place is taken for the one tried"),
+    ("src/solve.rs", "says.retain(|(_, yes)| now.next() == Some(*yes as u64));", "says.retain(|_| now.next().is_some());\n                    break;", BACK, "steps: a comparison is taken as in the one case tried"),
+    ("src/solve.rs", "if follows(goal) && self.prove_onwards(facts, goal, cands) || self", "if self", KNOWN, "steps: a known element ends the search"),
+    ("src/solve.rs", "let each = (0..n).map(|k| self.prove_back", "let each = (1..n).map(|k| self.prove_back", BACK, "steps: the first element is left out"),
+    ("src/solve.rs", "let each = (0..n).map(|k| self.prove_back", "let each = (0..n - 1).map(|k| self.prove_back", BACK, "steps: the last element is left out"),
+    ("src/solve.rs", "self.closed = true;\n", "self.closed = true;\n        let goal = &Formula { m: bool(true), ..goal.clone() };\n", BACK, "steps: nothing is asked about elements as numbers"),
 ]
 
 
