@@ -12,6 +12,8 @@ extern "sysv64" {
     fn http_chunk_line(b: *const u8, n: u64, at: u64, o: *mut [u64; 4]) -> u64;
     fn http_chunk_size(b: *const u8, n: u64, i: u64, e: u64) -> u64;
     fn http_header_line(b: *const u8, n: u64, at: u64, o: *mut [u64; 5]) -> u64;
+    fn http_next_name(b: *const u8, n: u64, at: u64, i: u64, e: u64) -> u64;
+    fn http_name_kind(b: *const u8, n: u64, s: u64, e: u64) -> u64;
 }
 
 const MOST: usize = 64;
@@ -248,6 +250,53 @@ fn time() {
     }
 }
 
+/// Which lines of a head that was read already say how long the body is? Both count them by name.
+fn time_names() {
+    for (name, b) in [("short", SHORT), ("api", API), ("long", LONG)] {
+        let mut h = Head::new();
+        tenon(b, &mut h);
+        let (first, end) = (h.headers[0].0 .0 as u64, b.len() as u64 - 2);
+        let mut took: [Vec<f64>; 2] = Default::default();
+        for round in 0..101 {
+            let mut seen = [[0u64; 3]; 2];
+            for k in [round % 2, 1 - round % 2] {
+                let t = Instant::now();
+                for _ in 0..5_000 {
+                    let mut n = [0u64; 3];
+                    if k == 0 {
+                        let (p, len) = (black_box(b).as_ptr(), b.len() as u64);
+                        let mut i = first;
+                        loop {
+                            i = unsafe { http_next_name(p, len, first, i, end) };
+                            if i == end {
+                                break;
+                            }
+                            n[unsafe { http_name_kind(p, len, i, end) } as usize] += 1;
+                            i += 1;
+                        }
+                    } else {
+                        let h = black_box(&h);
+                        for ((s, e), _) in &h.headers[..h.count] {
+                            let name = &b[*s..*e];
+                            for (k, want) in [&b"host"[..], b"content-length", b"transfer-encoding"].iter().enumerate() {
+                                n[k] += name.eq_ignore_ascii_case(want) as u64;
+                            }
+                        }
+                    }
+                    seen[k] = black_box(n);
+                }
+                took[k].push(t.elapsed().as_nanos() as f64 / 5_000.0);
+            }
+            assert!(seen[0] == seen[1]);
+        }
+        let [a, c] = took.map(|mut v| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        });
+        println!("names in {name}, {} headers: {a:.0} ns with Tenon, {c:.0} ns with a loop in Rust over the headers it already has", h.count);
+    }
+}
+
 fn time_chunks() {
     for b in [&b"5\r\n"[..], b"1f40\r\n", b"00000000003fffff\r\n", b"1f40;name=value\r\n"] {
         let mut ratio: Vec<f64> = (0..101)
@@ -281,6 +330,7 @@ fn main() {
         }
         _ => {
             time();
+            time_names();
             time_chunks();
         }
     }

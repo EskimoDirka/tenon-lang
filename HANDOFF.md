@@ -73,9 +73,9 @@ looking for fewer repairs loses some. The work on 1 s per edit ends here.
 D128 adds the first component of many blocks, `programs/http.tn`: request
 line and headers of HTTP/1.1, called from C, about as fast as `httparse`.
 [What got in the way](evidence/http/README.md#what-got-in-the-way) lists its
-gaps. D127 mended one of them, and D130 (names with parameters) another, D132 a third (lists). D131 adds the
-length of the body and chunked bodies. Next: contracts for lists of unknown
-length, which need induction, or another component.
+gaps. D127, D130 and D132 mended three of them. D131 and D134 add the body:
+length, chunks, and the rule that decides between them. No next piece is
+chosen.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
