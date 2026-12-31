@@ -70,9 +70,11 @@ new trusted code. D126 then looked at the ordinary edits that take longer.
 Two thirds have their verdict within 1 s and spend the rest on repairs, and
 looking for fewer repairs loses some. The work on 1 s per edit ends here.
 
-Next, recommended in D126 and not started: a first real component of many
-blocks, such as an HTTP/1.1 request parser, called from C and measured
-against Rust's `httparse`.
+D128 adds the first component of many blocks, `programs/http.tn`: request
+line and headers of HTTP/1.1, called from C, about as fast as `httparse`.
+[What got in the way](evidence/http/README.md#what-got-in-the-way) lists its
+gaps. D127 mended one of them. Next: weigh names for conditions with a
+parameter, then the length of the body and chunked bodies.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
