@@ -5,7 +5,7 @@ usage, from the repository root: refusals.py OLD NEW EDITS SEED [WORD...]
 Takes every block of the library, the samples, the tests and the benchmark solutions, and EDITS changed
 versions of each, drawn with SEED: another jump, an `inv` left out, a constant one higher. With words, only
 blocks or edits that contain one. Prints both times and whether the reports are the same, differ only in the
-example or questions, or differ in a verdict, message or repair. No `tenon serve` may run. The two slowest
+example or questions, or differ in a verdict, message or repair. No `tenon serve` may run. The three slowest
 blocks are left out."""
 import json
 import os
