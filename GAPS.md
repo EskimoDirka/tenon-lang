@@ -37,7 +37,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | A callee's promise about all elements is used at the places that the claim and the code name, also when the two see the memory in elements of different size (D103). A claim that needs it anywhere else is refused, although it is true | When a real routine hits it: a step of the caller that reads the place is enough |
-| A list whose length is only known at the end, each entry starting where the one before ended, such as all headers of a request, cannot have a contract that counts as strong: that needs induction (D127) | Return one entry for each call, as the HTTP parser does. Revisit if callers need the list |
+| The table of all headers of a request, with every rule about each line, is too much for one contract: the check for one result gave no answer in 100 s (D132) | Return one line for each call, as the HTTP parser does, or say where entries start by the bytes before them. Simple lists work since D132 |
+| Elements that build on those after them, from the last to the first, are refused as not proven (D132) | When a real routine works that way |
 | Once an online test machine refused to start a process, and the cause is not known (D129) | The runner now waits and tries again, and names the reason if that does not help. Look at it again if a check ever ends with "fork failed: ..." |
 | A few weak contracts with a short region are refused with "could not prove" and no example of two results, such as `forall i in 0..14: d[i] == d[i + 1]` with `loose d[6..8]` (found in the review of D127) | The search for two results tries a `forall` at 0 to 4 only. Try it at all places of a short region |
 | A chain of plain `def`s that each multiply the wide number before by itself can still take over 40 s to check: the numbers double in length (found in the review of D130) | Nobody needs such lengths yet. If so, limit the length of a wide number, not only the pieces of a line |
@@ -104,6 +105,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 |---|---|
 | A condition that is said of several things had to be written out each time | D130, `def name(x) = ...`. Test: `a_use_means_its_text` |
 | A contract line with 25 or more `+`, `-`, `*` in one sum took minutes or never ended, and so did a chain of `def`s that each use the one before twice | D130. Tests: `long_sums_are_read_at_once`, `a_line_has_a_largest_size` |
+| A contract in which each element of a region builds on the ones before it, for any length, was refused | D132, by induction. Test: `a_list_of_any_length_must_be_fixed` |
 | A contract with several results in memory, each defined by the one before, was refused with `E-UNKNOWN` | D127, for regions of up to 16 elements. Test: `elements_that_build_on_each_other_are_fixed` |
 | The online check for signed reviews took its judge from the branch that a pull request aims at. A planted branch with a judge that accepts everything gave a green check, which by GitHub's rules stays when the pull request is aimed at `main` later (D51, D86). It took the right to push. Replayed, not tried on GitHub | D123: `main` is always the judge, and no other aim passes. Test: `tests/trust-job.py` |
 | An unfinished boundary case was counted as a mandatory small input after the first D118 correction | D118. Test `search_probe_can_be_unfinished` retains L2 on a proven loop |

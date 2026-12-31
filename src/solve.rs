@@ -1123,6 +1123,21 @@ fn shifts(f: &Formula, at: T) -> Vec<T> {
     out
 }
 
+/// Places beside `t` that the facts lead to: with a line about `d[i]` and `d[i - 1]`, `t - 1` and `t + 1`.
+pub fn beside(facts: &[Fact], t: T) -> Vec<T> {
+    let mut out = vec![];
+    for f in facts.iter().filter(|f| f.f.vars.len() == 1) {
+        let on = f.f.idx.iter().filter(|ix| counts_from(**ix, f.f.vars[0])).map(|ix| subst(*ix, &mut HashMap::from([(f.f.vars[0], t)])));
+        for p in on.chain(shifts(&f.f, t)) {
+            if p != t && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out.truncate(8);
+    out
+}
+
 /// Every read of written memory at exactly `i`: the read, the memory below all
 /// the writes, and where they went.
 fn reads_at(t: T, i: T, seen: &mut HashSet<T>, out: &mut Vec<(T, T, Vec<T>)>) {

@@ -736,32 +736,39 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
         }
         !fixed
     });
-    for (name, g) in goals {
-        let why = match sv.prove_shifted(&facts, &g, &outs) {
+    // The regions whose elements were not yet taken in order.
+    let mut long: Vec<usize> = (0..goals.len()).filter(|k| !goals[*k].1.vars.is_empty()).collect();
+    let mut k = 0;
+    while k < goals.len() {
+        let (name, g) = &goals[k];
+        let said = match sv.prove_shifted(&facts, g, &outs) {
             Verdict::Proved => {
                 // What is fixed helps to show the rest.
                 if g.vars.is_empty() {
-                    facts.push(Fact::new(g));
+                    facts.push(Fact::new(g.clone()));
                 }
+                k += 1;
                 continue;
             }
-            Verdict::Unknown(why) => {
-                let m = format!("could not decide whether the contract fixes `{name}`: {why}");
-                return ("unknown", vec![Diag::new("E-UNKNOWN", b.give[0].line, m).into()]);
-            }
-            Verdict::Refuted(_) => format!("the contract allows two different results for `{name}` from the same input"),
+            Verdict::Unknown(why) => Err(why),
+            Verdict::Refuted(_) => Ok(two_results(b, e, &facts, g, &outs, [(&na, &ma), (&nb, &mb)], sv)),
         };
-        return match two_results(b, e, &facts, &g, &outs, [(&na, &ma), (&nb, &mb)], sv) {
-            Some(ex) => {
-                let mut p = Problem::from(Diag::new("C-WEAK", b.give[0].line, why));
-                p.more.push(("example".into(), ex));
-                ("weak", vec![p])
-            }
-            None => {
-                let m = format!("could not prove that the contract allows only one result for `{name}`, nor find two; rules about entry values (`old d[i]`) are easier to show than rules about new ones");
-                ("unknown", vec![Diag::new("C-WEAK", b.give[0].line, m).into()])
-            }
+        if let Ok(Some(ex)) = said {
+            let m = format!("the contract allows two different results for `{name}` from the same input");
+            let mut p = Problem::from(Diag::new("C-WEAK", b.give[0].line, m));
+            p.more.push(("example".into(), ex));
+            return ("weak", vec![p]);
+        }
+        // Each element may depend on those before it, and this result on them all.
+        if let Some(at) = long.iter().position(|r| in_order(&facts, &goals[*r].1, &outs, sv)) {
+            facts.push(Fact::new(goals[long.remove(at)].1.clone()));
+            continue;
+        }
+        let d = match said {
+            Err(why) => Diag::new("E-UNKNOWN", b.give[0].line, format!("could not decide whether the contract fixes `{name}`: {why}")),
+            Ok(_) => Diag::new("C-WEAK", b.give[0].line, format!("could not prove that the contract allows only one result for `{name}`, nor find two; rules about entry values (`old d[i]`) are easier to show than rules about new ones, and an element may build on those before it, not on those after it")),
         };
+        return ("unknown", vec![d.into()]);
     }
     // Each `loose` line must free something that the `give` lines do not fix already.
     for l in &b.loose {
@@ -811,6 +818,16 @@ fn one_result(b: &Block, e: &Entry, loose: &[&Loose], [(na, ma), (nb, mb)]: [Sid
         }
     }
     goals
+}
+
+/// Induction over the elements of a region: if two results that agree on all elements before `t` agree on `t` too,
+/// for any `t`, they agree on every element.
+fn in_order(facts: &[Fact], g: &Formula, outs: &[T], sv: &mut Solver) -> bool {
+    let t = var(64);
+    let mut facts = facts.to_vec();
+    facts.push(Fact::new(Formula { m: implies(ult(g.vars[0], t), g.m), ..g.clone() }));
+    let around: Vec<T> = [t].iter().chain(outs).flat_map(|p| crate::solve::beside(&facts, *p)).chain(outs.iter().copied()).collect();
+    sv.prove(&facts, false, &g.at(&[t]), &around, &[]) == Verdict::Proved
 }
 
 /// Look for a small pair of results, then confirm both by evaluation.
