@@ -73,6 +73,12 @@ fn mistakes_in_the_headers_are_refused() {
         ("http_size_step", "  cmp r11, 5\n  ja @big\n", "", "E-GIVE"),
         ("http_size_step", "  cmp rdx, 2\n", "  cmp rdx, 3\n", "E-GIVE"),
         ("http_coded_step", "  shr r10, 8\n", "", "E-GIVE"),
+        // A second line of the same name counts as good, or a length beside `chunked`.
+        ("http_host_end", "  test r9, r9\n  jne @done\n", "", "E-GIVE"),
+        ("http_size_end", "  cmp r9, -1\n  jne @done\n", "", "E-GIVE"),
+        ("http_coded_end", "  test r9, r9\n  jne @done\n", "", "E-GIVE"),
+        ("http_body_kind", "  cmp r13, -1\n  jne @done\n", "", "E-GIVE"),
+        ("http_body_kind", "  need host <= 2\n", "", "E-GIVE"),
         ("http_coded_step", "  give rest == (if t == 8 then 0 else 0x64656b6e756863 >> 8 * t)\n", "", "C-WEAK"),
     ]);
 }

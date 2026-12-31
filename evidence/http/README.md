@@ -74,15 +74,17 @@ Reading all headers with `http_headers`, against `httparse::parse_headers` and a
 
 | Headers of | Tenon, ns | Rust, ns | Ratio |
 |---|---|---|---|
-| short | 63 | 48 to 49 | 1.28 to 1.31 |
-| API | 155 to 156 | 128 | 1.21 |
-| browser | 195 to 196 | 216 to 218 | 0.89 to 0.91 |
+| short | 63 to 64 | 49 to 52 | 1.22 to 1.28 |
+| API | 166 to 168 | 131 to 134 | 1.25 to 1.28 |
+| browser | 202 to 208 | 212 to 225 | 0.93 to 0.96 |
+
+Measured after four small decisions became blocks of their own (D142). The same block without them took 74 to 76, 166 to 170 and 211 to 212 ns on that day.
 
 The first version, one byte at a time, took 1.6 to 3.0 times as long as `httparse`.
 
 ## Time to check
 
-`http_headers` alone takes 73 to 96 s with five Z3 seeds, all other blocks together about 50 s. That is far from one second, and a wrong edit of it is worse: five of them took 114 to 122 s to be refused, a missing length check 6 s. The three blocks for one byte of a value take less than a second each, which is why they are blocks of their own.
+`http_headers` alone takes 22 to 29 s with five Z3 seeds, the whole file 64 s. It took 73 to 96 s at first. Induction before all other ways (D141) made that 31 to 39 s, and fewer paths (D142) the rest. That is still far from one second. Five wrong edits of it take 7 to 58 s to be refused; before D141 most took about 2 minutes. The seven small blocks beside it take less than a second each, which is why they are blocks of their own.
 
 With `tenon serve`, eight wrong edits of `http_request_line` and `http_header_line` took 0.8 to 1.9 s, and three of `http_value_end`, which reads 16 bytes on each pass, 2 to 9 s.
 

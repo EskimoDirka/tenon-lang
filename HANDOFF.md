@@ -77,8 +77,8 @@ gaps. D127, D130 and D132 mended three of them. D131 and D134 add the body:
 length, chunks, and the rule that decides between them. D139 joins the last
 of these with the headers: `http_headers` reads all of them in one call, checks
 `Host`, and says how long the body is. Its contract needs the induction of
-D138. It is also the slowest block to check, about 80 s, so its speed of
-checking is the first thing to look at. No next piece is chosen.
+D138. It is also the slowest block to check: D141 and D142 took that from
+about 80 s to 25 s, and no single cause is left. No next piece is chosen.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.

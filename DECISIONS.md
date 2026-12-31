@@ -1418,3 +1418,10 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **What it could cost:** a repair of a block with such a claim, if only the ways left out prove it. Those blocks got no repairs before either when they needed induction, since that was not tried for repairs.
 - **Result** (tested, four cores, five Z3 seeds): `http_headers` as it is takes 31 to 39 s, before 73 to 96 s. Three wrong edits of it in smaller blocks took 103, 121 and 85 s after the first change and 58, 49 and 36 s with the second. 340 other blocks and edits of them, 71 with repairs, give the same report as before, in 994 s instead of 1010 s.
 - **What is left:** no question stands out any more. The rest is about 600 claims on as many paths, so fewer paths are the next thing.
+
+## D142. Four small decisions of `http_headers` are blocks of their own
+
+- **Why:** after D141 the time to check `http_headers` was spread over 610 claims. Each decision near the end of a path doubles the paths after it, and each path proves the whole contract or the whole `inv` again.
+- **Options:** (a) `cmov` instead of jumps, which also gives one path; (b) blocks of their own. (b): each has a contract of one line that an agent can read and edit alone, and it is checked in less than a second.
+- **Choice:** `http_host_end`, `http_size_end` and `http_coded_end` say what is known of a header after its value has ended, `http_body_kind` how long the body is. The contract of `http_headers` stays as it was. Another agent challenged the four contracts with 112,607 cases and found nothing.
+- **Result** (tested, four cores): 395 claims. 22 to 29 s with five Z3 seeds instead of 31 to 39. It runs as fast as before or slightly faster. Five wrong edits take 7 to 58 s to be refused, and a mistake in one of the four decisions, which took minutes before, less than a second.
