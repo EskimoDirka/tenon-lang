@@ -1326,3 +1326,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **The older blocks** use names with parameters now (D130). Their contracts say the same; another agent approved the new headers. `http_request_line` has `named(o[0])` where one condition stood seven times.
 - **Result** ([figures](evidence/http/README.md)): proven with both solvers. On a million random chunk lines, no difference from `httparse` that is not on purpose. A chunk line takes 1.0 to 2.3 times as long as with `httparse`, a few nanoseconds for each chunk: it is read twice, and the calls count for such short lines.
 - **Tests:** `tests/http.c`, `mistakes_in_the_body_are_refused`.
+
+## D132. The elements of a region of any length may build on those before them
+
+- **Question:** `d[0] == a` and `d[i] == d[i - 1] ^ b[i]` allow one result only, but the check asked about each element without knowing anything about the others, and refused. The same for a decoder that copies from further back, and for a list where each entry says where the next one starts. D127 mended this for up to 16 elements.
+- **Options:** (a) leave it, and have authors write a `seq`, which cannot say "the element `b[i]` places back"; (b) a line in the header that names the order of the elements, so more language; (c) induction: show that two results that agree on all elements before `t` agree on `t`, for any `t`.
+- **Choice:** (c), only when the question without it fails, and after the search for two results. What it shows also helps with the results that depend on the region, such as the length of a list.
+- **Why it is sound:** it is complete induction over the element number. The assumption covers only elements before `t`, and elements that `loose` frees in both results are left out of it. Which places the solver looks at can miss a proof, never invent one.
+- **Result** (tested): on 900 random contracts, 48 that were refused are now accepted, no other verdict changed, and the checks took 0.3 to 1.1 s longer for each 300. A search through all results with up to 4 elements found no second result for any contract that is accepted, there and in 100 more. Tests: `a_list_of_any_length_must_be_fixed`, and five planted bugs, all caught.
+- **Not covered:** elements that build on those after them. And the table of all headers of an HTTP request, for which this was first meant: with every rule about each line, the question is too hard for the solver (no answer in 100 s).

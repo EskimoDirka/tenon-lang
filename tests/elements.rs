@@ -70,6 +70,55 @@ fn each_element_of_a_short_region_must_be_fixed() {
     assert_eq!(strong(3, "d[0] == d[1] / d[1] == d[2] / d[2] == d[0]", ""), "weak");
 }
 
+/// Elements that build on the ones before them, in a region of any length: by induction, first element first.
+#[test]
+fn a_list_of_any_length_must_be_fixed() {
+    let says = |head: &str, give: &str, loose: &str| {
+        let give: String = give.split(" / ").map(|g| format!("  give {g}\n")).collect();
+        let c = check(&format!("block f\n  in rdi = d: &mut [u16; n]\n  in rsi = n: u64\n{head}  clobber none\n  stack 0\n{give}{loose}{{\n  ret\n}}\n"));
+        c.reports[0].contract.unwrap()
+    };
+    let b = "  in rdx = b: &[u8; n]\n";
+    let count = "  in rdx = b: &[u8; n]\n  out rcx = c: u64\n";
+    let first = "n > 0 => d[0] == 7";
+    for (head, give, loose) in [
+        ("", "n > 0 => d[0] == 7 / forall i in 1..n: d[i] == d[i - 1] ^ (d[i - 1] >> 3)", ""),
+        ("", "n > 0 => d[0] == 7 / forall i in 0..n: i + 1 < n => d[i + 1] == d[i] ^ (d[i] >> 3)", ""),
+        ("", "forall i in 0..n: i < 2 => d[i] == i / forall i in 2..n: d[i] == d[i - 1] ^ d[i - 2]", ""),
+        // A copy from a place further back, as a decoder makes it.
+        (b, "forall i in 0..n: d[i] == (if b[i] > 0 && b[i] <= i then d[i - b[i]] else b[i])", ""),
+        // A list whose length is a result: each entry says where the next one is.
+        (count, "c <= n / c > 0 => d[0] == b[0] / forall i in 1..c: d[i - 1] < n && d[i] == d[i - 1] + b[d[i - 1]] / c > 0 && c < n => d[c - 1] >= n / n > 0 => c > 0 / forall i in c..n: d[i] == old d[i]", ""),
+        ("", "n > 0 => d[0] == 7 / n > 1 => d[n - 1] <= 9 / forall i in 1..n: i + 1 < n => d[i] == d[i - 1]", "  loose d[1..n]\n"),
+    ] {
+        assert_eq!(says(head, give, loose), "strong", "{give}");
+    }
+    for (head, give, loose) in [
+        // No first element, or a gap after it.
+        ("", "forall i in 1..n: d[i] == d[i - 1]", ""),
+        ("", "n > 0 => d[0] == 7 / forall i in 2..n: d[i] == d[i - 1]", ""),
+        ("", "n > 0 => d[0] == 7 / forall i in 1..n: d[i] <= d[i - 1]", ""),
+        // Elements that build on themselves or on each other.
+        ("", "forall i in 0..n: d[i] == d[i]", ""),
+        ("", "forall i in 0..n: d[i] == d[n - 1 - i]", ""),
+        ("", "forall i in 0..n: i + 1 < n => d[i] == d[i + 1]", ""),
+        (b, "forall i in 0..n: d[i] == (if b[i] <= i then d[i - b[i]] else b[i])", ""),
+        // The length is free, so the entries after it are.
+        (count, "c <= n / c > 0 => d[0] == b[0] / forall i in 1..c: d[i - 1] < n && d[i] == d[i - 1] + b[d[i - 1]] / forall i in c..n: d[i] == old d[i]", ""),
+        // The same, further on than the search for two results looks.
+        ("", "n > 0 => d[0] == 7 / forall i in 1..n: i != 6 => d[i] == d[i - 1]", ""),
+        // The elements are fixed, the other result is not, for a length that the search for two results does not try.
+        (count, "n > 0 => d[0] == 7 / forall i in 1..n: d[i] == d[i - 1] / n != 5 => c == 0", ""),
+        // What is free cannot fix another element.
+        ("", "n > 0 => d[0] == 7 / forall i in 1..n: i != 1 => d[i] == d[i - 1]", "  loose d[1..(if n > 1 then 2 else 1)]\n"),
+    ] {
+        assert_ne!(says(head, give, loose), "strong", "{give}");
+    }
+    assert_eq!(says("", first, ""), "weak");
+    // True, but only by going from the last element to the first.
+    assert_eq!(says("", "n > 0 => d[n - 1] == 7 / forall i in 0..n: i + 1 < n => d[i] == d[i + 1]", ""), "unknown");
+}
+
 #[test]
 fn a_sorted_insert_is_proven_for_every_element_size() {
     let wide = program("insert_sorted");
