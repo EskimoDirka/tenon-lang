@@ -2,7 +2,10 @@
 //! another size than a callee's, and round a ring.
 use tenon::check::{check_source, Checked, Level};
 use tenon::interp::{self, Rng};
+use tenon::contract::Formula;
 use tenon::solve::Solver;
+use tenon::symex::Fact;
+use tenon::term::{self, b64, var};
 use tenon::{calls, contract};
 
 fn check(src: &str) -> Checked {
@@ -229,3 +232,47 @@ const ROUND_TRIP: &str = "block round_trip
   ret
 }
 ";
+
+/// A header line that starts with `content-length:`: 18 bytes are read around each place, and the claim is about all places.
+#[test]
+fn a_claim_that_reads_far_around_each_place_is_proven() {
+    let src = program("next_length");
+    proven("next_length", &src);
+    // The found line is passed over, or the search for the next line starts too late.
+    refused(&src, "  test rax, rax\n  je @skip\n", "  test rax, rax\n  je @skip\n  jmp @skip\n");
+    refused(&src, "  mov rdx, rbx\n  call next_line\n", "  lea rdx, [rbx + 1]\n  call next_line\n");
+}
+
+/// A `loose` line for elements that follow from those before them frees nothing.
+#[test]
+fn a_loose_line_for_a_list_that_is_fixed_must_go() {
+    for (loose, want) in [("d[1..n]", true), ("d[(if n > 1 then n - 1 else n)..n]", true), ("d[0..n]", false)] {
+        let first = if want { "n > 0 => d[0] == 7" } else { "n > 0 => d[0] <= 7" };
+        let c = check(&format!("block f\n  in rdi = d: &mut [u16; n]\n  in rsi = n: u64\n  clobber none\n  stack 0\n  give {first}\n  give forall i in 1..n: d[i] == d[i - 1]\n  loose {loose}\n{{\n  ret\n}}\n"));
+        assert_eq!((c.reports[0].contract, codes(&c).contains(&"C-LOOSE")), (Some("strong"), want), "{loose}: {}", c.json);
+    }
+}
+
+/// The claim in cases: each place that the facts name, and all others.
+#[test]
+fn no_place_is_left_out() {
+    let mut sv = Solver::new().unwrap();
+    let (m, p, q, i) = (term::arr_var(), var(64), var(64), var(64));
+    let is = |at, v| term::eq(term::sel(m, at), term::bv(8, v));
+    let at = |t, v| Fact::new(Formula { vars: vec![], m: is(t, v), idx: vec![t] });
+    let all = |m| Formula { vars: vec![i], m, idx: vec![i] };
+    let others = term::disj(term::eq(i, p), term::disj(term::eq(i, q), is(i, 1)));
+    let rest = Fact::new(all(others));
+    let mut says = |facts: &[Fact], l0| sv.prove_apart(facts, l0, &all(is(i, 1)), &[]);
+    assert!(says(&[at(p, 1), at(q, 1), rest.clone()], false));
+    // Not at one of the two places, or nothing known about the others.
+    assert!(!says(&[at(p, 2), at(q, 1), rest.clone()], false));
+    assert!(!says(&[at(p, 1), at(q, 2), rest.clone()], false));
+    assert!(!says(&[at(p, 1), at(q, 1)], false));
+    // Facts about memory do not count for safety.
+    let known = Fact { mem: true, ..at(q, 1) };
+    assert!(!says(&[at(p, 1), known, rest], true));
+    // Beside a place is another place.
+    let next = term::add(p, b64(1));
+    assert!(!says(&[at(p, 1), at(next, 2)], false));
+}
