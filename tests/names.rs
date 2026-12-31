@@ -179,6 +179,13 @@ fn a_line_has_a_largest_size() {
     let old = (1..=60).fold("def g0 = a ^ a".to_string(), |s, k| format!("{s} / def g{k} = g{0} ^ g{0}", k - 1));
     let c = check(&block(&format!("in rdi = a: u64 / clobber none / stack 0 / {old} / give g3 == 0"), "ret"));
     assert!(c.json.to_string().contains("this line has more than 4000 pieces"), "{}", c.json);
+    // Many uses inside each other take no longer than their size says.
+    let nest = |f: &str, n: usize, x: &str| format!("{}{x}{}", format!("{f}(").repeat(n), ")".repeat(n));
+    let defs = format!("def same(x) = x / def g(x) = x{} / def h(x) = {}", " | 0".repeat(62), nest("g", 30, "x"));
+    let one = format!("give {} == a", nest("same", 100, "h(a)"));
+    let start = std::time::Instant::now();
+    let b = parse(&block(&format!("in rdi = a: u64 / clobber none / stack 0 / {defs}{}", format!(" / {one}").repeat(10)), "ret")).unwrap();
+    assert!(resolve(&b[0]).is_ok() && start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     // As deep as it gets, on a thread with the usual stack.
     let long = format!("def f0(x) = x{}", " + 0".repeat(190));
     let deep = block(&format!("in rdi = a: u64 / clobber none / stack 0 / {long} / give {}a{} == a", "f0(".repeat(10), ")".repeat(10)), "ret");

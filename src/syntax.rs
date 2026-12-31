@@ -1210,32 +1210,33 @@ fn fill_in(e: &mut Expr, defs: &[(Def, usize)], line: usize) -> R<()> {
     if params.len() != args.len() {
         return err(line, format!("`{name}` takes {} arguments, not {}", params.len(), args.len()));
     }
-    let mut args = args.clone();
-    args.iter_mut().for_each(plain);
-    **is = c.e.clone();
-    plain(is);
-    let with: Vec<(&String, &Expr)> = params.iter().zip(&args).collect();
-    if put(is, &with, &mut PIECES.clone()).is_none() {
-        return too_long(line);
-    }
+    // Straight from what the arguments mean: copying the uses inside them first would double the work at each level.
+    let mut left = PIECES;
+    let mean = |e: &Expr, with: &[(&String, Expr)], left: &mut usize| meaning(e, with, left).map_or_else(|| too_long(line), Ok);
+    let args = args.iter().map(|a| mean(a, &[], &mut left)).collect::<R<Vec<Expr>>>()?;
+    let with: Vec<(&String, Expr)> = params.iter().zip(args).collect();
+    **is = mean(&c.e, &with, &mut PIECES.clone())?;
     Ok(())
 }
-/// Put the meaning in place of each `Call`.
-fn plain(e: &mut Expr) {
+/// The text with every use written out, and the arguments in place of the parameters. None if that takes too many pieces.
+fn meaning(e: &Expr, with: &[(&String, Expr)], left: &mut usize) -> Option<Expr> {
     if let Expr::Call { is, .. } = e {
-        *e = std::mem::replace(is, Expr::Max);
+        return meaning(is, with, left);
     }
-    parts(e).into_iter().for_each(plain);
-}
-/// Put the arguments in for the parameters. None if that takes too many pieces.
-fn put(e: &mut Expr, with: &[(&String, &Expr)], left: &mut usize) -> Option<()> {
-    if let Some(x) = with.iter().find(|w| matches!(&*e, Expr::Name(n) if n == w.0)) {
-        *e = x.1.clone();
-        *left = left.checked_sub(size(e, &[]))?;
-        return Some(());
+    if let Some((_, a)) = with.iter().find(|w| matches!(e, Expr::Name(n) if n == w.0)) {
+        return meaning(a, &[], left);
     }
     *left = left.checked_sub(1)?;
-    parts(e).into_iter().try_for_each(|x| put(x, with, left))
+    let mut m = |x: &Expr| meaning(x, with, left).map(Box::new);
+    Some(match e {
+        Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) | Expr::Wide { .. } | Expr::Call { .. } => e.clone(),
+        Expr::Elem { old, region, ix } => Expr::Elem { old: *old, region: region.clone(), ix: m(ix)? },
+        Expr::Not(x) => Expr::Not(m(x)?),
+        Expr::Bin(o, x, y) => Expr::Bin(*o, m(x)?, m(y)?),
+        Expr::Implies(x, y) => Expr::Implies(m(x)?, m(y)?),
+        Expr::If(x, y, z) => Expr::If(m(x)?, m(y)?, m(z)?),
+        Expr::Forall { some, var, lo, hi, body } => Expr::Forall { some: *some, var: var.clone(), lo: m(lo)?, hi: m(hi)?, body: m(body)? },
+    })
 }
 /// How many names, numbers and operators the line has, with the `def`s in it written out.
 fn size(e: &mut Expr, defs: &[(Def, usize)]) -> usize {
