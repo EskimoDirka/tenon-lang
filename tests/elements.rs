@@ -122,6 +122,25 @@ fn a_list_of_any_length_must_be_fixed() {
     assert_eq!(says("", "n > 0 => d[n - 1] == 7 / forall i in 0..n: i + 1 < n => d[i] == d[i + 1]", ""), "unknown");
 }
 
+/// A rule that reaches past the fourth element is tried at every place of a short region, so its two results are shown.
+#[test]
+fn two_results_are_shown_for_any_short_region() {
+    let shown = |head: &str, give: &str| {
+        let c = check(&format!("block t\n  in rdi = d: &mut [{head}]\n  clobber none\n  stack 0\n  {}\n{{\n  ret\n}}\n", give.replace(" / ", "\n  ")));
+        let p = c.reports[0].problems.iter().find(|p| p.d.code == "C-WEAK").unwrap_or_else(|| panic!("{}", c.json));
+        assert_eq!(c.reports[0].contract, Some("weak"), "{}", c.json);
+        assert!(p.d.msg.contains("allows two different results"), "{}", c.json);
+        c.json.to_string()
+    };
+    let j = shown("u8; 16", "give forall i in 0..14: d[i] == d[i + 1] / give d[15] == 0 / loose d[6..8]");
+    assert!(j.contains(r#""results":[{"d":"01010101010101010101010101010100"},{"d":"00000000000000000000000000000000"}]"#), "{j}");
+    shown("u8; 16", "give forall i in 0..16: d[i] <= 1 / give forall i in 0..15: d[i] == d[i + 1]");
+    shown("u64; 7", "give forall i in 0..6: d[i] == d[i + 1]");
+    // Fixed after all: no two results may be claimed.
+    let c = check("block t\n  in rdi = d: &mut [u8; 16]\n  clobber none\n  stack 0\n  give forall i in 0..15: d[i] == d[i + 1]\n  give d[15] == 0\n{\n  ret\n}\n");
+    assert!(!c.json.to_string().contains("allows two different results"), "{}", c.json);
+}
+
 #[test]
 fn a_sorted_insert_is_proven_for_every_element_size() {
     let wide = program("insert_sorted");

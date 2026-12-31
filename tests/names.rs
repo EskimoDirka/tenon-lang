@@ -166,6 +166,37 @@ fn a_live_line_takes_no_value_from_entry() {
 }
 
 /// Names that use names could make a short text endless.
+/// Each `*` doubles the length here, so a few lines would keep the checker busy for minutes.
+#[test]
+fn a_wide_number_has_a_largest_length() {
+    let src = |defs: &str, g: &str| block(&format!("in rdi = d: &mut [u64; 64] / in rsi = a: &[u64; 32] / clobber none / stack 0 / {defs}{g}"), "ret");
+    let says = |defs: &str, g: &str| check(&src(defs, g)).json.to_string();
+    let squares = |from: &str, n: usize| (1..=n).fold(format!("def w0 = {from} / "), |s, k| format!("{s}def w{k} = w{0} * w{0} / ", k - 1));
+    // The product of two of the widest, and shorter ones up to the same length.
+    let kept = "forall i in 0..64: d[i] == old d[i]";
+    for (defs, g) in [
+        ("def p = a[0..32] * a[0..32] / ".to_string(), "p == p"),
+        (squares("a[0..2]", 5), "w5 == w5"),
+        ("def s = a[0..31] * a[0..32] + a[0] / ".to_string(), "s == s"),
+        ("def s = (if a[0] == 0 then a[0..2] else a[0..32]) * a[0..32] - a[0..32] * a[0..32] / ".to_string(), "s == s"),
+    ] {
+        assert!(resolve(&parse(&src(&defs, &format!("give {kept} / give {g}"))).unwrap()[0]).is_ok(), "{defs}");
+    }
+    for (defs, g, n) in [
+        ("def p = a[0..32] * a[0..32] * 1 / ".to_string(), "p == 0", 65),
+        ("def p = a[0..32] * a[0..32] + 1 / ".to_string(), "p == 0", 65),
+        ("def p = 1 + a[0..32] * a[0..32] / ".to_string(), "p == 0", 65),
+        (squares("a[0..2]", 6), "w6 == 0", 128),
+        (squares("a[0..32]", 6), "w6 == 0", 128),
+        ("def s = (if a[0] == 0 then a[0..2] else a[0..32]) * a[0..32] * a[0..2] / ".to_string(), "s == 0", 66),
+        ("def s = (if a[0] == 0 then a[0..32] else a[0..2]) * a[0..32] * a[0..2] / ".to_string(), "s == 0", 66),
+        (String::new(), "d[0..32] * a[0..32] * a[0] == 0", 65),
+    ] {
+        let j = says(&defs, &format!("give {g}"));
+        assert!(j.contains("E-PARSE") && j.contains(&format!("a wide number of {n} elements; 64 is the most")), "{defs} {g}: {j}");
+    }
+}
+
 #[test]
 fn a_line_has_a_largest_size() {
     let defs = |n: usize| (1..=n).fold("def f0(x) = x ^ x".to_string(), |s, k| format!("{s} / def f{k}(x) = f{0}(x) ^ f{0}(x)", k - 1));
