@@ -1190,8 +1190,7 @@ fn write_out(b: &mut Block) -> R<()> {
     Ok(())
 }
 fn fill(e: &mut Expr, defs: &[(Def, usize)], line: usize) -> R<usize> {
-    let mut left = PIECES;
-    fill_in(e, defs, line, &mut left)?;
+    fill_in(e, defs, line)?;
     match size(e, defs) {
         n if n <= PIECES => Ok(n),
         _ => too_long(line),
@@ -1200,11 +1199,11 @@ fn fill(e: &mut Expr, defs: &[(Def, usize)], line: usize) -> R<usize> {
 fn too_long<X>(line: usize) -> R<X> {
     err(line, format!("with every `def` written out, this line has more than {PIECES} pieces"))
 }
-fn fill_in(e: &mut Expr, defs: &[(Def, usize)], line: usize, left: &mut usize) -> R<()> {
+fn fill_in(e: &mut Expr, defs: &[(Def, usize)], line: usize) -> R<()> {
     let Expr::Call { name, args, is } = e else {
-        return parts(e).into_iter().try_for_each(|x| fill_in(x, defs, line, left));
+        return parts(e).into_iter().try_for_each(|x| fill_in(x, defs, line));
     };
-    args.iter_mut().try_for_each(|a| fill_in(a, defs, line, left))?;
+    args.iter_mut().try_for_each(|a| fill_in(a, defs, line))?;
     let Some(((_, c, params), _)) = defs.iter().find(|d| d.0 .0 == *name) else {
         return err(line, format!("`{name}(..)`: no `def` above has this name"));
     };
@@ -1216,7 +1215,7 @@ fn fill_in(e: &mut Expr, defs: &[(Def, usize)], line: usize, left: &mut usize) -
     **is = c.e.clone();
     plain(is);
     let with: Vec<(&String, &Expr)> = params.iter().zip(&args).collect();
-    if put(is, &with, left).is_none() {
+    if put(is, &with, &mut PIECES.clone()).is_none() {
         return too_long(line);
     }
     Ok(())

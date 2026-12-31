@@ -31,6 +31,8 @@ SUMS = ["--test", "language", "--", "both_read", "long_sums"]
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
+    ("src/contract.rs", "let ix = if let Expr::Call { is, .. } = &**ix { is } else { ix };", "", DEFS, "parameters: a step of a sequence does not see through a use"),
+    ("src/contract.rs", "if *old || **ix != Expr::Name(var.into()) {", "if *old {", DEFS, "parameters: a step of a sequence may use any element of its own"),
     ("src/syntax.rs", "if params.len() != args.len() {", "if params.len() < args.len() {", DEFS, "parameters: one argument may be missing"),
     ("src/syntax.rs", "params.iter().zip(&args).collect();", "params.iter().zip(args.iter().rev()).collect();", DEFS, "parameters: arguments in the wrong order"),
     ("src/syntax.rs", "matches!(&*e, Expr::Name(n) if n == w.0)", "matches!(&*e, Expr::Name(n) if n == with[0].0)", DEFS, "parameters: only the first is put in"),

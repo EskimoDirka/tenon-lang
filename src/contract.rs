@@ -162,6 +162,7 @@ impl Rs<'_> {
             }
             Expr::Elem { old, region, ix } => {
                 if let Some((own, var)) = self.own.filter(|o| o.0 == region) {
+                    let ix = if let Expr::Call { is, .. } = &**ix { is } else { ix };
                     if *old || **ix != Expr::Name(var.into()) {
                         return self.bad(format!("a step may only use the element before it, `{own}[{var}]`"));
                     }

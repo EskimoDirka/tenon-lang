@@ -61,7 +61,7 @@ fn arguments_keep_their_moment() {
 #[test]
 fn written_out() {
     let head = "in rdi = b: &[u8; n] / in rsi = n: u64 / in rdx = m: u64 / clobber none / stack 0 / def half = n >> 1 / \
-         def twice(x) = x * 2 / def at(i, c) = i < n && b[i] == c / def both(i, j) = at(twice(i), half) || at(j, i)";
+         def twice(x) = x * 2 / def at(i, c) = i < n && b[i] == c / def both(i, j) = at(twice(i), half) || at(j, i) / def same(x) = x / seq q[0] = 0, q[k + 1] = q[same(k)] ^ same(q[k]), k < n";
     let line = |g: &str| {
         let b = parse(&block(&format!("{head} / give {g}"), "ret")).unwrap().remove(0);
         resolve(&b).unwrap_or_else(|d| panic!("{g}: {}", d.msg));
@@ -91,6 +91,7 @@ fn written_out() {
         // `j` and `i` are names of parameters elsewhere, and variables here.
         ("forall j in 0..n: forall i in 0..j: both(j, i)", "forall j in 0..n: forall i in 0..j: j * 2 < n && b[j * 2] == half || i < n && b[i] == j"),
         ("exists c in 0..n: at(c, b[c])", "exists c in 0..n: c < n && b[c] == b[c]"),
+        ("forall k in 0..n: q[k] >= twice(q[twice(k) >> 1])", "forall k in 0..n: q[k] >= q[k * 2 >> 1] * 2"),
         ("(if at(0, 1) then twice(1) else 0) < 3", "(if 0 < n && b[0] == 1 then 1 * 2 else 0) < 3"),
     ] {
         assert_eq!(line(named), line(text), "{named}");
@@ -140,6 +141,7 @@ fn wrong_use_is_refused() {
         ("def f(x) = x > 1", "need f(r) / give r == 1", 9, "`r` is an output; it exists only in `give`"),
         ("def f(x) = x > 1", "need f(old d[0]) / give r == 1", 9, "`old` is only for `give`, `inv` and `dec`; here memory already means entry"),
         ("def f(x) = b[x] + 0", "give r == 1 / loose d[f(0)..2]", 10, "a `loose` range cannot read memory; name the value with `def` first"),
+        ("def f(x) = x + 1", "seq q[0] = 0, q[k + 1] = q[f(k)], k < n / give r == 1", 9, "a step may only use the element before it, `q[k]`"),
         ("def f() = n > 1", "give f(r)", 8, ""),
         ("def f(x) = x > 1", "give f()", 9, ""),
         ("def f(2) = 2 > 1", "give f(2)", 8, ""),
@@ -179,7 +181,7 @@ fn a_line_has_a_largest_size() {
     assert!(c.json.to_string().contains("this line has more than 4000 pieces"), "{}", c.json);
     // As deep as it gets, on a thread with the usual stack.
     let long = format!("def f0(x) = x{}", " + 0".repeat(190));
-    let deep = block(&format!("in rdi = a: u64 / clobber none / stack 0 / {long} / give {}a{} == a", "f0(".repeat(4), ")".repeat(4)), "ret");
+    let deep = block(&format!("in rdi = a: u64 / clobber none / stack 0 / {long} / give {}a{} == a", "f0(".repeat(10), ")".repeat(10)), "ret");
     let c = check(&deep);
     assert!(c.ok, "{}", c.json);
 }
