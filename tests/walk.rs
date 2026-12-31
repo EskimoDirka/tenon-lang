@@ -45,7 +45,7 @@ fn unknown(t: T, r: u8, e: &Entry, at: &State) -> bool {
 }
 
 /// Everything that must hold if the run is in this state of the walk, or none if the shape differs.
-fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
+fn agree(e: &Entry, at: &State, real: &Real, i: &Input, long: bool) -> Option<Vec<T>> {
     let mut to: HashMap<T, T> = HashMap::new();
     let mut must = vec![];
     for (n, v) in &i.ints {
@@ -101,8 +101,9 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
         }
         must.extend(all.iter().map(|p| f.f.at(p).m));
     }
-    // Definitions of sequences, which come in later, speak of the entry values.
-    let entry: Vec<T> = to.iter().filter(|(t, _)| matches!(node(**t), N::Var(64, _))).map(|(t, v)| eq(*t, *v)).collect();
+    // Definitions of sequences with long numbers, which come in later, speak of the entry values.
+    let mut entry: Vec<T> = to.iter().filter(|(t, _)| long && matches!(node(**t), N::Var(64, _))).map(|(t, v)| eq(*t, *v)).collect();
+    entry.sort();
     Some(must.into_iter().map(|t| subst(t, &mut to)).filter(|t| as_bool(*t) != Some(true)).chain(entry).collect())
 }
 /// The same facts with each term that one of them calls a number replaced by that number in the others, which saves the
@@ -250,7 +251,7 @@ fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, s
             let ways = known.entry(at).or_insert_with(|| symex::arrivals(b, flow, &e, at).ok().map(|x| x.0));
             let Some(ways) = ways else { return found };
             // An answer that ran out of steps is no answer.
-            let fits = ways.iter().any(|w| agree(&e, w, &real, i).is_some_and(|m| closer(m, b.long).iter().any(|m| matches!(sv.sat(m, &[]), Verdict::Refuted(_)))));
+            let fits = ways.iter().any(|w| agree(&e, w, &real, i, b.long).is_some_and(|m| closer(m, b.long).iter().any(|m| matches!(sv.sat(m, &[]), Verdict::Refuted(_)))));
             assert!(fits, "no state of the walk fits this run, before line {} on {i:?}\n{}", steps[k].line, print_block(b));
             found += 1;
         }
