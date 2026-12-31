@@ -1295,3 +1295,10 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** ([figures](evidence/http/README.md)): all nine blocks proven with both solvers. Compared with `httparse` 1.10.1 on 3 million damaged requests, answers and places are the same except for three kinds that differ on purpose. Speed 0.95 to 1.10 of its time, although it uses 32-byte registers and this code 8 bytes at a time in ordinary registers.
 - **Gaps:** listed with the figures, with those first that really got in the way.
 - **Tests:** `c_calls_the_parser`, `mistakes_are_refused` in `tests/http.rs`.
+
+## D129. When the system has no process to give, the runner waits up to 5 s
+
+- **Question:** `tenon run` and the tests run a block in a process of its own. Once, on an online test machine, the system refused to start one, and the check ended with "fork failed" (PR 32). The message did not name the reason. It could not be repeated: no such call failed here in 14 tests at once, and no process was left behind.
+- **Options:** (a) leave it and run the job again by hand; (b) run fewer checks at once, which costs time on every run, for a cause that is only a guess; (c) ask again for a short time when the system says it is short of processes or memory, and name the reason if it stays so.
+- **Choice:** (c), 50 times, 0.1 s apart, only for `EAGAIN` and `ENOMEM`. No answer about a block changes: without a process there is still no result.
+- **Tests:** `tests/native.rs`; two planted bugs.
