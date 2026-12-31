@@ -1371,7 +1371,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 
 - **Question:** the length of a wide number is that of its operands together after `*`, so a chain of `def`s that each square the one before doubles it every time. Six lines on four elements took 45 s to check, seven over a minute.
 - **Options:** (a) count the solver's or the checker's work and stop, which says nothing about the cause; (b) fewer pieces for a line, which would also hit long sums that cost nothing; (c) a largest length.
-- **Choice:** (c), 64 elements: the product of two of the widest numbers that can be read, 32 elements each. It is found when names and types are checked, so the refusal takes no time and names the length. The slowest chain below it that we tried takes 1.7 s.
+- **Choice:** (c), 64 elements: the product of two of the widest numbers that can be read, 32 elements each. It is found when names and types are checked, so the refusal takes no time and names the length. This stops the growth, not every slow question: the chain from the question takes 1.7 s when cut at that length, but a comparison with one product of two 32-element numbers still had no answer after 100 s. That was so before, and stands in GAPS.md.
 - **Given up:** a product of three factors that together have more than 64 elements. No program here comes near it.
 - **Tests:** `a_wide_number_has_a_largest_length`, four planted bugs.
 
@@ -1380,5 +1380,6 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Question:** `forall i in 0..14: d[i] == d[i + 1]` on 16 bytes allows many results, but the report said "could not prove, nor find two". The search tried a `forall` at places 0 to 4 only, so what it found broke the rule further on, and was thrown away.
 - **Options:** (a) all places up to the longest region of fixed length, at most 16 elements; (b) all places of any region, which grows the question without need: regions with a length of their own have at most 3 elements in this search; (c) a second search only when the first fails, so more code for a case that takes 0.2 s.
 - **Choice:** (a). Both results are still confirmed by running the contract on them, so a wrong example cannot come out of it.
+- **Given up:** a contract with three `forall`s in one line on 16 elements had an example before and now has none, probably because so many places pass the limit of facts for each line. At 8 and 12 elements it still has one. The verdict is "unknown", never a pass.
 - **Tests:** `two_results_are_shown_for_any_short_region`, one planted bug.
 - **Also:** `reverse_bytes` ended with "unknown" when several libraries were built at once. That was the limit by the clock too (D135): beside 28 busy programs the version before D135 refuses it, and the present one proves it. And the test that counts questions about repairs runs on one processor now, so its numbers are the same on every machine.
