@@ -1344,3 +1344,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Why it is sound:** the cases cover every place, whichever places are chosen, and all of them must be proven. Facts that may not support a safety claim are left out as before.
 - **Also:** the search for `loose` lines that free nothing uses the induction of D132 too. The review of D132 found that it did not.
 - **Result** (tested): `next_length` is proven in 13 s; before, it was refused. On 173 blocks, half of them with a change, no other verdict changed, and all checks together took 286 s instead of 285. Tests: `a_claim_that_reads_far_around_each_place_is_proven`, `no_place_is_left_out`, `a_loose_line_for_a_list_that_is_fixed_must_go`, and four planted bugs, all caught.
+
+## D134. How long the body of a request is, said about bytes instead of a list of headers
+
+- **Question:** D131 left the decision to the caller, because "no second `Content-Length`" seemed to need the list of all headers, which no contract could describe well.
+- **Options:** (a) one block that fills a table of all headers: after D132 its contract is possible, but too much for the solver; (b) one block that finds all three headers and refuses doubles: the check for one result gave no answer in 2 minutes; (c) speak of bytes: in a head that was read, a line starts at the first byte and after each CR LF, so "the next line from `i` on that begins with one of the three names" needs no list.
+- **Choice:** (c). `http_next_line` finds the next line, `http_name_kind` says which of the three names it begins with, `http_next_name` passes over all other lines, and `http_body_rule` holds the rule of RFC 9112, sections 3.2 and 6. The caller counts what `http_next_name` returns. All refusals of D131 stay.
+- **Left to the caller:** the loop that counts, and reading the two values. The example is tested, not proven. That the lines of `http_header_line` are the same lines follows from its contract, which allows CR only right before the LF at the end; this is an argument on paper, not a proof.
+- **In the contracts** a letter is compared as `b[p] | 32 == 104`, not through `if`: the check that the contract allows one result was three to four times faster.
+- **Result:** proven with five solver seeds, `http_next_name` in 22 s with the change of D133. [Figures](evidence/http/README.md): it costs 30 to 90 ns for each request, more than a loop over headers that were already found, since it reads the bytes again.
+- **Tests:** `frames` in `tests/http.c`, `mistakes_in_the_kind_of_body_are_refused`.

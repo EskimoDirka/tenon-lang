@@ -4,6 +4,7 @@
 #include "http.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -81,8 +82,22 @@ static uint64_t chunk_line(const uint8_t *b, uint64_t n, uint64_t at, uint64_t o
 
 /* An example for callers: how long is the body of this request? Refuses what could hide a second request in it:
    both ways to say the length, or one of them twice, or a value that is not plain. */
-enum { REFUSED = -1, PLAIN, CHUNKED };
+enum { NONE, PLAIN, CHUNKED, REFUSED };
 static int framing(const uint8_t *b, uint64_t n, uint64_t *length, uint64_t *end) {
+  uint64_t l[4], o[5] = {0}, r, count[4] = {0}, place[4], chunked = 0, first, i, k;
+  r = http_request_line(b, n, http_empty_lines(b, n), l);
+  *length = 0;
+  for (first = i = l[3]; r == DONE; i = r == DONE ? o[4] : i) r = http_header_line(b, n, i, o);
+  *end = o[4];
+  if (r != END) return REFUSED;
+  /* The headers are the bytes from `first` to `r`. */
+  for (r = i, i = first; (i = http_next_name(b, n, first, i, r)) < r; i++) k = http_name_kind(b, n, i, r), count[k]++, place[k] = i;
+  if (count[1]) http_header_line(b, n, place[1], o), *length = http_length(b, n, o[1], o[3]);
+  if (count[2]) http_header_line(b, n, place[2], o), chunked = http_name_is(b, n, o[1], o[3], (const uint8_t *)"chunked", 7);
+  return http_body_rule(l[2], count[0], count[1], count[2], *length, chunked);
+}
+/* The same without the blocks that know about names, one line at a time. */
+static int framing_by_line(const uint8_t *b, uint64_t n, uint64_t *length, uint64_t *end) {
   static const uint8_t names[3][18] = {"host", "content-length", "transfer-encoding"};
   uint64_t l[4], o[5], r, at = http_empty_lines(b, n), seen[3] = {0};
   r = http_request_line(b, n, at, l);
@@ -99,7 +114,7 @@ static int framing(const uint8_t *b, uint64_t n, uint64_t *length, uint64_t *end
   }
   *end = o[4];
   if (r != END || (l[2] > 0 && !seen[0]) || (seen[2] && (seen[1] || l[2] == 0))) return REFUSED;
-  return seen[2] ? CHUNKED : PLAIN;
+  return seen[2] ? CHUNKED : seen[1] ? PLAIN : NONE;
 }
 /* The bytes of a chunked body, put together in `to`. Gives the place after it, or 0. */
 static uint64_t unchunk(const uint8_t *b, uint64_t n, uint64_t at, char *to) {
@@ -123,13 +138,13 @@ static uint64_t unchunk(const uint8_t *b, uint64_t n, uint64_t at, char *to) {
 }
 static int bodies(void) {
   static const struct { const char *head; int kind; uint64_t length; } heads[] = {
-      {"Host: a\r\n", PLAIN, 0},
+      {"Host: a\r\n", NONE, 0},
       {"Host: a\r\nCONTENT-length: 0012 \r\n", PLAIN, 12},
       {"Host: a\r\nContent-Length: 18446744073709551614\r\n", PLAIN, UINT64_MAX - 1},
       {"Host: a\r\nTransfer-Encoding: Chunked\r\n", CHUNKED, 0},
       {"Host: a\r\nContent-Lengt: 1\r\nContent-Lengthy: 2\r\nContent\\Length: 3\r\n", REFUSED, 0},
       {"Host: a\r\nContent-Lengt: 1\r\nContent-Lengthy: 2\r\nContent_Length: 3\r\nContent\x0dLength: 1\r\n", REFUSED, 0},
-      {"Host: a\r\nContent-Lengt: 1\r\nContent-Lengthy: 2\r\nContent_Length: 3\r\n", PLAIN, 0},
+      {"Host: a\r\nContent-Lengt: 1\r\nContent-Lengthy: 2\r\nContent_Length: 3\r\n", NONE, 0},
       {"", REFUSED, 0},
       {"Host: a\r\nhost: a\r\n", REFUSED, 0},
       {"Host: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n", REFUSED, 0},
@@ -221,6 +236,43 @@ static int chunks(void) {
   return 0;
 }
 
+static uint32_t seed = 1;
+static uint32_t draw(uint32_t k) { return ((seed = seed * 1664525 + 1013904223) >> 16) % k; }
+/* Lines that begin with one of the three names, and the kind of body, on heads made of pieces with one byte changed. */
+static int frames(void) {
+  static const char *const names[] = {"host:", "content-length:", "transfer-encoding:"};
+  static const char *const lines[] = {"Host: a\r\n", "hOST:\r\n", "Content-Length: 5\r\n", "content-LENGTH:12 \r\n", "Content-Length: x\r\n",
+                                      "Transfer-Encoding: chunked\r\n", "transfer-encoding:\tCHUNKED \r\n", "Transfer-Encoding: gzip\r\n",
+                                      "X: Host: a\r\n", "Hos: Content-Length: 1\r\n", "Accept: */*\r\n", "\r\n", "Host\r\n", "\r"};
+  uint32_t kinds[4] = {0}, found = 0;
+  char text[256];
+  for (int round = 0; round < 400000; round++) {
+    int n = sprintf(text, "GET / HTTP/1.%d\r\n", (int)draw(2)), first = n;
+    for (int k = draw(6); k > 0; k--) n += sprintf(text + n, "%s", lines[draw(draw(2) ? 7 : 14)]);
+    n += sprintf(text + n, "\r\n");
+    if (draw(2)) text[first + draw(n - first)] = "\r\n:- hHcCtT\x1a\x0d\xe8"[draw(14)];
+    uint8_t *b = page + size - n;
+    memcpy(b, text, n);
+    uint64_t length[2], end[2];
+    int kind = framing(b, n, length, end), want = framing_by_line(b, n, length + 1, end + 1);
+    if (kind != want || (kind != REFUSED && (length[0] != length[1] || end[0] != end[1]))) return printf("%s: %d, not %d\n", text, kind, want), 1;
+    kinds[kind]++;
+    uint64_t at = draw(n + 1), i = at + draw(n - at + 1), e = i + draw(n - i + 1), p = i;
+    for (int k = 3; p < e; p++) {
+      if (p == at || (p >= at + 2 && b[p - 2] == '\r' && b[p - 1] == '\n'))
+        for (k = 0; k < 3 && (strlen(names[k]) > e - p || strncasecmp((const char *)b + p, names[k], strlen(names[k]))); k++) {}
+      else k = 3;
+      if (k < 3 && http_name_kind(b, n, p, e) != (uint64_t)k) return printf("%s: kind at %d\n", text, (int)p), 1;
+      if (k < 3) break;
+    }
+    if (http_next_name(b, n, at, i, e) != p) return printf("%s: next name from %d\n", text, (int)i), 1;
+    found += p < e;
+  }
+  for (int k = 0; k < 4; k++)
+    if (kinds[k] < 2000) return printf("only %d of kind %d\n", (int)kinds[k], k), 1;
+  return found < 10000;
+}
+
 int main(void) {
   static const char *const texts[] = {
       "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
@@ -259,7 +311,7 @@ int main(void) {
       if (compare(b, n + 1)) return 1;
     }
   }
-  if (chunks() || bodies()) return 1;
+  if (chunks() || bodies() || frames()) return 1;
   if (count[PARTIAL] < 1000 || count[WRONG] < 1000 || count[END] < 1000) return puts("too few of one kind"), 1;
   puts("all right");
   return 0;
