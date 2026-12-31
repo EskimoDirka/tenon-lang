@@ -1,0 +1,135 @@
+block next_line
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  need i <= n
+  give i <= r && r <= n
+  give r < n => r >= i + 2 && b[r - 2] == 13 && b[r - 1] == 10
+  give forall p in i + 2..r: b[p - 2] != 13 || b[p - 1] != 10
+{
+  mov rax, rdx
+loop @next
+  inv rax >= i && rax <= n
+  inv forall p in i + 2..rax + 2: p <= n => b[p - 2] != 13 || b[p - 1] != 10
+  dec n - rax
+  mov rcx, rsi
+  sub rcx, rax
+  cmp rcx, 2
+  jb @none
+  cmp byte [rdi + rax], 13
+  jne @more
+  cmp byte [rdi + rax + 1], 10
+  je @found
+@more:
+  add rax, 1
+  jmp @next
+@none:
+  mov rax, rsi
+  ret
+@found:
+  add rax, 2
+  ret
+}
+
+block is_length
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = s: u64
+  in rcx = e: u64
+  out rax = k: u64
+  clobber r8, r9, flags
+  stack 0
+  def size(p) = p + 15 <= e && b[p] | 32 == 99 && b[p + 1] | 32 == 111 && b[p + 2] | 32 == 110 && b[p + 3] | 32 == 116 && b[p + 4] | 32 == 101 && b[p + 5] | 32 == 110 && b[p + 6] | 32 == 116 && b[p + 7] == 45 && b[p + 8] | 32 == 108 && b[p + 9] | 32 == 101 && b[p + 10] | 32 == 110 && b[p + 11] | 32 == 103 && b[p + 12] | 32 == 116 && b[p + 13] | 32 == 104 && b[p + 14] == 58
+  need s <= e && e <= n
+  give k == (if size(s) then 1 else 0)
+{
+  mov r9, rcx
+  sub r9, rdx
+  cmp r9, 15
+  jb @other
+  mov rax, qword [rdi + rdx]
+  mov r8, 0x20202020202020
+  or rax, r8
+  mov r8, 0x2d746e65746e6f63
+  cmp rax, r8
+  jne @other
+  mov rax, qword [rdi + rdx + 7]
+  mov r8, 0x20202020202000
+  or rax, r8
+  mov r8, 0x3a6874676e656c2d
+  cmp rax, r8
+  jne @other
+  mov eax, 1
+  jmp @done
+@other:
+  xor eax, eax
+@done:
+  ret
+}
+
+block next_length
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = at: u64
+  in rcx = i: u64
+  in r8 = e: u64
+  out rax = r: u64
+  clobber rcx, rdx, rsi, r8, r9, flags
+  stack 24
+  def size(p) = p + 15 <= e && b[p] | 32 == 99 && b[p + 1] | 32 == 111 && b[p + 2] | 32 == 110 && b[p + 3] | 32 == 116 && b[p + 4] | 32 == 101 && b[p + 5] | 32 == 110 && b[p + 6] | 32 == 116 && b[p + 7] == 45 && b[p + 8] | 32 == 108 && b[p + 9] | 32 == 101 && b[p + 10] | 32 == 110 && b[p + 11] | 32 == 103 && b[p + 12] | 32 == 116 && b[p + 13] | 32 == 104 && b[p + 14] == 58
+  def starts(p) = p == at || p >= at + 2 && b[p - 2] == 13 && b[p - 1] == 10
+  need at <= i && i <= e && e <= n
+  give i <= r && r <= e
+  give forall p in i..r: !(starts(p) && size(p))
+  give r < e => starts(r) && size(r)
+{
+  push rbx
+  push rbp
+  mov rbx, rcx
+  mov rbp, r8
+  mov rsi, r8
+  cmp rcx, rbp
+  jae @none
+  sub rcx, rdx
+  je @first
+  mov rbx, rdx
+  cmp rcx, 2
+  jb @skip
+  lea rbx, [rdx + rcx]
+  sub rbx, 2
+  jmp @skip
+@first:
+  mov rcx, rbp
+  call is_length
+  test rax, rax
+  jne @here
+loop @skip
+  inv rbp == e
+  inv rsi == e
+  inv at <= rbx && rbx < e
+  inv rbx + 2 >= i
+  inv forall p in i..rbx + 2: p < e => !(starts(p) && size(p))
+  dec e - rbx
+  mov rdx, rbx
+  call next_line
+  mov rbx, rax
+  cmp rbx, rbp
+  jae @none
+  mov rdx, rbx
+  mov rcx, rbp
+  call is_length
+  test rax, rax
+  je @skip
+@here:
+  mov rax, rbx
+  jmp @done
+@none:
+  mov rax, rbp
+@done:
+  pop rbp
+  pop rbx
+  ret
+}
