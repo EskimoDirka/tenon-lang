@@ -29,7 +29,7 @@ BUGS = [
     ("src/symex.rs", "        for off in offs {\n            let Some((l, goal)) = self.live(r, *off, &st.mem)", "        for off in offs {\n            let Some((l, goal)) = self.live(r, *off, &self.e.mem)", "the line is about memory on entry"),
     ("src/symex.rs", "defined.extend(cx.live(l, i).1.into_iter()", "defined.extend(cx.live(l, i).1.into_iter().take(0)", "a line that makes no sense"),
     ("src/symex.rs", "names: &names, reg: &|_| unreachable!(), now: &later, entry: &mem, view: &[] };\n        let mut given", "names: &names, reg: &|_| unreachable!(), now: &mem, entry: &mem, view: &[] };\n        let mut given", "a line that makes sense only on entry"),
-    ("src/contract.rs", "        if let Some((n, _)) = b.defs.iter().find(|(n, c)| names_in", "        if let Some((n, _)) = b.defs.iter().take(0).find(|(n, c)| names_in", "a `def` hides memory on entry"),
+    ("src/contract.rs", "        if let Some((n, ..)) = b.defs.iter().find(|(n, c, _)| names_in", "        if let Some((n, ..)) = b.defs.iter().take(0).find(|(n, c, _)| names_in", "a `def` hides memory on entry"),
     ("src/contract.rs", "if b.live[..i].iter().any(", "if b.live[..0].iter().any(", "a second line for a region is ignored"),
     ("src/contract.rs", "            out.push(region.clone());\n            regions_read(ix, out)", "            regions_read(ix, out)", "what a line reads is not known"),
     ("src/interp.rs", "for (r, off, n) in m.touches(&b.body[i].kind).into_iter().filter(|_| !b.live.is_empty())", "for (r, off, n) in m.touches(&b.body[i].kind).into_iter().filter(|_| false)", "runs do not notice"),

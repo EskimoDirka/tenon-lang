@@ -46,9 +46,16 @@ pub enum Expr {
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
     Implies(Box<Expr>, Box<Expr>),
+    /// A `def` with parameters, and in `is` what it stands for here: its text with the arguments put in,
+    /// and no `Call` inside.
+    /// Everything but the spelling is read from `is`.
+    Call { name: String, args: Vec<Expr>, is: Box<Expr> },
     /// `forall`, or `exists` where `some` is set.
     Forall { some: bool, var: String, lo: Box<Expr>, hi: Box<Expr>, body: Box<Expr> },
 }
+
+/// A `def`: its name, its meaning, and its parameters if it has any.
+pub type Def = (String, Clause, Vec<String>);
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Len {
@@ -235,7 +242,7 @@ pub struct Block {
     pub clobber_line: usize,
     pub stack: u64,
     pub stack_line: usize,
-    pub defs: Vec<(String, Clause)>,
+    pub defs: Vec<Def>,
     pub live: Vec<Live>,
     pub need: Vec<Clause>,
     pub seqs: Vec<Seq>,
@@ -500,6 +507,15 @@ impl Line {
         }
         Ok(a)
     }
+    /// One or more, up to the closing bracket.
+    fn list<X>(&mut self, one: fn(&mut Line) -> R<X>) -> R<Vec<X>> {
+        let mut out = vec![one(self)?];
+        while self.eat(",") {
+            out.push(one(self)?);
+        }
+        self.want(")")?;
+        Ok(out)
+    }
     fn or(&mut self) -> R<Expr> {
         let mut a = self.and()?;
         while self.eat("||") {
@@ -595,6 +611,9 @@ impl Line {
             }
         }
         let n = self.name()?;
+        if !old && self.eat("(") {
+            return Ok(Expr::Call { name: n, args: self.list(Line::bits)?, is: Box::new(Expr::Max) });
+        }
         if old || self.is("[") {
             self.want("[")?;
             let ix = self.bits()?;
@@ -1055,8 +1074,12 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
             }
             "def" => {
                 let n = l.name()?;
+                let mut params = vec![];
+                if l.eat("(") {
+                    params = l.list(Line::name)?;
+                }
                 l.want("=")?;
-                b.defs.push((n, Clause { e: l.expr()?, line: l.no }));
+                b.defs.push((n, Clause { e: l.expr()?, line: l.no }, params));
             }
             "live" => {
                 let region = l.name()?;
@@ -1095,6 +1118,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         let line = l.no;
         if l.eat("}") {
             l.end()?;
+            write_out(&mut b)?;
             return Ok(b);
         }
         let kind = if l.is("@") {
@@ -1125,6 +1149,111 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         };
         l.end()?;
         b.body.push(Item { line, kind });
+    }
+}
+
+// ---- `def` with parameters ----
+
+/// The most pieces that one line may have once every `def` in it is written out.
+const PIECES: usize = 4000;
+
+/// Write out each use of a `def` with parameters. After this, no line is read without its meaning.
+fn write_out(b: &mut Block) -> R<()> {
+    // Each with its size.
+    let mut defs = vec![];
+    for (n, mut c, params) in std::mem::take(&mut b.defs) {
+        let size = fill(&mut c.e, &defs, c.line)?;
+        defs.push(((n, c, params), size));
+    }
+    for l in &mut b.live {
+        fill(&mut l.rule, &defs, l.line)?;
+    }
+    for q in &mut b.seqs {
+        for e in [&mut q.first, &mut q.step, &mut q.end] {
+            fill(e, &defs, q.line)?;
+        }
+    }
+    for l in &mut b.loose {
+        if let Some((lo, hi)) = &mut l.range {
+            fill(lo, &defs, l.line)?;
+            fill(hi, &defs, l.line)?;
+        }
+    }
+    let loops = b.body.iter_mut().filter_map(|i| match &mut i.kind {
+        Kind::Loop { inv, dec, .. } => Some(inv.iter_mut().chain([dec])),
+        _ => None,
+    });
+    for c in b.need.iter_mut().chain(&mut b.give).chain(loops.flatten()) {
+        fill(&mut c.e, &defs, c.line)?;
+    }
+    b.defs = defs.into_iter().map(|d| d.0).collect();
+    Ok(())
+}
+fn fill(e: &mut Expr, defs: &[(Def, usize)], line: usize) -> R<usize> {
+    let mut left = PIECES;
+    fill_in(e, defs, line, &mut left)?;
+    match size(e, defs) {
+        n if n <= PIECES => Ok(n),
+        _ => too_long(line),
+    }
+}
+fn too_long<X>(line: usize) -> R<X> {
+    err(line, format!("with every `def` written out, this line has more than {PIECES} pieces"))
+}
+fn fill_in(e: &mut Expr, defs: &[(Def, usize)], line: usize, left: &mut usize) -> R<()> {
+    let Expr::Call { name, args, is } = e else {
+        return parts(e).into_iter().try_for_each(|x| fill_in(x, defs, line, left));
+    };
+    args.iter_mut().try_for_each(|a| fill_in(a, defs, line, left))?;
+    let Some(((_, c, params), _)) = defs.iter().find(|d| d.0 .0 == *name) else {
+        return err(line, format!("`{name}(..)`: no `def` above has this name"));
+    };
+    if params.len() != args.len() {
+        return err(line, format!("`{name}` takes {} arguments, not {}", params.len(), args.len()));
+    }
+    let mut args = args.clone();
+    args.iter_mut().for_each(plain);
+    **is = c.e.clone();
+    plain(is);
+    let with: Vec<(&String, &Expr)> = params.iter().zip(&args).collect();
+    if put(is, &with, left).is_none() {
+        return too_long(line);
+    }
+    Ok(())
+}
+/// Put the meaning in place of each `Call`.
+fn plain(e: &mut Expr) {
+    if let Expr::Call { is, .. } = e {
+        *e = std::mem::replace(is, Expr::Max);
+    }
+    parts(e).into_iter().for_each(plain);
+}
+/// Put the arguments in for the parameters. None if that takes too many pieces.
+fn put(e: &mut Expr, with: &[(&String, &Expr)], left: &mut usize) -> Option<()> {
+    if let Some(x) = with.iter().find(|w| matches!(&*e, Expr::Name(n) if n == w.0)) {
+        *e = x.1.clone();
+        *left = left.checked_sub(size(e, &[]))?;
+        return Some(());
+    }
+    *left = left.checked_sub(1)?;
+    parts(e).into_iter().try_for_each(|x| put(x, with, left))
+}
+/// How many names, numbers and operators the line has, with the `def`s in it written out.
+fn size(e: &mut Expr, defs: &[(Def, usize)]) -> usize {
+    match e {
+        Expr::Name(n) => defs.iter().find(|d| d.0 .0 == *n).map_or(1, |d| d.1),
+        Expr::Call { is, .. } => size(is, defs),
+        _ => parts(e).into_iter().fold(1, |n, x| n.saturating_add(size(x, defs))),
+    }
+}
+fn parts(e: &mut Expr) -> Vec<&mut Expr> {
+    match e {
+        Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) | Expr::Wide { .. } => vec![],
+        Expr::Elem { ix: x, .. } | Expr::Not(x) => vec![x],
+        Expr::Bin(_, x, y) | Expr::Implies(x, y) => vec![x, y],
+        Expr::If(x, y, z) => vec![x, y, z],
+        Expr::Forall { lo, hi, body, .. } => vec![lo, hi, body],
+        Expr::Call { args, is, .. } => args.iter_mut().chain([&mut **is]).collect(),
     }
 }
 
@@ -1166,6 +1295,9 @@ pub fn print_expr(e: &Expr) -> String {
         Expr::Max => "MAX".into(),
         Expr::Name(n) => n.clone(),
         Expr::Reg(r) => reg_name(*r),
+        Expr::Call { name, args, .. } => {
+            format!("{name}({})", args.iter().map(|a| at_level(a, 4)).collect::<Vec<_>>().join(", "))
+        }
         Expr::Elem { old, region, ix } => {
             format!("{}{region}[{}]", if *old { "old " } else { "" }, at_level(ix, 4))
         }
@@ -1320,7 +1452,10 @@ pub fn print_header(b: &Block) -> String {
     if b.avx2.is_some() {
         s += "  cpu avx2\n";
     }
-    b.defs.iter().for_each(|(n, c)| s += &format!("  def {n} = {}\n", print_expr(&c.e)));
+    for (n, c, params) in &b.defs {
+        let params = if params.is_empty() { String::new() } else { format!("({})", params.join(", ")) };
+        s += &format!("  def {n}{params} = {}\n", print_expr(&c.e));
+    }
     b.live.iter().for_each(|l| s += &format!("  {}\n", print_live(l)));
     b.need.iter().for_each(|c| s += &format!("  need {}\n", print_expr(&c.e)));
     b.seqs.iter().for_each(|q| s += &format!("  {}\n", print_seq(q)));

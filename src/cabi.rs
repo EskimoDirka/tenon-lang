@@ -137,6 +137,7 @@ impl Values<'_> {
                 (_, Some(Ty::Ptr(r))) => format!("({0} ? (uint64_t)({0} - {1}) : UINT64_MAX)", c_name(n), c_name(r)),
                 _ => format!("(uint64_t){}", c_name(n)),
             },
+            Expr::Call { is, .. } => x(is)?,
             // On entry, `old` is now.
             Expr::Elem { region, ix, .. } => format!("(uint64_t){}[{}]", c_name(region), x(ix)?),
             Expr::Bin(op, a, b) => {

@@ -48,7 +48,7 @@ loop @next
 | `out REG = name: TYPE` | the value at `ret` |
 | `clobber REGS, flags` | exactly what may differ from entry and is not `out`, by 64-bit name; order rax, rcx, rdx, rbx, rbp, rsi, rdi, r8 to r15, flags; or `none` |
 | `stack N` | bytes used: 8 for each `push`, and 8 plus the callee's `stack` for a `call` |
-| `def name = EXPR` | shorthand for contract lines; memory in it means memory on entry |
+| `def x = EXPR`, `def f(c) = EXPR` | shorthand in contracts: `def low(c) = c < 32`, then `!low(b[r])`. It reads memory as on entry |
 | `need EXPR` | true on entry; the caller proves it |
 | `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | a sequence for `inv` and `give`: what a loop computes. STEP may use `k`, `s[k]` and memory on entry, and must be defined whatever number `s[k]` is |
 | `give EXPR` | true at every `ret`; you prove it. At least one |
@@ -59,19 +59,19 @@ loop @next
 ## Expressions
 
 - `forall x in A..B: EXPR` covers `A <= x < B`. It starts a line or follows `=>` or a `forall ..:`, never `&&`, `||` or `!`. `exists x in A..B: EXPR`, for some element, may not follow `forall`.
-- Operators `=> || && ! == != < <= > >= & | ^ >> + - * / %` (brackets between different bit operators) and `(if C then A else B)`, constant `MAX` = 2^64 - 1, element `d[i]` now, `old d[i]` on entry. `old` works only on `&mut` regions.
+- Operators `=> || && ! == != < <= > >= & | ^ >> + - * / %` (brackets between different bit operators) and `(if C then A else B)`, constant `MAX` = 2^64 - 1, element `d[i]` now, `old d[i]` on entry. `old` is for `&mut` regions.
 - All values are unsigned 64-bit. **Nothing may wrap or index outside a region, for any input,** else `C-UNDEF`. The left side of `=>` and `&&` protects the right side, and each line may rely on those above it. So write `n > 0 && d[n - 1] == 0`, and `give r <= n` before `forall i in 0..r: ...`.
 - A region is at most 2^56 bytes, so its length plus 1 never wraps and an index is never `MAX`.
 - `a[0..4]` on `u64` elements is one 256-bit number, element 0 lowest. It takes `+`, `-`, `*`, comparisons and `if`.
 - Example: `seq x[0] = 0, x[k + 1] = x[k] ^ d[k], k < n`, then `inv rax == x[rcx]` and `give r == x[n]`.
-- Register names are allowed only in `inv` and `dec`, for registers that hold a number.
+- Only `inv` and `dec` may name registers, those that hold a number.
 
 ## Body
 
-- One instruction or label per line, no comments. The last one is `ret` or `jmp`. One empty line between blocks.
-- `@name:` is a label, reached only by jumps **forward**. `loop @name` starts a loop, and only code in the loop jumps back to it. Then come `inv` lines (at least one) and one `dec`.
+- One instruction or label per line, no comments. The last is `ret` or `jmp`. One empty line between blocks.
+- `@name:` is a label, reached only by jumps **forward**. `loop @name` starts a loop, and only code in the loop jumps back to it. Then come one or more `inv` lines and one `dec`.
 - `inv` is true each time the head is reached, also the first. Under an entry test `n > 0`, write `rax < n`, not `<=`. `dec` gets smaller on every pass.
-- **At a loop head the checker forgets every register and region that the loop writes.** Say all you need about them in `inv`: the part already written, and the part still untouched. Do not restate the rest.
+- **At a loop head the checker forgets every register and region that the loop writes.** Say all you need about them in `inv`: the part written and the part untouched. Leave out the rest.
 - Pointers stay in registers: do not compare, store or name them in contracts. Walk memory with an index: `[rdi + rax]`.
 - Memory: `[base]`, `[base + d]`, `[base + index*s + d]`, pointer first, `s` 1 (not written), 2, 4 or 8, `d` positive, always with `byte`, `word`, `dword` or `qword`. At most one memory operand.
 - **Bounds are proved from numbers, never from memory contents.** Compare a length that you read from memory in code before you use it. Write number facts as `need` and `inv` lines of their own, without `REGION[...]`.

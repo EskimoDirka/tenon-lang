@@ -78,6 +78,7 @@ Header lines come in this order. `in`, `out`, `cpu`, `def`, `live`, `need`, `seq
 | `stack N` | Exactly the most bytes used below the entry `rsp`: 8 for each value pushed, and for each call 8 plus the callee's `stack`. |
 | `cpu avx2` | Only a CPU with AVX2 can run this block (section 16). |
 | `def name = EXPR` | Shorthand usable in contract lines. Memory inside a `def` means memory on entry. It may use `in` names and earlier `def` names. |
+| `def name(a, b) = EXPR` | The same with parameters: `name(x, y)` means EXPR with `x` and `y` in place of `a` and `b`, in brackets. Section 6. |
 | `live NAME[i]: EXPR` | Element `i` of this region may be touched only while the line is true (section 15). |
 | `need EXPR` | Must be true on entry. The caller proves it. |
 | `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | Names the sequence of numbers `s[0]` to `s[END]` for contract lines (section 6). |
@@ -179,7 +180,7 @@ EXPR  = forall x in A..B: EXPR | exists x in A..B: OR | if OR then EXPR else EXP
 OR    = AND {|| AND}      AND = CMP {&& CMP}      CMP = ! CMP | BITS [== != < <= > >= BITS]
 BITS  = SUM {& SUM} | SUM {"|" SUM} | SUM {^ SUM} | SUM {>> SUM}
 SUM   = MUL {+ - MUL}     MUL = ATOM {* / % ATOM}
-ATOM  = number | MAX | name | register | REGION[BITS] | old REGION[BITS] | REGION[NUM..NUM] | SEQUENCE[BITS] | ( EXPR )
+ATOM  = number | MAX | name | register | REGION[BITS] | old REGION[BITS] | REGION[NUM..NUM] | SEQUENCE[BITS] | name(BITS, ..) | ( EXPR )
 ```
 
 - All values are unsigned 64-bit. Smaller values are zero-extended. `MAX` is 2^64 - 1.
@@ -193,6 +194,7 @@ ATOM  = number | MAX | name | register | REGION[BITS] | old REGION[BITS] | REGIO
 - Register names are allowed only in `inv` and `dec`, and only when the register holds a known integer.
 - **Bits.** `&`, `|`, `^` bind weaker than `+` and stronger than `==`. Two different ones, or one and `>>`, need brackets. `a >> b` needs `b < 64`. There is no `<<` and no `~`: write `x * 8` and `x ^ MAX`.
 - **Choice.** `if C then A else B`: both are numbers, or both true or false. Each side is judged assuming that it is chosen.
+- **Names with parameters.** After `def blank(c) = c == 32 || c == 9`, write `give forall k in 0..r: blank(b[k])` and `give r < n => !blank(b[r])`. A use means the text with its arguments put in, so what an argument reads, and whether it makes sense, is judged where it stands: `r < n =>` protects `b[r]`. Parameters and arguments are numbers; the result is a number or true or false. EXPR must use every parameter, and has no `forall`. It may read a `&` region, but not a `&mut` one: hand the element over, `f(d[i])` or `f(old d[i])`. With every `def` written out, a line has at most 4000 names, numbers and operators.
 - **Wide numbers.** `a[0..4]` is elements 0 to 3 of a `u64` region as one 256-bit number, element 0 lowest. The bounds are written out, 2 to 32 elements. Wide numbers take `+`, `-`, `*`, comparisons, `if` and `def`, also together with ordinary ones. `+` and `*` never overflow here, since the result is as long as it needs to be; `-` must not go below zero.
 - **Sequences** say what a loop computes. `seq crc[0] = 0xffffffff, crc[k + 1] = STEP, k < 8 * n` defines `crc[0]` to `crc[8 * n]`; any other index is `C-UNDEF`. FIRST and END use entry values, `def`s and earlier sequences. STEP may also use `k` and the element before, `crc[k]`, but no other element of its own. Memory in them means memory on entry. STEP must be defined for every `k < END` **whatever number `crc[k]` is**, so bound a sum in the step itself: `(s[k] & 0xffffffff) + d[k]`. Use a sequence in `give`, `inv` and `dec`: `inv rax == crc[8 * rcx]`. The solver looks at an element and up to 8 steps before it, so one pass of a loop may take 8 steps. It does no induction: what holds for all elements must be stated and proved in an `inv`.
 

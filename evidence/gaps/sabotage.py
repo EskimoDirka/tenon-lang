@@ -25,10 +25,26 @@ FROM = ["--test", "language", "--", "elements_counted"]
 ELEMS = ["--test", "elements", "--", "short_region", "build_on"]
 HTTP = ["--test", "http", "--", "c_calls"]
 NATIVE = ["--test", "native"]
+DEFS = ["--test", "names"]
+SUMS = ["--test", "language", "--", "both_read", "long_sums"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
+    ("src/syntax.rs", "if params.len() != args.len() {", "if params.len() < args.len() {", DEFS, "parameters: one argument may be missing"),
+    ("src/syntax.rs", "params.iter().zip(&args).collect();", "params.iter().zip(args.iter().rev()).collect();", DEFS, "parameters: arguments in the wrong order"),
+    ("src/syntax.rs", "matches!(&*e, Expr::Name(n) if n == w.0)", "matches!(&*e, Expr::Name(n) if n == with[0].0)", DEFS, "parameters: only the first is put in"),
+    ("src/syntax.rs", "n if n <= PIECES => Ok(n),", "n if n > 0 => Ok(n),", DEFS, "parameters: no limit for a plain `def`"),
+    ("src/contract.rs", "if taken(b, p) || params[..i].contains(p) {", "if params[..i].contains(p) {", DEFS, "parameters: a parameter hides another name"),
+    ("src/contract.rs", "if taken(b, p) || params[..i].contains(p) {", "if taken(b, p) {", DEFS, "parameters: two of one name"),
+    ("src/contract.rs", "if !names_in(&c.e, p) {", "if false {", DEFS, "parameters: one may be unused"),
+    ("src/contract.rs", "rs.regions.iter().find(|r| r.mutable && read.contains(&r.name))", "rs.regions.iter().find(|r| r.mutable && false && read.contains(&r.name))", DEFS, "parameters: the text may read memory that changes"),
+    ("src/contract.rs", "                for a in args {\n                    self.want(a, Int)?;\n                }\n", "                let _ = args;\n", DEFS, "parameters: an argument may be a truth or a wide number"),
+    ("src/contract.rs", "Expr::Not(x) | Expr::Call { is: x, .. } => regions_read(x, out),", "Expr::Not(x) => regions_read(x, out),\n        Expr::Call { .. } => {}", DEFS, "parameters: memory read in a use inside a `def` is not seen"),
+    ("src/contract.rs", "Expr::Not(x) | Expr::Call { is: x, .. } => names_in(x, n),", "Expr::Not(x) => names_in(x, n),\n        Expr::Call { .. } => false,", DEFS, "parameters: names used in a use are not seen"),
+    ("src/contract.rs", "            Expr::Call { is, .. } => return self.value(is, s),", "            Expr::Call { is, .. } => return self.value(match &**is { Expr::Not(a) => a, a => a }, s),", SUMS, "parameters: the solver drops a `!` at the front of the text"),
+    ("src/contract.rs", "        Expr::Call { is, .. } => is_wide(b, is),", "", SUMS, "parameters: a wide result is read as a number"),
+    ("src/contract.rs", "                                Int => {}\n                                Bool => return self.not(x, Int),", "                                Int | Bool => {}", SUMS, "a truth may be added to a number"),
     ("src/native.rs", "Some(libc::EAGAIN | libc::ENOMEM)", "Some(libc::ENOMEM)", NATIVE, "waiting: a lack of processes ends the run at once"),
     ("src/native.rs", "Some(libc::EAGAIN | libc::ENOMEM)", "Some(_)", NATIVE, "waiting: any error is waited for"),
     ("src/check.rs", "Len::Num(n) if n <= SHORT_REGION => (0..n).map(Some).collect(),", "Len::Num(n) if n <= SHORT_REGION => (0..n - 1).map(Some).collect(),", ELEMS, "short region: the last element need not be fixed"),

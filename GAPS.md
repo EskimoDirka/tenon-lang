@@ -40,7 +40,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A list whose length is only known at the end, each entry starting where the one before ended, such as all headers of a request, cannot have a contract that counts as strong: that needs induction (D127) | Return one entry for each call, as the HTTP parser does. Revisit if callers need the list |
 | Once an online test machine refused to start a process, and the cause is not known (D129) | The runner now waits and tries again, and names the reason if that does not help. Look at it again if a check ever ends with "fork failed: ..." |
 | A few weak contracts with a short region are refused with "could not prove" and no example of two results, such as `forall i in 0..14: d[i] == d[i + 1]` with `loose d[6..8]` (found in the review of D127) | The search for two results tries a `forall` at 0 to 4 only. Try it at all places of a short region |
-| A condition with a parameter has no name: `def` takes none and cannot read results in memory. In `programs/http.tn` the characters allowed in a name stand in three contracts, twice in each, and another condition seven times in one contract (D128) | Next to weigh, with a measurement whether agents write shorter and better contracts with it |
+| Whether agents write shorter and better contracts with parameters in `def` is assumed, not measured (D130) | Look at it in the next test with fresh agents |
 | No instruction compares bytes for smaller or larger 16 at a time, and there are no constant tables (D128) | When a routine needs more speed: the HTTP parser is about as fast as `httparse` without them |
 | The HTTP parser reads the request line and headers only. The length of the body, duplicate `Host` and chunked bodies are up to the caller (D128) | Next parts of the component |
 | Nothing is proved about all elements of a sequence by induction, nor about elements more than 8 steps apart (D53) | Accepted: state it as an `inv` |
@@ -100,6 +100,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| A condition that is said of several things had to be written out each time | D130, `def name(x) = ...`. Test: `a_use_means_its_text` |
+| A contract line with 25 or more `+`, `-`, `*` in one sum took minutes or never ended, and so did a chain of `def`s that each use the one before twice | D130. Tests: `long_sums_are_read_at_once`, `a_line_has_a_largest_size` |
 | A contract with several results in memory, each defined by the one before, was refused with `E-UNKNOWN` | D127, for regions of up to 16 elements. Test: `elements_that_build_on_each_other_are_fixed` |
 | The online check for signed reviews took its judge from the branch that a pull request aims at. A planted branch with a judge that accepts everything gave a green check, which by GitHub's rules stays when the pull request is aimed at `main` later (D51, D86). It took the right to push. Replayed, not tried on GitHub | D123: `main` is always the judge, and no other aim passes. Test: `tests/trust-job.py` |
 | An unfinished boundary case was counted as a mandatory small input after the first D118 correction | D118. Test `search_probe_can_be_unfinished` retains L2 on a proven loop |

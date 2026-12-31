@@ -164,7 +164,7 @@ fn turning_points(b: &Block) -> Vec<u64> {
             Expr::Num(n) => out.extend([n.wrapping_sub(1), *n, n.wrapping_add(1)]),
             Expr::Max | Expr::Name(_) | Expr::Reg(_) | Expr::Wide { .. } => {}
             Expr::If(c, a, b) => [c, a, b].iter().for_each(|x| go(x, out)),
-            Expr::Elem { ix: a, .. } | Expr::Not(a) => go(a, out),
+            Expr::Elem { ix: a, .. } | Expr::Not(a) | Expr::Call { is: a, .. } => go(a, out),
             Expr::Bin(_, a, c) | Expr::Implies(a, c) => [a, c].iter().for_each(|x| go(x, out)),
             Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().for_each(|x| go(x, out)),
         }
