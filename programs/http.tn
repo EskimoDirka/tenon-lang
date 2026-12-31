@@ -548,3 +548,283 @@ block http_header_line
   cmovne rax, rcx
   ret
 }
+
+block http_hex_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  out rax = e: u64
+  clobber r10, r11, flags
+  stack 0
+  def hex(c) = c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102
+  need i <= n
+  give i <= e && e <= n && e <= i + 16
+  give forall k in i..e: hex(b[k])
+  give e < n && e < i + 16 => !hex(b[e])
+{
+  mov rax, rdx
+  lea r10, [rdx + 16]
+  cmp rax, rsi
+  jae @done
+loop @next
+  inv i <= rax && rax < n && rax < i + 16
+  inv r10 == i + 16
+  inv forall k in i..rax: hex(b[k])
+  dec n - rax
+  movzx r11d, byte [rdi + rax]
+  cmp r11, 57
+  ja @letter
+  sub r11, 48
+  jb @done
+  jmp @add
+@letter:
+  or r11d, 32
+  sub r11, 97
+  jb @done
+  cmp r11, 5
+  ja @done
+@add:
+  add rax, 1
+  cmp rax, r10
+  jae @done
+  cmp rax, rsi
+  jb @next
+@done:
+  ret
+}
+
+block http_chunk_line
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = at: u64
+  in rcx = o: &mut [u64; 4]
+  out rax = r: u64
+  clobber rcx, rdx, r8, r9, r10, r11, flags
+  stack 24
+  def hex(c) = c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102
+  def blank(c) = c == 32 || c == 9
+  def text(c) = c >= 32 && c != 127 || c == 9
+  def is(e, c) = e < n && b[e] == c
+  need at <= n
+  give at <= o[0] && o[0] <= o[1] && o[1] <= o[2] && o[2] <= o[3] && o[3] <= n && o[0] <= at + 16
+  give forall k in at..o[0]: hex(b[k])
+  give o[0] < n && o[0] < at + 16 => !hex(b[o[0]])
+  give o[0] == at => o[3] == at
+  give o[0] > at => forall k in o[0]..o[1]: blank(b[k])
+  give o[0] > at && o[1] < n => !blank(b[o[1]])
+  give o[0] > at && !is(o[1], 59) => o[2] == o[1]
+  give o[0] > at && is(o[1], 59) => o[2] > o[1]
+  give o[0] > at && is(o[1], 59) => forall k in o[1] + 1..o[2]: text(b[k])
+  give o[0] > at && is(o[1], 59) && o[2] < n => !text(b[o[2]])
+  give o[0] > at => o[3] == (if o[1] > o[0] && o[2] == o[1] then o[1] else if !is(o[2], 13) then o[2] else if is(o[2] + 1, 10) then o[2] + 2 else o[2] + 1)
+  give r == (if o[3] == o[2] + 2 then 0 else if o[3] == n then 1 else 2)
+{
+  mov r9, rcx
+  call http_hex_end
+  mov qword [r9], rax
+  mov qword [r9 + 8], rax
+  mov qword [r9 + 16], rax
+  cmp rax, rdx
+  je @stop
+  mov rcx, rax
+  mov rdx, rax
+  call http_blank_end
+  mov qword [r9 + 8], rax
+  mov qword [r9 + 16], rax
+  cmp rax, rsi
+  jae @stop
+  cmp byte [rdi + rax], 59
+  je @more
+  cmp rax, rdx
+  jne @stop
+  jmp @end
+@more:
+  lea rdx, [rax + 1]
+  call http_value_end
+  mov qword [r9 + 16], rax
+  cmp rax, rsi
+  jae @stop
+@end:
+  cmp byte [rdi + rax], 13
+  jne @stop
+  add rax, 1
+  cmp rax, rsi
+  jae @stop
+  cmp byte [rdi + rax], 10
+  jne @stop
+  add rax, 1
+  mov qword [r9 + 24], rax
+  xor eax, eax
+  ret
+@stop:
+  mov qword [r9 + 24], rax
+  mov ecx, 2
+  cmp rax, rsi
+  mov eax, 1
+  cmovne rax, rcx
+  ret
+}
+
+block http_chunk_size
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  in rcx = e: u64
+  out rax = r: u64
+  clobber rdx, r11, flags
+  stack 0
+  def hex(c) = c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102
+  def digit(c) = (c & 15) + (if c > 64 then 9 else 0) & 15
+  need i <= e && e <= n && e <= i + 16
+  need forall k in i..e: hex(b[k])
+  seq x[0] = 0, x[k + 1] = (x[k] & 0xfffffffffffffff) * 16 + digit(b[i + k]), k < e - i
+  give r == x[e - i]
+{
+  xor eax, eax
+  cmp rdx, rcx
+  jae @done
+loop @next
+  inv i <= rdx && rdx < e
+  inv rax == x[rdx - i]
+  inv rax >> 4 * (rdx - i) == 0
+  dec e - rdx
+  movzx r11d, byte [rdi + rdx]
+  shl rax, 4
+  cmp r11, 64
+  jb @low
+  add r11, 9
+@low:
+  and r11d, 15
+  or rax, r11
+  add rdx, 1
+  cmp rdx, rcx
+  jb @next
+@done:
+  ret
+}
+
+block http_chunk_end
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = at: u64
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  def not(e, c) = e < n && b[e] != c
+  need at <= n
+  give r == (if not(at, 13) || not(at + 1, 10) then 2 else if at + 1 < n then 0 else 1)
+{
+  mov eax, 1
+  mov ecx, 2
+  cmp rdx, rsi
+  jae @done
+  cmp byte [rdi + rdx], 13
+  cmovne rax, rcx
+  jne @done
+  lea rcx, [rdx + 1]
+  cmp rcx, rsi
+  jae @done
+  mov eax, 2
+  cmp byte [rdi + rcx], 10
+  jne @done
+  xor eax, eax
+@done:
+  ret
+}
+
+block http_length
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  in rcx = e: u64
+  out rax = r: u64
+  clobber rdx, r8, r9, flags
+  stack 0
+  def fits(c, v) = c >= 48 && c <= 57 && v <= (if c <= 53 then 0x1999999999999999 else 0x1999999999999998)
+  need i <= e && e <= n
+  seq x[0] = 0, x[k + 1] = if fits(b[i + k], x[k]) then 10 * x[k] + (b[i + k] - 48) else 0, k < e - i
+  give r != MAX => i < e
+  give r != MAX => forall k in i..e: fits(b[k], x[k - i])
+  give r != MAX => r == x[e - i]
+  give r == MAX && i < e && x[e - i] != MAX => exists k in i..e: !fits(b[k], x[k - i])
+{
+  xor eax, eax
+  mov r9, 0x1999999999999999
+  cmp rdx, rcx
+  jae @bad
+loop @next
+  inv i <= rdx && rdx < e
+  inv rax == x[rdx - i]
+  inv forall k in i..rdx: fits(b[k], x[k - i])
+  dec e - rdx
+  movzx r8d, byte [rdi + rdx]
+  sub r8, 48
+  cmp r8, 9
+  ja @bad
+  cmp rax, r9
+  ja @bad
+  jb @add
+  cmp r8, 5
+  ja @bad
+@add:
+  lea rax, [rax + rax*4]
+  lea rax, [r8 + rax*2]
+  add rdx, 1
+  cmp rdx, rcx
+  jb @next
+  ret
+@bad:
+  mov rax, -1
+  ret
+}
+
+block http_name_is
+  in rdi = b: &[u8; n]
+  in rsi = n: u64
+  in rdx = i: u64
+  in rcx = e: u64
+  in r8 = name: &[u8; m]
+  in r9 = m: u64
+  out rax = r: u64
+  clobber rcx, rdx, r10, r11, flags
+  stack 0
+  def low(c) = if c >= 65 && c <= 90 then c + 32 else c
+  need i <= e && e <= n
+  give r <= 1
+  give r == 1 => m == e - i
+  give r == 1 => forall k in i..e: low(b[k]) == low(name[k - i])
+  give r == 0 && m == e - i => exists k in i..e: low(b[k]) != low(name[k - i])
+{
+  xor eax, eax
+  sub rcx, rdx
+  cmp rcx, r9
+  jne @done
+  xor ecx, ecx
+  test r9, r9
+  je @same
+loop @next
+  inv rcx < m && rax == 0
+  inv rdx == i + rcx
+  inv forall k in i..rdx: low(b[k]) == low(name[k - i])
+  dec m - rcx
+  movzx r10d, byte [rdi + rdx]
+  movzx r11d, byte [r8 + rcx]
+  cmp r10, r11
+  je @on
+  or r10d, 32
+  or r11d, 32
+  cmp r10, r11
+  jne @done
+  sub r10, 97
+  cmp r10, 25
+  ja @done
+@on:
+  add rdx, 1
+  add rcx, 1
+  cmp rcx, r9
+  jb @next
+@same:
+  mov eax, 1
+@done:
+  ret
+}
