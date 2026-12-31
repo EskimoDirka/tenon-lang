@@ -149,6 +149,18 @@ pub fn output(b: &Block, before: &Regs, after: &Regs, o: &Bind) -> Option<u64> {
     }
 }
 
+/// Ask the system again, for up to 5 s, while it is only short of processes or memory.
+pub fn patient<X>(mut f: impl FnMut() -> std::io::Result<X>) -> std::io::Result<X> {
+    for _ in 0..50 {
+        match f() {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EAGAIN | libc::ENOMEM)) => {}
+            x => return x,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    f()
+}
+
 pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
     let code = Map::code(&image(&link(b, callees)));
     let rs = regions(b);
@@ -185,8 +197,11 @@ pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
     let slot = shared.p as *mut Regs;
     unsafe {
         slot.write(regs);
-        let pid = libc::fork();
-        assert!(pid >= 0, "fork failed");
+        let pid = patient(|| match libc::fork() {
+            -1 => Err(std::io::Error::last_os_error()),
+            pid => Ok(pid),
+        })
+        .unwrap_or_else(|e| panic!("fork failed: {e}"));
         if pid == 0 {
             for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGALRM, libc::SIGILL] {
                 libc::signal(s, libc::SIG_DFL);

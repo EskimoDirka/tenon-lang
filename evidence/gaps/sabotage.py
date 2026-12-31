@@ -24,10 +24,13 @@ REP = ["--test", "rep"]
 FROM = ["--test", "language", "--", "elements_counted"]
 ELEMS = ["--test", "elements", "--", "short_region", "build_on"]
 HTTP = ["--test", "http", "--", "c_calls"]
+NATIVE = ["--test", "native"]
 # Scripts, not Rust tests.
 COMMITS = "tests/check-commits.sh"
 TRUST = "cargo build -q --release --locked && tests/check-trust.sh target/release/tenon"
 BUGS = [
+    ("src/native.rs", "Some(libc::EAGAIN | libc::ENOMEM)", "Some(libc::ENOMEM)", NATIVE, "waiting: a lack of processes ends the run at once"),
+    ("src/native.rs", "Some(libc::EAGAIN | libc::ENOMEM)", "Some(_)", NATIVE, "waiting: any error is waited for"),
     ("src/check.rs", "Len::Num(n) if n <= SHORT_REGION => (0..n).map(Some).collect(),", "Len::Num(n) if n <= SHORT_REGION => (0..n - 1).map(Some).collect(),", ELEMS, "short region: the last element need not be fixed"),
     ("src/check.rs", "Len::Num(n) if n <= SHORT_REGION => (0..n).map(Some).collect(),", "Len::Num(n) if n <= SHORT_REGION => (1..n).map(Some).collect(),", ELEMS, "short region: the first element need not be fixed"),
     ("src/check.rs", "let fixed = short && sv", "let fixed = short || sv", ELEMS, "short region: an element counts as fixed without a proof"),
