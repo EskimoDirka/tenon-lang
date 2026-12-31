@@ -22,7 +22,7 @@ After 1, wait for more bytes and call again: for a header, from the start of the
 
 Another agent, who saw the task and the contracts but not the code, wrote a parser from the task alone and put its answers into the contracts, more than 6 million times: all short strings over small alphabets, good lines cut at every place, every byte value at every place. One difference: the answer for a CR at the start of the request line, which the task did not mention, and which is now described above. An answer of 0, 2 or 3 never changed when more bytes came.
 
-The contracts for bodies went the same way: 65,000 chunk lines with every possible answer for most of them, numbers around 2^64, all pairs of bytes for names. No fault was found.
+The contracts for bodies went the same way: 65,000 chunk lines with every possible answer for most of them, numbers around 2^64, all pairs of bytes for names. No fault was found. The shorter headers of three older blocks were written out and compared by another agent: equal, line by line.
 
 ## The same answers as `httparse` 1.10.1?
 
