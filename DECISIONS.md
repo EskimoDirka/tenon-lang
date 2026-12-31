@@ -1315,3 +1315,14 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Found on the way:** the check of names and types looked at each side of `+`, `-`, `*` and comparisons twice, so a sum with n signs took 2^n steps, and one with 40 never ended. It looks once now. No program here has more than a few signs in one sum.
 - **Result:** all nine contracts of the HTTP parser are proven in the shorter form too, in the same time.
 - **Tests:** `tests/names.rs`, `long_sums_are_read_at_once`, uses in `both_readings_agree` and in the checks for C callers, and planted bugs.
+
+## D131. The body of a request: its length and its chunks
+
+- **Question:** after the head (D128), a server must know where the body ends. If two servers disagree about that, an attacker can hide a second request in the first.
+- **Options:** (a) one block that reads all headers and decides, whose contract would need the list of all headers (GAPS); (b) blocks for each fact, and the decision in the caller; (c) only the chunks, and nothing about headers.
+- **Choice:** (b). `http_name_is` compares a header's name without regard to case, `http_length` reads a plain decimal number and refuses everything else, `http_chunk_line` finds the parts of the line before a chunk, `http_chunk_size` reads its number, `http_chunk_end` checks the CR LF after a chunk. Trailers are header lines. The decision itself is an example in C, `framing` in `tests/http.c`: tested, **not proven**.
+- **Strict:** a chunk line needs a digit, has at most 16, and blanks only before an extension, as RFC 9112 has it. `httparse` 1.10.1 takes a line with no digit as size 0, and control characters in an extension. `http_length` refuses a sign, a list such as `1, 1`, and numbers from 2^64 - 1 on.
+- **Why the size has a call of its own:** with it in `http_chunk_line`, the check that the contract allows only one result ran out of budget with two of five solver seeds. The places and the number separately are proven in 6 s and 1 s with all five. All other blocks for lines return only places too.
+- **The older blocks** use names with parameters now (D130). Their contracts say the same; another agent approved the new headers. `http_request_line` has `named(o[0])` where one condition stood seven times.
+- **Result** ([figures](evidence/http/README.md)): proven with both solvers. On a million random chunk lines, no difference from `httparse` that is not on purpose. A chunk line takes 1.0 to 2.1 times as long as with `httparse`, a few nanoseconds for each chunk: it is read twice, and the calls count for such short lines.
+- **Tests:** `tests/http.c`, `mistakes_in_the_body_are_refused`.

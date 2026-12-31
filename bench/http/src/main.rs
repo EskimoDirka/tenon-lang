@@ -9,6 +9,8 @@ global_asm!(include_str!(env!("HTTP_S")), options(att_syntax));
 extern "sysv64" {
     fn http_empty_lines(b: *const u8, n: u64) -> u64;
     fn http_request_line(b: *const u8, n: u64, at: u64, o: *mut [u64; 4]) -> u64;
+    fn http_chunk_line(b: *const u8, n: u64, at: u64, o: *mut [u64; 4]) -> u64;
+    fn http_chunk_size(b: *const u8, n: u64, i: u64, e: u64) -> u64;
     fn http_header_line(b: *const u8, n: u64, at: u64, o: *mut [u64; 5]) -> u64;
 }
 
@@ -167,6 +169,51 @@ fn same(rounds: usize) {
     println!("{rounds} inputs: {} complete, {} partial, {} refused; {} differ on purpose: {expected:?}", n[0], n[1], n[2], n[3]);
 }
 
+/// The line before each chunk of a body: its size, and where the chunk starts.
+#[inline(never)]
+fn chunk(b: &[u8]) -> (Said, u64) {
+    let mut o = [0u64; 4];
+    let (p, n) = (b.as_ptr(), b.len() as u64);
+    match unsafe { http_chunk_line(p, n, 0, &mut o) } {
+        0 => (Said::Done(o[3] as usize), unsafe { http_chunk_size(p, n, 0, o[0]) }),
+        1 => (Said::Partial, 0),
+        _ => (Said::Wrong(o[3] as usize), 0),
+    }
+}
+fn same_chunks(rounds: usize) {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    const BYTES: &[u8] = b"0123456789abcdefABCDEF00000000gG/:@`\r\n\r\n\r\n;; \t\"=\0\x7f\xff";
+    let mut n = [0usize; 3];
+    let mut expected = std::collections::BTreeMap::new();
+    for _ in 0..rounds {
+        let mut b: Vec<u8> = (0..rng.next(19)).map(|_| BYTES[rng.next(30)]).collect();
+        b.extend((0..rng.next(6)).map(|_| BYTES[rng.next(BYTES.len())]));
+        b.extend(&b"\r\nxx"[..rng.next(5)]);
+        let b = b.into_boxed_slice();
+        let (said, size) = chunk(&b);
+        let other = httparse::parse_chunk_size(&b);
+        let agree = match (said, &other) {
+            (Said::Done(end), Ok(httparse::Status::Complete((e, s)))) => (end, size) == (*e, *s),
+            (Said::Partial, Ok(httparse::Status::Partial)) | (Said::Wrong(_), Err(_)) => true,
+            _ => false,
+        };
+        n[match said { Said::Done(_) => 0, Said::Partial => 1, Said::Wrong(_) => 2 }] += 1;
+        if !agree {
+            let why = match said {
+                Said::Wrong(0) => "no digit at all",
+                Said::Wrong(e) if b[..e].contains(&b';') => "a control character in the extension",
+                Said::Wrong(e) if b[e - 1] == b' ' || b[e - 1] == b'\t' => "blanks with no extension after them",
+                _ => {
+                    println!("{said:?} {size} but {other:?}\n{:?}", String::from_utf8_lossy(&b));
+                    std::process::exit(1);
+                }
+            };
+            *expected.entry(why).or_insert(0) += 1;
+        }
+    }
+    println!("{rounds} chunk lines: {} complete, {} partial, {} refused; differ on purpose: {expected:?}", n[0], n[1], n[2]);
+}
+
 fn time() {
     let mut h = Head::new();
     println!("input, bytes, ns with Tenon, ns with httparse, Tenon / httparse (medians of 101 pairs)");
@@ -201,10 +248,40 @@ fn time() {
     }
 }
 
+fn time_chunks() {
+    for b in [&b"5\r\n"[..], b"1f40\r\n", b"00000000003fffff\r\n", b"1f40;name=value\r\n"] {
+        let mut ratio: Vec<f64> = (0..101)
+            .map(|round| {
+                let mut took = [0.0; 2];
+                for k in [round % 2, 1 - round % 2] {
+                    let t = Instant::now();
+                    for _ in 0..20_000 {
+                        if k == 0 {
+                            assert!(chunk(black_box(b)).0 == Said::Done(b.len()));
+                        } else {
+                            assert!(matches!(httparse::parse_chunk_size(black_box(b)), Ok(httparse::Status::Complete(_))));
+                        }
+                    }
+                    took[k] = t.elapsed().as_nanos() as f64 / 20_000.0;
+                }
+                took[0] / took[1]
+            })
+            .collect();
+        ratio.sort_by(f64::total_cmp);
+        println!("chunk line {:?}: {:.2} of httparse's time", String::from_utf8_lossy(b), ratio[50]);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
-        Some("same") => same(args[2].parse().unwrap()),
-        _ => time(),
+        Some("same") => {
+            same(args[2].parse().unwrap());
+            same_chunks(args[2].parse().unwrap());
+        }
+        _ => {
+            time();
+            time_chunks();
+        }
     }
 }

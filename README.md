@@ -80,7 +80,7 @@ A timeout or an unknown answer is never a pass.
 - [crc32](programs/crc32.tn) is the checksum of zip, gzip and PNG.
 - [alloc.tn](programs/alloc.tn) and [heap.tn](programs/heap.tn) are memory allocators: an arena, a pool of 64-byte blocks, and one for blocks of any size.
 - [bytes.tn](programs/bytes.tn) is a library that copies, fills, searches, compares and reverses bytes, and inserts one. [bytes_avx2.tn](programs/bytes_avx2.tn) has faster versions of four of them for CPUs with AVX2.
-- [http.tn](programs/http.tn) reads the request line and headers of HTTP/1.1, for callers in C. [How to use it, and figures](evidence/http/README.md).
+- [http.tn](programs/http.tn) reads the request line, headers and chunks of HTTP/1.1, for callers in C. [How to use it, and figures](evidence/http/README.md).
 
 **What such a proof rests on.** It is only as good as the parts below, and they are tested, **not proven**:
 

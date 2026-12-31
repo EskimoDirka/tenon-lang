@@ -16,11 +16,13 @@ for (o[4] = l[3]; r == 0;) {
 
 After 1, wait for more bytes and call again: for a header, from the start of the same line; for the request line, **from `http_empty_lines` on**. A CR alone at the end gives 1, since it may begin an empty line. With the old `at`, the `\r\n` that follows would be refused.
 
-**Left to the caller, and needed against request smuggling:** these blocks read lines, they do not judge what the headers say. Refuse a request with both `Content-Length` and `Transfer-Encoding`, with more than one `Content-Length` or `Host`, or with a `Content-Length` that is not a plain number.
+**Where the body ends (D131).** `http_name_is` finds the headers that say so, `http_length` reads a `Content-Length`, and `http_chunk_line`, `http_chunk_size` and `http_chunk_end` read a chunked body. **The decision is up to the caller, and needed against request smuggling:** refuse a request with both `Content-Length` and `Transfer-Encoding`, with one of them or `Host` twice, or with a value that is not plain. `framing` and `unchunk` in [tests/http.c](../../tests/http.c) are an example. They are tested, not proven.
 
 ## The contracts, challenged
 
 Another agent, who saw the task and the contracts but not the code, wrote a parser from the task alone and put its answers into the contracts, more than 6 million times: all short strings over small alphabets, good lines cut at every place, every byte value at every place. One difference: the answer for a CR at the start of the request line, which the task did not mention, and which is now described above. An answer of 0, 2 or 3 never changed when more bytes came.
+
+The contracts for bodies went the same way: 65,000 chunk lines with every possible answer for most of them, numbers around 2^64, all pairs of bytes for names. No fault was found.
 
 ## The same answers as `httparse` 1.10.1?
 
@@ -34,6 +36,8 @@ Another agent, who saw the task and the contracts but not the code, wrote a pars
 
 `tests/http.c` compares with a plain parser of its own instead, on every byte value at every place of a few requests.
 
+A million random chunk lines: 215,673 complete, 149,187 incomplete, 635,140 refused. The size and the end are the same as with `httparse`, which also accepts a line without any digit (as size 0), control characters in an extension, and blanks with no extension after them.
+
 ## Speed
 
 Medians of 101 pairs, three runs. `httparse` is built as usual and picks AVX2 when it runs.
@@ -43,6 +47,8 @@ Medians of 101 pairs, three runs. `httparse` is built as usual and picks AVX2 wh
 | short, 2 headers | 68 | 40 to 42 | 1.01 to 1.03 |
 | for an API, 7 headers | 266 | 112 to 121 | 1.07 to 1.10 |
 | from a browser, 9 headers | 720 | 184 to 192 | 0.95 to 0.96 |
+
+The line before a chunk takes 1.4 to 2.1 times as long as with `httparse`, and about the same with an extension: some nanoseconds for each chunk. These ratios move by up to a third from build to build. Placing each block at a multiple of 16, 32 or 64 bytes made no difference that shows.
 
 The first version, one byte at a time, took 1.6 to 3.0 times as long as `httparse`.
 
@@ -56,10 +62,11 @@ Really in the way:
 
 1. **Results in memory that build on each other** were refused. Mended in the checker (D127).
 2. **No contract for a list of unknown length.** It decided the shape of the parser: one call for each line.
-3. **No names for a condition with a parameter.** The set of characters allowed in a name stands in the contracts of three blocks, twice in each, and `http_request_line` repeats one condition seven times. `def` takes no parameters and cannot read results in memory.
+3. **No names for a condition with a parameter.** The set of characters allowed in a name stood in three contracts, twice in each, and `http_request_line` repeated one condition seven times. Mended (D130).
 
 Noticed, but easy to work around:
 
 4. No instruction compares bytes for smaller or larger 16 at a time (`pminub`, `psubusb`), so the code takes 8 at a time with arithmetic.
 5. No constant tables. A table of 256 entries for the characters in names would have to come from the caller.
 6. With all results in one contract, `http_request_line` first ran out of budget with two of four other solver seeds. Reading the empty lines in a block of their own mended it.
+7. The check for one result ran out of budget with two of five solver seeds when a contract had both places that build on each other and a sequence. Two blocks instead of one mended it (D131).
