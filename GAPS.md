@@ -12,6 +12,11 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
   names and unique PR associations. Missing GitHub metadata blocks automation.
   GitHub checks the head atomically and enforces its branch rules, but an API
   client cannot freeze check reruns, PR metadata or administrator settings.
+- Tried against live GitHub on 2026-12-31, reading only: the ruleset check
+  passes, and merged PR 42 is refused because it is closed. GitHub lists no
+  pull request on the checks and runs of a merged PR, though its run names
+  are as expected. The helper calls `/usr/bin/gh` with a cleared environment,
+  so it cannot run where `gh` is elsewhere or takes its login from there.
   Keep policy changes separate and stop automation during ruleset maintenance.
 
 ## Could let something wrong through
