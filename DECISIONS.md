@@ -1456,3 +1456,14 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Choice:** (b). A line that a run shows false needs no solver.
 - **What changes:** reports of wrong programs can have more entries: other `inv` lines and the `give` line. An access outside a region later in the same run is not added: it follows from the false line, and safety errors come first in a report. No program changes from refused to accepted or back. In the comparison with the version before, that is the only difference.
 - **Test:** `a_run_shows_every_false_line`.
+
+## D146. ChaCha20 is the first cipher, with a contract that states the standard's rounds
+
+- **Why ChaCha20:** it needs only additions, XOR and rotations, so it can run in constant time without tables, it is widely used, and RFC 8439 gives examples to test against.
+- **Options for the contract:** (a) `give` lines that follow the code's registers, which would repeat the code; (b) one large `def` for a double round, which has too many pieces; (c) a sequence with one element for each word after each half quarter-round, as the standard describes the state.
+- **Choice:** (c). `x` is the state, 16 words at a time, and `key_word` the key stream. The definition mentions no register and no order of work, so a faster version with vectors could keep it word for word.
+- **In place and with the caller's scratch space:** one pointer for the message is what most callers use, and a block has no arrays on the stack.
+- **Three blocks:** one block of key stream, XOR of up to 64 bytes, and the loop. Each is checked alone in 1 to 10 s.
+- **Secrets:** key, message and key stream are `secret`, and `wipe` leaves nothing on the stack. The result counts as secret for a caller in Tenon too. A `reveal` line would need another agent's approval and nobody needs it yet.
+- **Result:** proven with two solvers and five Z3 seeds. Tested against the standard's examples and the Rust crate `chacha20`. 0.93 to 1.01 times the time of that crate up to 64 bytes, 1.04 to 1.11 times that of its plain version at any length, and 2.8 to 3.2 times that of its AVX2 version from 256 bytes on.
+- **Not chosen:** vector additions, shifts and shuffles now. They are a speed feature, so they need a test with fresh agents first.

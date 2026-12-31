@@ -1,0 +1,393 @@
+block chacha20_block
+  in rdi = o: &mut [u32; 16]
+  in rsi = key: &[u32; 8]
+  in rdx = nonce: &[u32; 3]
+  in ecx = ctr: u32
+  in r8 = j: u64
+  clobber rax, rcx, r8, r9, r10, r11, flags
+  stack 64
+  def low(w) = w & 0xffffffff
+  def plus(v, w) = low(low(v) + low(w))
+  def turn(w, m) = low(low(w) * 0x100000001 >> 32 - m)
+  def a1(a, b) = plus(a, b)
+  def d1(a, b, d, l) = turn(d ^ a1(a, b), l)
+  def c1(a, b, c, d, l) = plus(c, d1(a, b, d, l))
+  def b1(a, b, c, d, l, m) = turn(b ^ c1(a, b, c, d, l), m)
+  def half(row, a, b, c, d, l, m) = if row == 0 then a1(a, b) else if row == 1 then b1(a, b, c, d, l, m) else if row == 2 then c1(a, b, c, d, l) else d1(a, b, d, l)
+  def start(e) = e - 16 - (e & 15)
+  def first(e) = e & 16 == 16
+  def slant(e) = if start(e) & 32 == 0 then 0 else 1
+  def lane(e) = e + 3 * ((e & 15) >> 2) * slant(e) & 3
+  def from(e, row) = start(e) + 4 * row + (lane(e) + row * slant(e) & 3)
+  def fixed(p) = if p == 0 then 0x61707865 else if p == 1 then 0x3320646e else if p == 2 then 0x79622d32 else 0x6b206574
+  def given(e) = if e & 15 < 4 then fixed(e & 15) else if e & 15 < 12 then key[(e & 15) - 4] else if e & 15 == 12 then low(ctr + (e >> 10)) else nonce[(e & 15) - 13]
+  need j < 0x100000000
+  seq x[0] = given(0), x[k + 1] = if k + 1 & 1023 < 16 then given(k + 1) else half((k + 1 & 15) >> 2, x[from(k + 1, 0)], x[from(k + 1, 1)], x[from(k + 1, 2)], x[from(k + 1, 3)], (if first(k + 1) then 16 else 8), (if first(k + 1) then 12 else 7)), k < 0x3ffffffffff
+  seq key_word[0] = plus(x[640], given(0)), key_word[k + 1] = plus(x[k + 641], given(k + 1)), k < 0x3fffffffc0f
+  give forall i in 0..16: o[i] == key_word[1024 * j + i]
+  secret o
+  secret key
+{
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  push r15
+  add ecx, r8d
+  push rcx
+  push rdx
+  mov r12d, ecx
+  mov r13d, dword [rdx]
+  mov r14d, dword [rdx + 4]
+  mov r15d, dword [rdx + 8]
+  mov eax, dword [rsi + 16]
+  mov dword [rdi + 32], eax
+  mov eax, dword [rsi + 20]
+  mov dword [rdi + 36], eax
+  mov eax, dword [rsi + 24]
+  mov dword [rdi + 40], eax
+  mov eax, dword [rsi + 28]
+  mov dword [rdi + 44], eax
+  mov eax, 0x61707865
+  mov r8d, dword [rsi]
+  mov ebx, 0x3320646e
+  mov r9d, dword [rsi + 4]
+  mov ecx, 0x79622d32
+  mov r10d, dword [rsi + 8]
+  mov edx, 0x6b206574
+  mov r11d, dword [rsi + 12]
+  xor ebp, ebp
+loop @rounds
+  inv rbp < 10
+  inv rax == x[1024 * j + 64 * rbp]
+  inv rbx == x[1024 * j + 64 * rbp + 1]
+  inv rcx == x[1024 * j + 64 * rbp + 2]
+  inv rdx == x[1024 * j + 64 * rbp + 3]
+  inv r8 == x[1024 * j + 64 * rbp + 4]
+  inv r9 == x[1024 * j + 64 * rbp + 5]
+  inv r10 == x[1024 * j + 64 * rbp + 6]
+  inv r11 == x[1024 * j + 64 * rbp + 7]
+  inv o[8] == x[1024 * j + 64 * rbp + 8]
+  inv o[9] == x[1024 * j + 64 * rbp + 9]
+  inv o[10] == x[1024 * j + 64 * rbp + 10]
+  inv o[11] == x[1024 * j + 64 * rbp + 11]
+  inv r12 == x[1024 * j + 64 * rbp + 12]
+  inv r13 == x[1024 * j + 64 * rbp + 13]
+  inv r14 == x[1024 * j + 64 * rbp + 14]
+  inv r15 == x[1024 * j + 64 * rbp + 15]
+  dec 10 - rbp
+  add eax, r8d
+  xor r12d, eax
+  rol r12d, 16
+  add dword [rdi + 32], r12d
+  xor r8d, dword [rdi + 32]
+  rol r8d, 12
+  add eax, r8d
+  xor r12d, eax
+  rol r12d, 8
+  add dword [rdi + 32], r12d
+  xor r8d, dword [rdi + 32]
+  rol r8d, 7
+  add ebx, r9d
+  xor r13d, ebx
+  rol r13d, 16
+  add dword [rdi + 36], r13d
+  xor r9d, dword [rdi + 36]
+  rol r9d, 12
+  add ebx, r9d
+  xor r13d, ebx
+  rol r13d, 8
+  add dword [rdi + 36], r13d
+  xor r9d, dword [rdi + 36]
+  rol r9d, 7
+  add ecx, r10d
+  xor r14d, ecx
+  rol r14d, 16
+  add dword [rdi + 40], r14d
+  xor r10d, dword [rdi + 40]
+  rol r10d, 12
+  add ecx, r10d
+  xor r14d, ecx
+  rol r14d, 8
+  add dword [rdi + 40], r14d
+  xor r10d, dword [rdi + 40]
+  rol r10d, 7
+  add edx, r11d
+  xor r15d, edx
+  rol r15d, 16
+  add dword [rdi + 44], r15d
+  xor r11d, dword [rdi + 44]
+  rol r11d, 12
+  add edx, r11d
+  xor r15d, edx
+  rol r15d, 8
+  add dword [rdi + 44], r15d
+  xor r11d, dword [rdi + 44]
+  rol r11d, 7
+  add eax, r9d
+  xor r15d, eax
+  rol r15d, 16
+  add dword [rdi + 40], r15d
+  xor r9d, dword [rdi + 40]
+  rol r9d, 12
+  add eax, r9d
+  xor r15d, eax
+  rol r15d, 8
+  add dword [rdi + 40], r15d
+  xor r9d, dword [rdi + 40]
+  rol r9d, 7
+  add ebx, r10d
+  xor r12d, ebx
+  rol r12d, 16
+  add dword [rdi + 44], r12d
+  xor r10d, dword [rdi + 44]
+  rol r10d, 12
+  add ebx, r10d
+  xor r12d, ebx
+  rol r12d, 8
+  add dword [rdi + 44], r12d
+  xor r10d, dword [rdi + 44]
+  rol r10d, 7
+  add ecx, r11d
+  xor r13d, ecx
+  rol r13d, 16
+  add dword [rdi + 32], r13d
+  xor r11d, dword [rdi + 32]
+  rol r11d, 12
+  add ecx, r11d
+  xor r13d, ecx
+  rol r13d, 8
+  add dword [rdi + 32], r13d
+  xor r11d, dword [rdi + 32]
+  rol r11d, 7
+  add edx, r8d
+  xor r14d, edx
+  rol r14d, 16
+  add dword [rdi + 36], r14d
+  xor r8d, dword [rdi + 36]
+  rol r8d, 12
+  add edx, r8d
+  xor r14d, edx
+  rol r14d, 8
+  add dword [rdi + 36], r14d
+  xor r8d, dword [rdi + 36]
+  rol r8d, 7
+  add rbp, 1
+  cmp rbp, 10
+  jb @rounds
+  add eax, 0x61707865
+  mov dword [rdi], eax
+  add r8d, dword [rsi]
+  mov dword [rdi + 16], r8d
+  add ebx, 0x3320646e
+  mov dword [rdi + 4], ebx
+  add r9d, dword [rsi + 4]
+  mov dword [rdi + 20], r9d
+  add ecx, 0x79622d32
+  mov dword [rdi + 8], ecx
+  add r10d, dword [rsi + 8]
+  mov dword [rdi + 24], r10d
+  add edx, 0x6b206574
+  mov dword [rdi + 12], edx
+  add r11d, dword [rsi + 12]
+  mov dword [rdi + 28], r11d
+  pop rdx
+  pop rcx
+  add r12d, ecx
+  mov dword [rdi + 48], r12d
+  add r13d, dword [rdx]
+  mov dword [rdi + 52], r13d
+  add r14d, dword [rdx + 4]
+  mov dword [rdi + 56], r14d
+  add r15d, dword [rdx + 8]
+  mov dword [rdi + 60], r15d
+  mov eax, dword [rsi + 16]
+  add dword [rdi + 32], eax
+  mov eax, dword [rsi + 20]
+  add dword [rdi + 36], eax
+  mov eax, dword [rsi + 24]
+  add dword [rdi + 40], eax
+  mov eax, dword [rsi + 28]
+  add dword [rdi + 44], eax
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  ret
+}
+
+block xor_words
+  in rdx = d: &mut [u8; len]
+  in rcx = len: u64
+  in rdi = words: &[u32; 16]
+  clobber rax, r8, flags
+  stack 0
+  need len <= 64
+  give forall i in 0..len: d[i] == old d[i] ^ ((words[i >> 2] >> 8 * (i & 3)) & 255)
+  secret d
+  secret words
+{
+  cmp rcx, 64
+  je @whole
+  xor r8d, r8d
+  test rcx, rcx
+  je @done
+loop @bytes
+  inv r8 < rcx
+  inv forall i in 0..r8: d[i] == old d[i] ^ ((words[i >> 2] >> 8 * (i & 3)) & 255)
+  inv forall i in r8..len: d[i] == old d[i]
+  dec rcx - r8
+  movzx eax, byte [rdi + r8]
+  xor byte [rdx + r8], al
+  add r8, 1
+  cmp r8, rcx
+  jb @bytes
+  jmp @done
+@whole:
+  xor r8d, r8d
+  mov rax, qword [rdi]
+  xor qword [rdx], rax
+  mov rax, qword [rdi + 8]
+  xor qword [rdx + 8], rax
+  mov rax, qword [rdi + 16]
+  xor qword [rdx + 16], rax
+  mov rax, qword [rdi + 24]
+  xor qword [rdx + 24], rax
+  mov rax, qword [rdi + 32]
+  xor qword [rdx + 32], rax
+  mov rax, qword [rdi + 40]
+  xor qword [rdx + 40], rax
+  mov rax, qword [rdi + 48]
+  xor qword [rdx + 48], rax
+  mov rax, qword [rdi + 56]
+  xor qword [rdx + 56], rax
+@done:
+  ret
+}
+
+block chacha20_xor
+  in rdi = data: &mut [u8; n]
+  in rsi = n: u64
+  in rdx = key: &[u32; 8]
+  in ecx = ctr: u32
+  in r8 = nonce: &[u32; 3]
+  in r9 = ks: &mut [u32; 16]
+  clobber rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, flags
+  stack 112
+  def low(w) = w & 0xffffffff
+  def plus(v, w) = low(low(v) + low(w))
+  def turn(w, m) = low(low(w) * 0x100000001 >> 32 - m)
+  def a1(a, b) = plus(a, b)
+  def d1(a, b, d, l) = turn(d ^ a1(a, b), l)
+  def c1(a, b, c, d, l) = plus(c, d1(a, b, d, l))
+  def b1(a, b, c, d, l, m) = turn(b ^ c1(a, b, c, d, l), m)
+  def half(row, a, b, c, d, l, m) = if row == 0 then a1(a, b) else if row == 1 then b1(a, b, c, d, l, m) else if row == 2 then c1(a, b, c, d, l) else d1(a, b, d, l)
+  def start(e) = e - 16 - (e & 15)
+  def first(e) = e & 16 == 16
+  def slant(e) = if start(e) & 32 == 0 then 0 else 1
+  def lane(e) = e + 3 * ((e & 15) >> 2) * slant(e) & 3
+  def from(e, row) = start(e) + 4 * row + (lane(e) + row * slant(e) & 3)
+  def fixed(p) = if p == 0 then 0x61707865 else if p == 1 then 0x3320646e else if p == 2 then 0x79622d32 else 0x6b206574
+  def given(e) = if e & 15 < 4 then fixed(e & 15) else if e & 15 < 12 then key[(e & 15) - 4] else if e & 15 == 12 then low(ctr + (e >> 10)) else nonce[(e & 15) - 13]
+  def at(i) = 1024 * (i >> 6) + ((i >> 2) & 15)
+  def stream(v, i) = (v >> 8 * (i & 3)) & 255
+  need ctr + (n + 63 >> 6) <= 0x100000000
+  seq x[0] = given(0), x[k + 1] = if k + 1 & 1023 < 16 then given(k + 1) else half((k + 1 & 15) >> 2, x[from(k + 1, 0)], x[from(k + 1, 1)], x[from(k + 1, 2)], x[from(k + 1, 3)], (if first(k + 1) then 16 else 8), (if first(k + 1) then 12 else 7)), k < 0x3ffffffffff
+  seq key_word[0] = plus(x[640], given(0)), key_word[k + 1] = plus(x[k + 641], given(k + 1)), k < 0x3fffffffc0f
+  give forall i in 0..n: data[i] == old data[i] ^ stream(key_word[at(i)], i)
+  give forall i in 0..16: ks[i] == 0
+  secret key
+  secret data
+  wipe
+{
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  mov rbx, rdi
+  mov rbp, rsi
+  mov rsi, rdx
+  mov r12d, ecx
+  mov r13, r8
+  mov rdi, r9
+  xor r14d, r14d
+  test rbp, rbp
+  je @done
+loop @blocks
+  inv r14 < rbp
+  inv r14 & 63 == 0
+  inv forall i in 0..r14: data[i] == old data[i] ^ stream(key_word[at(i)], i)
+  inv forall i in r14..n: data[i] == old data[i]
+  dec rbp - r14
+  mov rdx, r13
+  mov ecx, r12d
+  mov r8, r14
+  shr r8, 6
+  call chacha20_block
+  mov rcx, rbp
+  sub rcx, r14
+  mov eax, 64
+  cmp rcx, rax
+  cmovae rcx, rax
+  lea rdx, [rbx + r14]
+  add r14, rcx
+  call xor_words
+  cmp r14, rbp
+  jb @blocks
+@done:
+  xor eax, eax
+  mov qword [rdi], rax
+  mov qword [rdi + 8], rax
+  mov qword [rdi + 16], rax
+  mov qword [rdi + 24], rax
+  mov qword [rdi + 32], rax
+  mov qword [rdi + 40], rax
+  mov qword [rdi + 48], rax
+  mov qword [rdi + 56], rax
+  xor ecx, ecx
+  xor edx, edx
+  xor esi, esi
+  xor edi, edi
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  xor r11d, r11d
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  ret
+}

@@ -1,7 +1,7 @@
 # Tenon development handoff
 
 Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision about speed is D126.
+decision about speed is D146.
 
 ## Where development stands
 
@@ -78,7 +78,14 @@ length, chunks, and the rule that decides between them. D139 joins the last
 of these with the headers: `http_headers` reads all of them in one call, checks
 `Host`, and says how long the body is. Its contract needs the induction of
 D138. It is also the slowest block to check: D141 and D142 took that from
-about 80 s to 25 s, and no single cause is left. No next piece is chosen.
+about 80 s to 25 s, and no single cause is left.
+
+D146 adds the first cipher, `programs/chacha20.tn`, whose contract states the
+rounds of RFC 8439 (D143, D144). It is as fast as Rust's `chacha20` crate up to
+64 bytes and about 3 times slower on long messages, because Tenon lacks 32-bit
+vector additions, shifts and shuffles. Those need an agent test and a token limit
+first. [Figures and gaps](evidence/chacha20/README.md). Poly1305 is the natural
+next piece.
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
