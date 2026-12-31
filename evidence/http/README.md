@@ -48,7 +48,7 @@ Medians of 101 pairs, three runs. `httparse` is built as usual and picks AVX2 wh
 | for an API, 7 headers | 266 | 112 to 121 | 1.07 to 1.10 |
 | from a browser, 9 headers | 720 | 184 to 192 | 0.95 to 0.96 |
 
-The line before a chunk takes 1.4 to 2.1 times as long as with `httparse`, and about the same with an extension: some nanoseconds for each chunk. These ratios move by up to a third from build to build. Placing each block at a multiple of 16, 32 or 64 bytes made no difference that shows.
+The line before a chunk takes 1.4 to 2.3 times as long as with `httparse`, and about the same with an extension: some nanoseconds for each chunk. These ratios move by up to a third from build to build. Placing each block at a multiple of 16, 32 or 64 bytes made no difference that shows.
 
 The first version, one byte at a time, took 1.6 to 3.0 times as long as `httparse`.
 
