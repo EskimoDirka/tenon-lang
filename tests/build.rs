@@ -206,6 +206,9 @@ fn c_callers_can_be_checked() {
             ("7, 2", "(if y > 2 then x >> 1 else"),
             ("13, 4", "(if y > 2 then x >> 1 else"),
         ]),
+        ("in rdi = b: &[u8; n] / in rsi = n: u64 / def digit(int) = int >= 48 && int <= 57 / def at(k, c) = digit(c) || k < n && b[k] == c / need at(n >> 1, n + 6)", vec!["three, 50", "three, 42"], vec![
+            ("up, 4", "at(n >> 1, n + 6)"),
+        ]),
         // What the default `TENON_FAIL` uses.
         ("in rdi = stderr: &[u8; abort] / in rsi = abort: u64 / in rdx = fprintf: u64 / need fprintf < 2", vec!["b, 2, 1"], vec![
             ("b, 2, 2", "fprintf < 2"),

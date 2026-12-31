@@ -1302,3 +1302,16 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Options:** (a) leave it and run the job again by hand; (b) run fewer checks at once, which costs time on every run, for a cause that is only a guess; (c) ask again for a short time when the system says it is short of processes or memory, and name the reason if it stays so.
 - **Choice:** (c), 50 times, 0.1 s apart, only for `EAGAIN` and `ENOMEM`. No answer about a block changes: without a process there is still no result.
 - **Tests:** `tests/native.rs`; two planted bugs.
+
+## D130. A `def` may have parameters
+
+- **Question:** contracts repeat long conditions. In the HTTP parser the characters allowed in a name stood six times in three contracts, and another condition seven times in one (D128). `def` could not help: it had no parameters, and cannot read results.
+- **Prior art:** Dafny has `predicate`, Verus `spec fn`, Rust closures and `macro_rules!`; all are used as `name(argument)`.
+- **Options:** (a) parameters for `def`, used as `blank(b[r])`; (b) predicates for a whole file, shared by blocks, so that a block could no longer be read by itself and its header would change with a text elsewhere; (c) named sets of bytes only, which is shorter for one use and useless for the others.
+- **Choice:** (a). It stays in the block, and the only new thing to learn is what most languages do anyway. **Assumed, not measured:** that agents write shorter and better contracts with it. No test with fresh agents was made, since nothing that was right before changes and the form is the usual one.
+- **Meaning:** the text with the arguments put in, in brackets. The parser writes it out, and everything that judges a line reads only that, so the solver's reading and the test runner's reading did not need a second meaning. Because there is no `forall` in a `def`, no variable can be caught.
+- **`&mut` regions:** a plain `def` reads memory as on entry. With parameters that would be a trap: `f(1)` could mean the entry value beside `f(d[1])`, which means now. So a `def` with parameters may not read one; its arguments may.
+- **Strict:** every parameter must be used, its name must be new, and a line may have at most 4000 pieces with every `def` written out. Twelve names that each use the one before twice would otherwise fill the memory. This limit now holds for `def` without parameters too, where nothing stopped it.
+- **Found on the way:** the check of names and types looked at each side of `+`, `-`, `*` and comparisons twice, so a sum with n signs took 2^n steps, and one with 40 never ended. It looks once now. No program here has more than a few signs in one sum.
+- **Result:** all nine contracts of the HTTP parser are proven in the shorter form too, in the same time.
+- **Tests:** `tests/names.rs`, `long_sums_are_read_at_once`, uses in `both_readings_agree` and in the checks for C callers, and planted bugs.

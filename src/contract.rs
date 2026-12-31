@@ -105,10 +105,13 @@ impl Rs<'_> {
     }
     fn want(&mut self, e: &Expr, s: Sort) -> Result<(), Diag> {
         if self.go(e, false)? != s {
-            let w = if s == Sort::Int { "a number" } else { "true or false" };
-            return self.bad(format!("`{}` must be {w}", print_expr(e)));
+            return self.not(e, s);
         }
         Ok(())
+    }
+    fn not<X>(&self, e: &Expr, s: Sort) -> Result<X, Diag> {
+        let w = if s == Sort::Int { "a number" } else { "true or false" };
+        self.bad(format!("`{}` must be {w}", print_expr(e)))
     }
     /// `top` is true where `forall` may appear.
     fn go(&mut self, e: &Expr, top: bool) -> Result<Sort, Diag> {
@@ -131,6 +134,9 @@ impl Rs<'_> {
                 if let Some(d) = self.defs.iter().find(|d| d.0 == n) {
                     return Ok(d.1);
                 }
+                if let Some(d) = self.b.defs.iter().find(|d| d.0 == *n && !d.2.is_empty()) {
+                    return self.bad(format!("`{n}` needs its arguments: `{n}({})`", d.2.join(", ")));
+                }
                 if self.b.ins.iter().any(|x| x.name == *n && x.ty.number().is_some()) {
                     return Ok(Int);
                 }
@@ -145,11 +151,18 @@ impl Rs<'_> {
                 }
                 return self.bad(format!("unknown name `{n}`"));
             }
+            Expr::Call { args, is, .. } => {
+                for a in args {
+                    self.want(a, Int)?;
+                }
+                self.go(is, false)?
+            }
             Expr::Elem { .. } if self.place == Place::Loose => {
                 return self.bad("a `loose` range cannot read memory; name the value with `def` first");
             }
             Expr::Elem { old, region, ix } => {
                 if let Some((own, var)) = self.own.filter(|o| o.0 == region) {
+                    let ix = if let Expr::Call { is, .. } = &**ix { is } else { ix };
                     if *old || **ix != Expr::Name(var.into()) {
                         return self.bad(format!("a step may only use the element before it, `{own}[{var}]`"));
                     }
@@ -223,10 +236,11 @@ impl Rs<'_> {
                     _ => {
                         let mut wide = false;
                         for x in [a, c] {
-                            if self.go(x, false)? == Wide {
-                                wide = true;
-                            } else {
-                                self.want(x, Int)?;
+                            // Once for each side: twice would double with every sign in a long sum.
+                            match self.go(x, false)? {
+                                Wide => wide = true,
+                                Int => {}
+                                Bool => return self.not(x, Int),
                             }
                         }
                         return Ok(match o {
@@ -313,10 +327,28 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         }
     }
     let mut rs = Rs { b, defs: vec![], regions: regions(b), seqs: vec![], own: None, place: Place::Def, line: 0, bound: vec![] };
-    for (n, c) in &b.defs {
+    for (n, c, params) in &b.defs {
         rs.line = c.line;
+        for (i, p) in params.iter().enumerate() {
+            if taken(b, p) || params[..i].contains(p) {
+                return bad(c.line, format!("`{p}` is already a name"));
+            }
+            if !names_in(&c.e, p) {
+                return bad(c.line, format!("`{n}` does not use `{p}`"));
+            }
+        }
+        rs.bound = params.clone();
         let s = rs.go(&c.e, false)?;
-        rs.defs.push((n, s));
+        rs.bound.clear();
+        if params.is_empty() {
+            rs.defs.push((n, s));
+            continue;
+        }
+        let mut read = vec![];
+        regions_read(&c.e, &mut read);
+        if let Some(r) = rs.regions.iter().find(|r| r.mutable && read.contains(&r.name)) {
+            return bad(c.line, format!("`{0}` can change, so a `def` with parameters cannot read it; hand the element over: `{n}({0}[i])`", r.name));
+        }
     }
     let lines = |rs: &mut Rs, place, cs: Vec<&Clause>, s| {
         for c in cs {
@@ -339,7 +371,7 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         if taken(b, &l.var) {
             return bad(l.line, format!("`{}` is already a name", l.var));
         }
-        if let Some((n, _)) = b.defs.iter().find(|(n, c)| names_in(&l.rule, n) && reads_region(b, &c.e)) {
+        if let Some((n, ..)) = b.defs.iter().find(|(n, c, _)| names_in(&l.rule, n) && reads_region(b, &c.e)) {
             return bad(l.line, format!("`{n}` reads memory as it was on entry, but this line is about each moment; write the element out"));
         }
         rs.bound.push(l.var.clone());
@@ -418,7 +450,7 @@ fn names_in(e: &Expr, n: &str) -> bool {
         Expr::Name(x) => x == n,
         Expr::Num(_) | Expr::Max | Expr::Reg(_) | Expr::Wide { .. } => false,
         Expr::If(x, y, z) => [x, y, z].iter().any(|x| names_in(x, n)),
-        Expr::Elem { ix: x, .. } | Expr::Not(x) => names_in(x, n),
+        Expr::Elem { ix: x, .. } | Expr::Not(x) | Expr::Call { is: x, .. } => names_in(x, n),
         Expr::Bin(_, x, y) | Expr::Implies(x, y) => names_in(x, n) || names_in(y, n),
         Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().any(|x| names_in(x, n)),
     }
@@ -433,7 +465,7 @@ pub fn regions_read(e: &Expr, out: &mut Vec<String>) {
         Expr::Wide { region, .. } => out.push(region.clone()),
         Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) => {}
         Expr::If(x, y, z) => [x, y, z].iter().for_each(|x| regions_read(x, out)),
-        Expr::Not(x) => regions_read(x, out),
+        Expr::Not(x) | Expr::Call { is: x, .. } => regions_read(x, out),
         Expr::Bin(_, x, y) | Expr::Implies(x, y) => [x, y].iter().for_each(|x| regions_read(x, out)),
         Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().for_each(|x| regions_read(x, out)),
     }
@@ -446,7 +478,7 @@ pub fn reads_region(b: &Block, e: &Expr) -> bool {
         Expr::If(c, a, d) => [c, a, d].iter().any(|x| reads_region(b, x)),
         Expr::Num(_) | Expr::Max | Expr::Reg(_) => false,
         Expr::Name(n) => b.defs.iter().any(|d| d.0 == *n && reads_region(b, &d.1.e)),
-        Expr::Not(a) => reads_region(b, a),
+        Expr::Not(a) | Expr::Call { is: a, .. } => reads_region(b, a),
         Expr::Bin(_, a, c) | Expr::Implies(a, c) => reads_region(b, a) || reads_region(b, c),
         Expr::Forall { lo, hi, body, .. } => [lo, hi, body].iter().any(|x| reads_region(b, x)),
     }
@@ -462,7 +494,7 @@ pub fn regs_in(e: &Expr, out: &mut Vec<Reg>) {
         }
         Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Wide { .. } => {}
         Expr::If(c, a, b) => [c, a, b].iter().for_each(|x| regs_in(x, out)),
-        Expr::Elem { ix: a, .. } | Expr::Not(a) => regs_in(a, out),
+        Expr::Elem { ix: a, .. } | Expr::Not(a) | Expr::Call { is: a, .. } => regs_in(a, out),
         Expr::Bin(_, a, b) | Expr::Implies(a, b) => {
             regs_in(a, out);
             regs_in(b, out)
@@ -784,6 +816,7 @@ impl Cx<'_> {
                 }
             }
             Expr::Not(a) => not(self.val(a, s)),
+            Expr::Call { is, .. } => return self.value(is, s),
             Expr::Implies(..) | Expr::Forall { .. } => self.top(e, s),
             Expr::Bin(o, a, c) => {
                 let a = match self.value(a, s) {
@@ -869,6 +902,7 @@ fn is_wide(b: &Block, e: &Expr) -> bool {
         Expr::Wide { .. } => true,
         Expr::Name(n) => b.defs.iter().any(|d| d.0 == *n && is_wide(b, &d.1.e)),
         Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, x, y) | Expr::If(_, x, y) => is_wide(b, x) || is_wide(b, y),
+        Expr::Call { is, .. } => is_wide(b, is),
         _ => false,
     }
 }
@@ -962,6 +996,7 @@ impl World<'_> {
                 let d = self.b.defs.iter().find(|d| d.0 == *n).ok_or(Undefined)?;
                 self.big(&d.1.e, env, true)
             }
+            Expr::Call { is, .. } => self.big(is, env, in_def),
             Expr::If(c, x, y) => self.big(if self.ev(c, env, in_def)? != 0 { x } else { y }, env, in_def),
             Expr::Bin(BinOp::Mul, x, y) => {
                 let (x, y) = (self.big(x, env, in_def)?, self.big(y, env, in_def)?);
@@ -1018,6 +1053,7 @@ impl World<'_> {
                 self.bytes(*old || in_def, region, i, 1)?.iter().rev().fold(0, |v, b| v << 8 | *b as u64)
             }
             Expr::Not(a) => (self.ev(a, env, in_def)? == 0) as u64,
+            Expr::Call { is, .. } => self.ev(is, env, in_def)?,
             Expr::Implies(a, c) => {
                 if self.ev(a, env, in_def)? == 0 {
                     1

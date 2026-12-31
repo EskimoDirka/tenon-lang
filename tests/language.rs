@@ -46,6 +46,9 @@ fn number(r: &mut Rng, wide: bool, depth: u32) -> String {
     let one = |r: &mut Rng| number(r, false, d);
     if wide {
         let (x, y) = (r.next() % 3 > 0, r.next() % 3 > 0);
+        if r.next() % 5 == 0 {
+            return format!("wed({}, {})", one(r), one(r));
+        }
         let (a, b) = (number(r, x || !y, d), number(r, y, d));
         return match r.next() % 4 {
             0 => format!("({a} + {b})"),
@@ -55,7 +58,8 @@ fn number(r: &mut Rng, wide: bool, depth: u32) -> String {
         };
     }
     let (a, b) = (one(r), one(r));
-    match r.next() % 11 {
+    match r.next() % 12 {
+        11 => format!("pick({a}, {b})"),
         9 => format!("({a} ÷ {b})"),
         10 => format!("({a} % {b})"),
         0 => format!("({a} + {b})"),
@@ -80,6 +84,9 @@ fn truth(r: &mut Rng, depth: u32) -> String {
             _ => format!("(if {} then {a} else {b})", truth(r, d)),
         };
     }
+    if depth > 0 && r.next() % 6 == 0 {
+        return format!("fits({})", number(r, false, d));
+    }
     let wide = r.next() % 2 == 0;
     let rel = ["==", "!=", "<", "<=", ">", ">="][r.next() as usize % 6];
     let flip = r.next() % 2 == 0;
@@ -90,6 +97,7 @@ fn truth(r: &mut Rng, depth: u32) -> String {
 #[test]
 fn both_readings_agree() {
     let head = "in rdi = b: &[u8; n] / in rsi = n: u64 / in rdx = m: u64 / in rcx = w: &[u64; 4] / clobber none / stack 0 / def both = w[0..2] + w[2..4] / \
+         def fits(x) = !(x > 3 || b[x] < 100) / def pick(x, y) = if fits(y) then b[y] + x else y - x / def wed(x, y) = if x > 9 then w[1..3] * pick(y, x & 3) else both + y / \
          need n == 4 / seq q[0] = m >> 3, q[k + 1] = (q[k] >> 1) ^ (if (q[k] & 1) == (b[k] & 1) then MAX else k), k < n / \
          seq p[0] = 1, p[k + 1] = if p[k] < 1000 then p[k] * (q[k] & 15) + q[k + 1] % 1 else k, k < 3";
     let head = head.replace(" + q[k + 1] % 1", " + (q[k + 1] >> 40)");
@@ -97,7 +105,7 @@ fn both_readings_agree() {
     let mut r = Rng(11);
     let mut met = [0; 3];
     let mut some = [0; 3];
-    for k in 0..900 {
+    for k in 0..1000 {
         // Every third line speaks of several elements.
         let word = ["", "forall", "exists"][if k % 3 > 0 { 0 } else { 1 + k / 3 % 2 }];
         let line = match word {
@@ -183,6 +191,15 @@ fn accepted_lines() {
         let c = check(&src);
         assert!(c.ok, "{why}: {}", c.json);
     }
+}
+
+/// Reading a line takes no longer than its length says. A sum of 190 signs once took twice as long for each of them.
+#[test]
+fn long_sums_are_read_at_once() {
+    let c = check(&block(&format!("{X} / clobber none / stack 0 / give r == x{}", " + 0".repeat(190)), "mov rax, rdi / ret"));
+    assert!(c.ok, "{}", c.json);
+    let c = check(&block(&format!("{X} / clobber none / stack 0 / give r == x{} + (x == 0)", " + 0".repeat(180)), "ret"));
+    assert!(c.json.to_string().contains("`x == 0` must be a number"), "{}", c.json);
 }
 
 #[test]
