@@ -1,0 +1,111 @@
+block tag_blocks
+  in rdi = tag: &mut [u8; 16]
+  in rsi = m: &[u8; len]
+  in rdx = len: u64
+  in rcx = key: &[u8; 32]
+  clobber rax, rdx, r8, r9, r10, r11, flags
+  stack 48
+  def p = 0x3fffffffffffffffffffffffffffffffb
+  def r = key[0..16] & 0xffffffc0ffffffc0ffffffc0fffffff
+  need len & 15 == 0
+  seq a[0] = 0, a[k + 1] = (a[k] + (m[16 * k..16 * k + 16] + 0x100000000000000000000000000000000)) * r % p, k < len >> 4
+  give tag[0..16] == (a[len >> 4] + key[16..32]) % 0x100000000000000000000000000000000
+{
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  push r15
+  mov r13, qword [rcx]
+  mov rax, 0xffffffc0fffffff
+  and r13, rax
+  mov r14, qword [rcx + 8]
+  mov rax, 0xffffffc0ffffffc
+  and r14, rax
+  mov r12, rdx
+  shr r12, 4
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  xor r15d, r15d
+loop @next
+  inv r12 == len >> 4
+  inv r15 <= r12
+  inv r13 + r14 * 0x10000000000000000 == r
+  inv r10 <= 4
+  inv (r8 + r9 * 0x10000000000000000 + r10 * 0x100000000000000000000000000000000) % p == a[r15]
+  dec r12 - r15
+  cmp r15, r12
+  je @done
+  mov rax, r15
+  shl rax, 4
+  add r8, qword [rsi + rax]
+  adc r9, qword [rsi + rax + 8]
+  adc r10, 1
+  mov rax, r13
+  mul r8
+  mov r11, rax
+  mov rbx, rdx
+  mov rax, r13
+  mul r9
+  add rbx, rax
+  adc rdx, 0
+  mov rbp, rdx
+  mov rax, r14
+  mul r8
+  xor r8d, r8d
+  add rbx, rax
+  adc rbp, rdx
+  adc r8, 0
+  mov rax, r14
+  mul r9
+  add rbp, rax
+  adc r8, rdx
+  mov rax, r13
+  imul rax, r10
+  add rbp, rax
+  adc r8, 0
+  imul r10, r14
+  add r8, r10
+  mov r10, rbp
+  and r10, 3
+  mov rax, rbp
+  and rax, -4
+  add r11, rax
+  adc rbx, r8
+  adc r10, 0
+  shr rbp, 2
+  mov rax, r8
+  shl rax, 62
+  or rbp, rax
+  shr r8, 2
+  add r11, rbp
+  adc rbx, r8
+  adc r10, 0
+  mov r8, r11
+  mov r9, rbx
+  add r15, 1
+  jmp @next
+@done:
+  mov r11, r8
+  mov rbx, r9
+  add r11, 5
+  adc rbx, 0
+  adc r10, 0
+  shr r10, 2
+  test r10, r10
+  cmovne r8, r11
+  cmovne r9, rbx
+  add r8, qword [rcx + 16]
+  adc r9, qword [rcx + 24]
+  mov qword [rdi], r8
+  mov qword [rdi + 8], r9
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  ret
+}
