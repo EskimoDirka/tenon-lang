@@ -33,10 +33,12 @@ pub struct Problem {
     /// Extra report fields: region, example and so on.
     pub more: Vec<(String, J)>,
     pub repairs: Vec<Vec<(usize, String, String)>>,
+    /// How many claims with this code and line come before this one, on other paths.
+    nth: usize,
 }
 impl From<Diag> for Problem {
     fn from(d: Diag) -> Problem {
-        Problem { d, more: vec![], repairs: vec![] }
+        Problem { d, more: vec![], repairs: vec![], nth: 0 }
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -364,6 +366,9 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
                     part.claims.0 = obs.len();
                     let mine = obs.iter().enumerate().skip((k - 1) % PARTS).step_by(PARTS).filter(|o| o.1.l0 == l0);
                     part.prove(b, f, &e, &seen, mine, &mut sv);
+                    for (n, _, p) in &mut part.found {
+                        p.nth = obs[..*n].iter().filter(|o| (o.d.code, o.d.line) == (p.d.code, p.d.line)).count();
+                    }
                     claims = obs;
                 }
                 Err(d) => part.stuck = Some(d),
@@ -924,8 +929,16 @@ fn passes(b: &Block, all: &[Block], only: Option<(&Report, u64)>, sv: &mut Solve
         sv.most = only.map_or(RLIMIT, |o| o.1);
         let e = symex::entry(b);
         let obs = symex::run(b, &flow, &e).map_err(|_| false)?;
-        let was = |o: &&Ob| only.is_none_or(|(r, _)| r.problems.iter().any(|p| (p.d.code, p.d.line) == (o.d.code, o.d.line)));
-        let mine: Vec<&Ob> = obs.iter().filter(was).skip(k).step_by(if only.is_some() { 1 } else { PARTS }).collect();
+        let mine: Vec<&Ob> = match only {
+            None => obs.iter().skip(k).step_by(PARTS).collect(),
+            Some((r, _)) => {
+                let of = |p: &Problem| obs.iter().filter(|o| (p.d.code, p.d.line) == (o.d.code, o.d.line)).collect::<Vec<_>>();
+                let mut all: Vec<Vec<&Ob>> = r.problems.iter().map(of).collect();
+                // The path that failed comes first. Most edits leave the paths in place and do not help there.
+                let first: Vec<&Ob> = all.iter_mut().zip(&r.problems).filter(|(o, p)| p.nth < o.len()).map(|(o, p)| o.remove(p.nth)).collect();
+                first.into_iter().chain(all.concat()).collect()
+            }
+        };
         for o in &mine {
             if let Some(p) = discharge(b, &flow, &e, &[], o, &mut sv, &mut false) {
                 return Err(p.d.code == "E-UNKNOWN");

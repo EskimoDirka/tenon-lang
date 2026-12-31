@@ -1400,3 +1400,21 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Not (c), for now:** it would only save the caller the order of three calls, and this block is already the slowest to check.
 - **Removed, with the approval of another agent:** `http_next_name`, `http_next_line`, `http_name_kind` and `http_body_rule`, whose work it does.
 - **Result:** proven with two solvers and five Z3 seeds. Tested: a million heads give the same as a plain reader. 0.9 to 1.3 times the time of `httparse` with a loop that does less. Checking takes 73 to 96 s.
+
+## D140. The comparison of runs with the walk also covers registers that get a pointer
+
+- **Why:** `tests/walk.rs` compares what real runs do with what the checker believes. D139 allowed one more thing there: a run may hold a pointer where the walk holds a number of its own that nothing else in that state mentions. For `http_headers` that is right, because its loop calls blocks that ruin `r8`. The reviewer then showed that the test had become too lenient: a register that nobody has touched also holds such a number, so a walk that overlooks `mov rbx, rdi` passed. An older gap came to light too: `mov ebx, 5` overlooked was never noticed, because the test did not say what `rbx` held at entry.
+- **No program was accepted wrongly.** The checker had none of these mistakes, and its own run of each block refuses such a program too (tested by the reviewer).
+- **Choice** (the reviewer's proposal): the number may not be one that a register held at entry, nor one that is on the stack, and the registers at entry have the values that the run starts with.
+- **Tests:** `runs_that_move_pointers_stay_within_the_walk`, because few real programs do this. Seven planted bugs in `evidence/gaps/sabotage.py`, all noticed.
+
+## D141. Induction comes first for a state that is followed over a stretch
+
+- **Why:** `http_headers` took 73 to 96 s to check and up to 2 minutes when it was wrong. Unlike the ordinary edits of D125 and D126, most of that was lost in attempts that cannot work: 9 of its 610 claims took 73 % of the solver's time. They speak of every element of a sequence over a stretch of any length. Only induction (D138) proves them, and it was tried after all other ways had used up their budgets.
+- **Options:** (a) induction first for claims of this kind; (b) first one question with one step of the sequence, which is enough for some of them, then induction; (c) share the claims out over the parts in another way, since three of the nine fell to one part. (b) took 48 s, (a) 42 s, both on the block of D139. (c) gave nothing more on four cores.
+- **Choice:** (a). In each step of the induction the question that only follows the sequences of the claim now comes before the one with all of them. That took another 10 s away.
+- **Wrong programs:** a repair is compared on the path that failed first, and then on the others. Before, each of up to 12 edits was proven on all paths before that one. While repairs are compared, a claim of this kind that induction does not prove gets one more question, not the whole row of them.
+- **Why it is sound:** no new way to accept anything. The same questions are asked in another order, or left out. A repair is still reported only after the whole block was proved with it.
+- **What it could cost:** a repair of a block with such a claim, if only the ways left out prove it. Those blocks got no repairs before either when they needed induction, since that was not tried for repairs.
+- **Result** (tested, four cores, five Z3 seeds): `http_headers` as it is takes 31 to 39 s, before 73 to 96 s. Three wrong edits of it in smaller blocks took 103, 121 and 85 s after the first change and 58, 49 and 36 s with the second. 340 other blocks and edits of them, 71 with repairs, give the same report as before, in 994 s instead of 1010 s.
+- **What is left:** no question stands out any more. The rest is about 600 claims on as many paths, so fewer paths are the next thing.
