@@ -499,6 +499,7 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
     let sure = ran.as_ref().is_some_and(here);
     // Safety should not hang on a promise that may turn out false, so first try without.
     let promised = !sure && o.l0 && o.facts.iter().any(|f| f.promised && !f.mem);
+    sv.odd = None;
     if promised {
         let own: Vec<Fact> = o.facts.iter().filter(|f| !f.promised).cloned().collect();
         if sv.prove(&own, true, &o.goal, &o.cands, &[]) == Verdict::Proved {
@@ -516,6 +517,7 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
             // A run has shown that the claim is false on some path, if not on this one.
             Verdict::Unknown(_) if ran.is_some() => {}
             Verdict::Unknown(why) => {
+                let why = sv.odd.take().unwrap_or(why);
                 let m = format!("could not decide {} ({}): {why}", o.d.code, o.d.msg);
                 return Some(Diag::new("E-UNKNOWN", o.d.line, m).into());
             }
@@ -637,6 +639,7 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
             if undefined.iter().chain(&unknown).any(|p: &Problem| p.d.line == o.d.line) {
                 continue;
             }
+            sv.odd = None;
             match sv.prove_numbers(&o.facts, false, &o.goal, &[], &show) {
                 Verdict::Proved => {}
                 Verdict::Refuted(v) => {
@@ -645,7 +648,7 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
                     p.more.push(("example".into(), obj(vec![("kind", s("step")), ("in", at)])));
                     undefined.push(p)
                 }
-                Verdict::Unknown(why) => unknown.push(Diag::new("E-UNKNOWN", o.d.line, why).into()),
+                Verdict::Unknown(why) => unknown.push(Diag::new("E-UNKNOWN", o.d.line, sv.odd.take().unwrap_or(why)).into()),
             }
         }
     };
@@ -653,6 +656,7 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
 
     // 1. Possible.
     let quantified = e.facts.iter().any(|f| !f.f.vars.is_empty());
+    sv.odd = None;
     match sv.prove(&e.facts, false, &Formula::plain(bool(false)), &[], &[]) {
         Verdict::Proved => {
             let d = Diag::new("C-VACUOUS", first, "no input satisfies every `need` line");
@@ -660,7 +664,8 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
         }
         Verdict::Refuted(_) if !quantified || !inputs.is_empty() => {}
         _ => {
-            let d = Diag::new("E-UNKNOWN", first, "could not find an input that satisfies every `need` line");
+            let why = sv.odd.take().map_or(String::new(), |w| format!(": {w}"));
+            let d = Diag::new("E-UNKNOWN", first, format!("could not find an input that satisfies every `need` line{why}"));
             return ("unknown", vec![d.into()]);
         }
     }
@@ -728,6 +733,8 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
     let mut goals = one_result(b, e, &b.loose.iter().collect::<Vec<_>>(), [(&na, &ma), (&nb, &mb)]);
     let outs: Vec<T> = b.outs.iter().flat_map(|o| [na[&o.name], nb[&o.name]]).collect();
     // An `out` can depend on single elements, or they on it. So first the elements that are fixed without it.
+    // What stays open here can be the reason why a later result is not fixed.
+    sv.odd = None;
     goals.retain(|(_, g)| {
         let short = g.vars.is_empty() && !g.idx.is_empty();
         let fixed = short && sv.prove(&facts, false, g, &outs, &[]) == Verdict::Proved;
@@ -764,7 +771,7 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
             facts.push(Fact::new(goals[long.remove(at)].1.clone()));
             continue;
         }
-        let d = match said {
+        let d = match sv.odd.take().map_or(said, Err) {
             Err(why) => Diag::new("E-UNKNOWN", b.give[0].line, format!("could not decide whether the contract fixes `{name}`: {why}")),
             Ok(_) => Diag::new("C-WEAK", b.give[0].line, format!("could not prove that the contract allows only one result for `{name}`, nor find two; rules about entry values (`old d[i]`) are easier to show than rules about new ones, and an element may build on those before it, not on those after it")),
         };
@@ -773,10 +780,15 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
     // Each `loose` line must free something that the `give` lines do not fix already.
     for l in &b.loose {
         let others: Vec<&Loose> = b.loose.iter().filter(|x| !std::ptr::eq(*x, l)).collect();
+        sv.odd = None;
         let mut without = one_result(b, e, &others, [(&na, &ma), (&nb, &mb)]).into_iter().filter(|g| g.0 == l.name);
         if without.all(|(_, g)| sv.prove_shifted(&facts, &g, &outs) == Verdict::Proved || !g.vars.is_empty() && in_order(&facts, &g, &outs, sv)) {
             let m = format!("the `give` lines fix `{}` without `{}`; remove the line", l.name, print_loose(l));
             return ("strong", vec![Diag::new("C-LOOSE", l.line, m).into()]);
+        }
+        if let Some(why) = sv.odd.take() {
+            let m = format!("could not decide whether `{}` is needed: {why}", print_loose(l));
+            return ("unknown", vec![Diag::new("E-UNKNOWN", l.line, m).into()]);
         }
     }
     ("strong", vec![])

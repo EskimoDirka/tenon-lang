@@ -26,6 +26,7 @@ APART = ["--test", "elements", "--", "no_place", "loose_line"]
 LIST = ["--test", "elements", "--", "any_length"]
 ELEMS = ["--test", "elements", "--", "short_region", "build_on"]
 HTTP = ["--test", "http", "--", "c_calls"]
+SECOND = ["--test", "build", "--", "solver"]
 NATIVE = ["--test", "native"]
 DEFS = ["--test", "names"]
 SUMS = ["--test", "language", "--", "both_read", "long_sums"]
@@ -167,6 +168,16 @@ BUGS = [
     ("src/solve.rs", "(elem(a, back(i, k)), k as u8)", "(elem(a, back(i, k)), 0)", ["--test", "terms"], "each byte of an element is the lowest"),
     ("src/contract.rs", "(1..self.outer as u64 / self.inner as u64)", "(1..1)", ["--test", "elements"], "promises about bytes reach only the first of an element"),
     ("src/solve.rs", "a == i && !mentions(k, i) => add(at, k),", "a == i && !mentions(k, i) => sub(at, k),", ["--test", "elements"], "a place moved back is looked for ahead"),
+    ("src/solve.rs", 'const SECOND_LIMITS: [&str; 2] = ["--memory-limit", "4000"];', 'const SECOND_LIMITS: [&str; 4] = ["--time-limit-per", "30000", "--memory-limit", "4000"];', SECOND, "busy: Bitwuzla has a limit that goes by the clock"),
+    ("src/solve.rs", "now.zip(start).is_some_and(|(n, s)| n.saturating_sub(s) > work)", "last.1.elapsed() > work", SECOND, "busy: work is counted by the clock"),
+    ("src/solve.rs", 'if l == "--" && self.to.is_some() =>', 'if l == "--" =>', SECOND, "busy: the marker ends the answer of Bitwuzla too"),
+    ("src/solve.rs", "if tx.send(l).is_err() || last {", "if last || tx.send(l).is_err() {", SECOND, "busy: an answer that cannot be read ends like any other"),
+    ("src/solve.rs", "Ok(Some(end)) if end.success() =>", "Ok(Some(_)) =>", SECOND, "busy: an answer before a crash counts"),
+    ("src/solve.rs", "if now != last.0 {", "if now.is_none() {", SECOND, "busy: a solver that works hangs"),
+    ("src/solve.rs", 'return Err("the solver hung".into());', "return Ok(lines);", SECOND, "busy: what a solver said before it hung is its answer"),
+    ("src/solve.rs", "self.odd = Some(why.clone())", "{}", SECOND, "busy: the first reason is lost"),
+    ("src/solve.rs", "Ok(got) if got == want => {}", "Ok(got) if got.starts_with(want) => {}", SECOND, "busy: the start of an answer is enough"),
+    ("src/solve.rs", 'Err(e) => v = Verdict::Unknown(format!("Z3 says {want}, but Bitwuzla gave no answer: {e}")),', "Err(_) => {}", SECOND, "busy: no answer from Bitwuzla counts as agreement"),
     ("src/solve.rs", "if v == Verdict::out_of_steps()", "if false && v == Verdict::out_of_steps()", ["--test", "elements"], "no second try with memory as a function"),
     ("src/interp.rs", "let high = m.num((model::RDX, 64)) != 0;\n", "let high = true;\n", DIV, "a division by 0 gets the wrong reason"),
     ("src/cabi.rs", "r.mutable && (*j > k || !s.mutable)", "r.mutable && !s.mutable", ["--test", "build", "--", "checked"], "two changed regions may overlap in C"),

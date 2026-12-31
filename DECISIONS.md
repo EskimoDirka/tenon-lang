@@ -1354,3 +1354,15 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **In the contracts** a letter is compared as `b[p] | 32 == 104`, not through `if`: the check that the contract allows one result was three to four times faster.
 - **Result:** proven with five solver seeds, `http_next_name` in 22 s with the change of D133. [Figures](evidence/http/README.md): it costs 30 to 90 ns for each request, more than a loop over headers that were already found, since it reads the bytes again.
 - **Tests:** `frames` in `tests/http.c`, `mistakes_in_the_kind_of_body_are_refused`.
+
+## D135. A solver's time is counted by its own work, not by the clock
+
+- **Question:** a question to Bitwuzla had 30 s by the clock (D49), one to Z3 60 s. On a busy machine a question that takes 6 s alone took longer, so `build` refused a correct program. Identical inputs must give identical results.
+- **Options:** (a) a step budget for Bitwuzla: 0.11.1 has none for this kind of question, only for its local search; building the solver into the checker, to count for it, is much more trusted code; (b) longer limits by the clock, which only moves the problem; (c) limit the processor time that the solver process itself used.
+- **Choice:** (c), 120 s for either solver. The slowest question so far takes 10 s, so other work on the machine and a much slower processor both fit. Z3 keeps its step budget, which is what normally ends a question. A solver that gets no processor time at all for 60 s hangs and is given up. `tenon run` stops an endless run after 2 s of processor time, too.
+- **Not solved:** processor time is not a count of steps. A question near 120 s could still be answered on one machine and not on another. None is near it today. Lack of memory can still end a solver.
+- **Cost:** a question that Bitwuzla cannot answer now holds a build up for 120 s instead of 30.
+- **The first reason is named.** After a question without an answer the checker tries others, which may run out of steps, and then said "the step budget ran out". It now names the first missing answer, and tells "gave no answer" from "the solvers do not agree".
+- **Stricter:** if an answer is missing while the checker looks whether a `loose` line is needed, the contract is `unknown`. Before, the line passed as needed.
+- **Still never a pass:** only the answer that Z3 gave counts as agreement, if it is all that Bitwuzla printed and Bitwuzla ended without a failure. The first version stopped reading too early in two odd cases, found in the review.
+- **Result** (tested, 4 processors with 28 other busy programs): `http_chunk_line` was refused after 313 s, and is now proven in 108 s; alone it takes 16 s. Tests: `a_solver_that_has_to_wait_is_not_given_up`, `both_solvers_must_agree`, and ten planted bugs, all caught.

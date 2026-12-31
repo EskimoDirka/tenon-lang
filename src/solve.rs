@@ -27,16 +27,19 @@ const SHORT: u64 = 2_000_000;
 pub const MEND: u64 = 3_000_000;
 /// For a claim that has failed, but maybe only for want of the right elements. Simple loops need about 5 million.
 const SHIFTED: u64 = 10_000_000;
-/// Backstop for a hung solver. It can only turn an answer into "unknown".
-const HANG: Duration = Duration::from_secs(60);
+/// How long a solver may work on one question, in processor time of its own: what else the machine does
+/// must not decide an answer. A backstop: the slowest question so far takes 10 s. It can only turn an answer into "unknown".
+pub const WORK: Duration = Duration::from_secs(120);
+/// A solver that got no processor time at all for this long hangs.
+pub const HANG: Duration = Duration::from_secs(60);
 /// How long the server may take for an easy question, and to send or take what is ready.
 const PROMPT: Duration = Duration::from_secs(2);
 /// How often a waiting solver looks whether its answer is still needed.
 const LOOK: Duration = Duration::from_millis(20);
 pub const BITWUZLA_VERSION: &str = "0.11.1";
-/// Bitwuzla has no step budget for this kind of question, so it gets limits in
-/// milliseconds and megabytes. They too can only turn an answer into "unknown".
-const SECOND_LIMITS: [&str; 4] = ["--time-limit-per", "30000", "--memory-limit", "4000"];
+/// In megabytes. Bitwuzla has no step budget for this kind of question. Its own time limits go by the clock,
+/// so a busy machine would decide the answer: only `WORK` limits its time.
+const SECOND_LIMITS: [&str; 2] = ["--memory-limit", "4000"];
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Verdict {
@@ -53,10 +56,84 @@ impl Verdict {
     }
 }
 
-struct Proc {
+/// A running solver.
+pub struct Proc {
     child: Child,
-    to: ChildStdin,
-    from: Receiver<String>,
+    to: Option<ChildStdin>,
+    from: Receiver<std::io::Result<String>>,
+}
+impl Proc {
+    pub fn start(path: &str, args: &[&str]) -> std::io::Result<Proc> {
+        let mut c = Command::new(path);
+        let mut child = c.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        let (to, out) = (child.stdin.take(), child.stdout.take().unwrap());
+        let (tx, from) = channel();
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).lines() {
+                // An error is passed on, and is the last thing: what follows is not known.
+                let last = l.is_err();
+                if tx.send(l).is_err() || last {
+                    break;
+                }
+            }
+        });
+        Ok(Proc { child, to, from })
+    }
+    pub fn send(&mut self, text: &str) -> std::io::Result<()> {
+        let to = self.to.as_mut().ok_or(ErrorKind::BrokenPipe)?;
+        to.write_all(text.as_bytes())?;
+        to.flush()
+    }
+    /// Nothing more will be sent.
+    pub fn close(&mut self) {
+        self.to = None;
+    }
+    /// The processor time that it has used so far.
+    fn used(&self) -> Option<Duration> {
+        let mut clock = 0;
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: both calls only write to these two variables. The process is our child and not yet waited for.
+        let ok = unsafe { libc::clock_getcpuclockid(self.child.id() as _, &mut clock) == 0 && libc::clock_gettime(clock, &mut t) == 0 };
+        ok.then(|| Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+    }
+    /// The lines that it prints before the marker. After `close`, all that it prints until it ends, which must be
+    /// without a failure. An error once `halt` is true, after `work` of processor time, or if it gets none for as
+    /// long as `hang`.
+    pub fn lines(&mut self, halt: &Option<Arc<AtomicBool>>, work: Duration, hang: Duration) -> Result<Vec<String>, String> {
+        let start = self.used();
+        let mut last = (start, Instant::now());
+        let mut lines = vec![];
+        loop {
+            match self.from.recv_timeout(LOOK) {
+                Ok(Ok(l)) if l == "--" && self.to.is_some() => return Ok(lines),
+                Ok(Ok(l)) => {
+                    lines.push(l);
+                    continue;
+                }
+                Ok(Err(e)) => return Err(format!("the solver's output cannot be read: {e}")),
+                Err(RecvTimeoutError::Disconnected) if self.to.is_some() => return Err("the solver stopped".into()),
+                Err(RecvTimeoutError::Disconnected) => match self.child.try_wait() {
+                    Ok(Some(end)) if end.success() => return Ok(lines),
+                    Ok(Some(end)) => return Err(format!("the solver failed with {end}")),
+                    Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                    Err(e) => return Err(e.to_string()),
+                },
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if halt.as_ref().is_some_and(|h| h.load(Ordering::Relaxed)) {
+                return Err("no longer needed".into());
+            }
+            let now = self.used();
+            if now.zip(start).is_some_and(|(n, s)| n.saturating_sub(s) > work) {
+                return Err(format!("no answer after {} s of processor time", work.as_secs()));
+            }
+            if now != last.0 {
+                last = (now, Instant::now());
+            } else if last.1.elapsed() > hang {
+                return Err("the solver hung".into());
+            }
+        }
+    }
 }
 impl Drop for Proc {
     fn drop(&mut self) {
@@ -96,6 +173,9 @@ pub struct Solver {
     pub dry: usize,
     /// How many ran out in the first of their two forms.
     pub hard: usize,
+    /// The first reason other than the step budget why a question has no answer, since this was last cleared.
+    /// What is tried next may run out of steps, and that would hide it.
+    pub odd: Option<String>,
     /// Ask a failed claim once more with lines about `d[p + i]`? Not in the search for repairs, where it takes too long.
     pub again: bool,
 }
@@ -140,7 +220,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, again: true })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -171,7 +251,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, again: true }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -198,56 +278,20 @@ impl Solver {
         self.proc = None;
     }
 
-    fn start(&mut self) -> Result<&mut Proc, String> {
-        if self.proc.is_none() {
-            let mut child = Command::new(&self.path)
-                .args(["-in", "-smt2"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            let (to, out) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-            let (tx, from) = channel();
-            std::thread::spawn(move || {
-                for l in BufReader::new(out).lines().map_while(Result::ok) {
-                    if tx.send(l).is_err() {
-                        break;
-                    }
-                }
-            });
-            self.proc = Some(Proc { child, to, from });
-        }
-        Ok(self.proc.as_mut().unwrap())
-    }
-
     /// Send text, return the lines printed before the marker.
     fn talk(&mut self, text: &str) -> Result<Vec<String>, String> {
-        let halt = self.halt.clone();
-        let halted = || halt.as_ref().is_some_and(|h| h.load(Ordering::Relaxed));
-        if halted() {
+        if self.halt.as_ref().is_some_and(|h| h.load(Ordering::Relaxed)) {
             return Err("no longer needed".into());
         }
-        let p = self.start()?;
-        let sent = p.to.write_all(text.as_bytes()).and_then(|_| p.to.write_all(b"(echo \"--\")\n"));
-        if sent.and_then(|_| p.to.flush()).is_err() {
-            self.proc = None;
-            return Err("the solver stopped".into());
-        }
-        let end = Instant::now() + HANG;
-        let mut lines = vec![];
-        loop {
-            let left = end.saturating_duration_since(Instant::now());
-            match p.from.recv_timeout(if halt.is_some() { left.min(LOOK) } else { left }) {
-                Ok(l) if l == "--" => return Ok(lines),
-                Ok(l) => lines.push(l),
-                Err(RecvTimeoutError::Timeout) if !halted() && Instant::now() < end => {}
-                Err(_) => {
-                    self.proc = None;
-                    return Err("the solver stopped or hung".into());
-                }
-            }
-        }
+        let mut p = match self.proc.take() {
+            Some(p) => p,
+            None => Proc::start(&self.path, &["-in", "-smt2"]).map_err(|e| e.to_string())?,
+        };
+        p.send(text).and_then(|_| p.send("(echo \"--\")\n")).map_err(|_| "the solver stopped")?;
+        let lines = p.lines(&self.halt, WORK, HANG)?;
+        // Only one that answered is asked again.
+        self.proc = Some(p);
+        Ok(lines)
     }
 
     /// Can `goals` (a conjunction of terms) all be true?
@@ -267,7 +311,12 @@ impl Solver {
             self.hard += (self.steps >= self.most) as usize;
             v = self.sat_with(asserts, show, true);
         }
-        self.dry += (self.steps >= self.most && v == Verdict::out_of_steps()) as usize;
+        let dry = v == Verdict::out_of_steps();
+        self.dry += (self.steps >= self.most && dry) as usize;
+        match &v {
+            Verdict::Unknown(why) if !dry && self.odd.is_none() => self.odd = Some(why.clone()),
+            _ => {}
+        }
         v
     }
 
@@ -306,9 +355,13 @@ impl Solver {
         let mut v = self.ask_server(&key, HANG).unwrap_or_else(|| self.ask(&key.0, &key.1));
         if let (Some(b), false) = (&self.second, matches!(v, Verdict::Unknown(_))) {
             let want = if v == Verdict::Proved { "unsat" } else { "sat" };
-            let got = ask_second(b, &key.0);
-            if got != want {
-                v = Verdict::Unknown(format!("the solvers do not agree: Z3 says {want}, Bitwuzla says {got}"));
+            match ask_second(b, &key.0, &self.halt) {
+                Ok(got) if got == want => {}
+                Ok(got) if got == "sat" || got == "unsat" => {
+                    v = Verdict::Unknown(format!("the solvers do not agree: Z3 says {want}, Bitwuzla says {got}"));
+                }
+                Ok(got) => v = Verdict::Unknown(format!("Z3 says {want}, but Bitwuzla gave no clear answer: it said `{got}`")),
+                Err(e) => v = Verdict::Unknown(format!("Z3 says {want}, but Bitwuzla gave no answer: {e}")),
             }
         }
         self.time += t.elapsed();
@@ -1069,26 +1122,13 @@ fn words(asserts: &[T], show: &[T], bytes: bool) -> HashMap<T, T> {
 }
 
 /// The whole answer of Bitwuzla to the question that Z3 got, or what went wrong.
-fn ask_second(path: &str, text: &str) -> String {
-    let Some((_, q)) = text.split_once("(set-logic") else { return "nothing".into() };
-    let run = || -> std::io::Result<String> {
-        let mut c = Command::new(path)
-            .args(SECOND_LIMITS)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        // It reads everything before it answers, so this cannot block both sides.
-        let sent = c.stdin.take().unwrap().write_all(format!("(set-logic{q}").as_bytes());
-        let out = c.wait_with_output()?;
-        sent?;
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    match run() {
-        Ok(a) if a.is_empty() => "nothing".into(),
-        Ok(a) => a,
-        Err(e) => e.to_string(),
-    }
+fn ask_second(path: &str, text: &str, halt: &Option<Arc<AtomicBool>>) -> Result<String, String> {
+    let (_, q) = text.split_once("(set-logic").ok_or("no question")?;
+    let mut p = Proc::start(path, &SECOND_LIMITS).map_err(|e| e.to_string())?;
+    // It reads everything before it answers, so this cannot block both sides.
+    p.send(&format!("(set-logic{q}")).map_err(|e| e.to_string())?;
+    p.close();
+    Ok(p.lines(halt, WORK, HANG)?.join(" "))
 }
 
 /// The facts, and what the definitions of their sequences say about each element in them, up

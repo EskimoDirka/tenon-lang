@@ -54,7 +54,7 @@ extern "C" {
 }
 
 const PAGE: usize = 4096;
-const LIMIT_S: u32 = 2;
+const LIMIT_S: libc::time_t = 2;
 
 /// A private mapping, unmapped on drop.
 pub struct Map {
@@ -131,7 +131,7 @@ pub unsafe fn call(regs: &mut Regs, code: *const u8) {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Ret { before: Regs, after: Regs, mem: Vec<Vec<u8>> },
-    /// Killed by this signal: 11 is a bad memory access, 14 is running too long.
+    /// Killed by this signal: 11 is a bad memory access, 27 is running too long.
     Signal(i32),
 }
 
@@ -203,10 +203,12 @@ pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
         })
         .unwrap_or_else(|e| panic!("fork failed: {e}"));
         if pid == 0 {
-            for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGALRM, libc::SIGILL] {
+            for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGPROF, libc::SIGILL] {
                 libc::signal(s, libc::SIG_DFL);
             }
-            libc::alarm(LIMIT_S);
+            let limit = libc::itimerval { it_interval: libc::timeval { tv_sec: 0, tv_usec: 0 }, it_value: libc::timeval { tv_sec: LIMIT_S, tv_usec: 0 } };
+            // By processor time, so that a busy machine does not end a run.
+            libc::setitimer(libc::ITIMER_PROF, &limit, null_mut());
             tenon_enter(slot, code.p);
             libc::_exit(0);
         }

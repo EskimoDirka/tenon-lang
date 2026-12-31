@@ -687,7 +687,7 @@ fn accepted_mutants_never_misbehave() {
                         None => true,
                         Some(r) => r.is_err_and(|e| e.code == "E-DEC"),
                     };
-                    if c.reports[0].level == Level::Safe && endless && out == Outcome::Signal(14) {
+                    if c.reports[0].level == Level::Safe && endless && out == Outcome::Signal(27) {
                         break;
                     }
                     assert!(matches!(out, Outcome::Ret { .. }), "{out:?}\n{}", m.join("\n"));
