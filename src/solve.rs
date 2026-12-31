@@ -653,7 +653,40 @@ impl Solver {
         if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {
             return Verdict::Proved;
         }
+        if self.again && v != Verdict::Proved && !l0 && self.prove_onwards(facts, goal, cands) {
+            return Verdict::Proved;
+        }
         v
+    }
+
+    /// A claim about every element of a sequence in a range, by complete induction: it holds at `t` if it holds
+    /// at all places before, for any `t`. So a state is followed over a stretch of any length.
+    pub fn prove_onwards(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
+        let [v] = goal.vars[..] else { return false };
+        if !any_node(goal.m, |n| matches!(n, N::Seq(_, i) if mentions(i, v))) {
+            return false;
+        }
+        // The newest place has most of the news, and knowing it by its name makes the question small.
+        let newest = bound(goal.m, v, false).map(|end| add(end, b64(u64::MAX)));
+        let any = var(64);
+        newest.into_iter().chain([any]).all(|t| {
+            let mut facts = facts.to_vec();
+            facts.push(Fact::new(Formula { m: implies(ult(v, t), goal.m), ..goal.clone() }));
+            if let (true, Some(l)) = (t == any, newest) {
+                facts.push(Fact::new(Formula::plain(not(eq(t, l)))));
+            }
+            let step = [t, add(t, b64(u64::MAX))];
+            let around: Vec<T> = step.iter().chain(cands).copied().collect();
+            // Each part of the claim is a question of its own, with the whole claim known at the places before.
+            // What is known at the place and right before it is mostly enough, and a much smaller question.
+            let g = goal.at(&[t]);
+            parts(g.m).into_iter().all(|m| {
+                let g = Formula { m, ..g.clone() };
+                self.within(SHIFTED, &facts, &g, &step, Use::Given)
+                    || self.within(SHIFTED, &facts, &g, &step, Use::Few)
+                    || self.within(SHIFTED, &facts, &g, &around, Use::All)
+            })
+        })
     }
 
     /// `prove`, and if that fails, once more with facts such as
@@ -712,9 +745,14 @@ impl Solver {
         if pick == Use::Here {
             at.clone_from(&fresh);
         }
+        let given = matches!(pick, Use::Given | Use::Few);
+        if given {
+            at = cands.to_vec();
+        }
         // A promise from a callee can lead to elements that only another promise
         // describes, so those are followed a few steps.
-        let rounds = if facts.iter().any(|f| !f.views.is_empty() && !f.f.vars.is_empty()) { 3 } else { 1 };
+        let follow = !given && facts.iter().any(|f| !f.views.is_empty() && !f.f.vars.is_empty());
+        let rounds = if follow { 3 } else { 1 };
         let mut asserts = vec![];
         // Those that speak of the goal's memory, or come from facts without `forall`.
         let mut near = vec![];
@@ -755,12 +793,14 @@ impl Solver {
         }
         near.push(not(g.m));
         asserts.push(not(g.m));
+        // The claim is about some sequences, so the steps of others would only make the question larger.
+        let wanted = (pick == Use::Few).then(|| sequences(g.m));
         // Most proofs need one step of a sequence, but eight steps for each byte are common too.
         for steps in [1, 8] {
             for few in [true, false] {
                 let facts = if few { &near } else { &asserts };
-                let (facts, more) = with_steps(facts, steps);
-                let last = !few && (steps == 8 || !more);
+                let (facts, more) = with_steps(facts, steps, wanted.as_ref());
+                let last = !few && (steps == 8 || !more || given);
                 if last {
                     return self.sat(&facts, show);
                 }
@@ -785,6 +825,10 @@ enum Use {
     Own,
     /// Only at the place that the goal is about.
     Here,
+    /// Only at the places that are handed over.
+    Given,
+    /// The same, and only the steps of sequences that the goal needs.
+    Few,
 }
 
 /// The places in runs in which each is one more than the place before. `at` starts with the newest write.
@@ -849,6 +893,38 @@ fn mentions(t: T, x: T) -> bool {
     let (mut todo, mut seen) = (vec![t], HashSet::new());
     while let Some(t) = todo.pop() {
         if t == x {
+            return true;
+        }
+        if seen.insert(t) {
+            todo.extend(kids(node(t)));
+        }
+    }
+    false
+}
+/// The end of the range in a claim about all `v` in `a..b`: `b` in the condition `v < b`.
+fn bound(t: T, v: T, condition: bool) -> Option<T> {
+    match node(t) {
+        N::Ult(a, b) => (condition && a == v && !mentions(b, v)).then_some(b),
+        N::Not(a) => bound(a, v, !condition),
+        N::Conj(a, b) | N::Disj(a, b) => bound(a, v, condition).or_else(|| bound(b, v, condition)),
+        _ => None,
+    }
+}
+/// Claims that together say the same as `t`: `a => b && c` is `a => b` and `a => c`.
+fn parts(t: T) -> Vec<T> {
+    match node(t) {
+        N::Conj(a, b) => [parts(a), parts(b)].concat(),
+        N::Disj(a, b) => match (parts(a), parts(b)) {
+            (a, b) if a.len() * b.len() <= 16 => a.iter().flat_map(|a| b.iter().map(|b| disj(*a, *b))).collect(),
+            _ => vec![t],
+        },
+        _ => vec![t],
+    }
+}
+fn any_node(t: T, is: impl Fn(N) -> bool) -> bool {
+    let (mut todo, mut seen) = (vec![t], HashSet::new());
+    while let Some(t) = todo.pop() {
+        if is(node(t)) {
             return true;
         }
         if seen.insert(t) {
@@ -1132,8 +1208,8 @@ fn ask_second(path: &str, text: &str, halt: &Option<Arc<AtomicBool>>) -> Result<
 }
 
 /// The facts, and what the definitions of their sequences say about each element in them, up
-/// to `steps` elements back. Also whether more steps would add anything.
-fn with_steps(facts: &[T], steps: usize) -> (Vec<T>, bool) {
+/// to `steps` elements back, only for the `wanted` sequences if there are any. Also whether more steps would add anything.
+fn with_steps(facts: &[T], steps: usize, wanted: Option<&HashSet<u32>>) -> (Vec<T>, bool) {
     const MOST: usize = 400;
     let mut out = facts.to_vec();
     let mut seen = HashSet::new();
@@ -1141,10 +1217,25 @@ fn with_steps(facts: &[T], steps: usize) -> (Vec<T>, bool) {
     for _ in 0..steps {
         let found = elements(&out[from..], &mut seen);
         from = out.len();
-        out.extend(found.into_iter().take(MOST).map(unfold).filter(|t| as_bool(*t) != Some(true)));
+        let found = found.into_iter().filter(|t| wanted.is_none_or(|w| matches!(node(*t), N::Seq(s, _) if w.contains(&s))));
+        out.extend(found.take(MOST).map(unfold).filter(|t| as_bool(*t) != Some(true)));
     }
     let more = !elements(&out[from..], &mut seen).is_empty();
     (out, more)
+}
+/// The sequences that a term speaks of, and those that their steps are defined with.
+fn sequences(t: T) -> HashSet<u32> {
+    let (mut todo, mut seen, mut out) = (vec![t], HashSet::new(), HashSet::new());
+    while let Some(t) = todo.pop() {
+        for e in elements(&[t], &mut seen) {
+            if let N::Seq(s, _) = node(e) {
+                if out.insert(s) {
+                    todo.push(unfold(e));
+                }
+            }
+        }
+    }
+    out
 }
 /// Elements of sequences in these terms, apart from those already seen.
 fn elements(terms: &[T], seen: &mut HashSet<T>) -> Vec<T> {
