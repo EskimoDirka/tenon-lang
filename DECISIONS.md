@@ -1335,3 +1335,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Why it is sound:** it is complete induction over the element number. The assumption covers only elements before `t`, and elements that `loose` frees in both results are left out of it. Which places the solver looks at can miss a proof, never invent one.
 - **Result** (tested): on 900 random contracts, 48 that were refused are now accepted, no other verdict changed, and the checks took 0.3 to 1.1 s longer for each 300. A search through all results with up to 4 elements found no second result for any contract that is accepted, there and in 100 more. Tests: `a_list_of_any_length_must_be_fixed`, and five planted bugs, all caught.
 - **Not covered:** elements that build on those after them. And the table of all headers of an HTTP request, for which this was first meant: with every rule about each line, the question is too hard for the solver (no answer in 100 s).
+
+## D133. A claim about every place is also proven in cases, place by place
+
+- **Question:** "no header line before `p` begins with `content-length:`" reads 17 bytes around every place. After one more line was read, the loop's claim follows from the old claim, the line that was read, and the bytes between. The solver had all facts, but ran out of its budget while it looked for these three cases itself.
+- **Options:** (a) state the claim in other words: tried in six ways, with other ranges, one name for each line and smaller blocks, always out of budget; (b) a larger budget, which slows every wrong program; (c) ask in cases: once for each place that the facts name, and once for all others.
+- **Choice:** (c), only when the budget ran out before, and for at most 6 places. For "all others" the facts are used only at the claim's own place.
+- **Why it is sound:** the cases cover every place, whichever places are chosen, and all of them must be proven. Facts that may not support a safety claim are left out as before.
+- **Also:** the search for `loose` lines that free nothing uses the induction of D132 too. The review of D132 found that it did not.
+- **Result** (tested): `next_length` is proven in 13 s; before, it was refused. On 173 blocks, half of them with a change, no other verdict changed, and all checks together took 286 s instead of 285. Tests: `a_claim_that_reads_far_around_each_place_is_proven`, `no_place_is_left_out`, `a_loose_line_for_a_list_that_is_fixed_must_go`, and four planted bugs, all caught.

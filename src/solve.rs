@@ -389,10 +389,35 @@ impl Solver {
         }
         // Fewer facts never prove more, but they can be the easier question.
         let all = self.prove_at(facts, l0, goal, cands, show, Use::All);
-        if all == Verdict::out_of_steps() && self.prove_at(facts, l0, goal, cands, &[], Use::Own) == Verdict::Proved {
+        let own = |me: &mut Solver| me.prove_at(facts, l0, goal, cands, &[], Use::Own) == Verdict::Proved;
+        if all == Verdict::out_of_steps() && (own(self) || self.prove_apart(facts, l0, goal, cands)) {
             return Verdict::Proved;
         }
         all
+    }
+
+    /// A claim about every place, in cases: it is one of a few places near which the facts read, or none of them.
+    /// With many reads around each place, the solver runs out of its budget when it has to find these cases itself.
+    pub fn prove_apart(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T]) -> bool {
+        if goal.vars.len() != 1 {
+            return false;
+        }
+        let ground = facts.iter().filter(|f| !(l0 && f.mem) && f.f.vars.is_empty()).flat_map(|f| &f.f.idx);
+        let mut places: Vec<T> = vec![];
+        for p in ground.filter_map(|ix| base_plus(*ix).0) {
+            if matches!(node(p), N::Var(..)) && !places.contains(&p) {
+                places.push(p);
+            }
+        }
+        if places.is_empty() || places.len() > 6 {
+            return false;
+        }
+        let t = var(64);
+        let g = goal.at(&[t]);
+        // True where `t` is one of them, so this claim is about all others.
+        let rest = Formula { vars: vec![t], m: places.iter().fold(g.m, |m, p| disj(eq(t, *p), m)), idx: g.idx };
+        places.iter().all(|p| self.prove_at(facts, l0, &goal.at(&[*p]), cands, &[], Use::All) == Verdict::Proved)
+            && self.prove_at(facts, l0, &rest, cands, &[], Use::Here) == Verdict::Proved
     }
 
     /// For one place at a time: a short try with few facts, then all facts, then few again with the whole budget: neither
@@ -631,6 +656,9 @@ impl Solver {
                 at.push(*t);
             }
         }
+        if pick == Use::Here {
+            at.clone_from(&fresh);
+        }
         // A promise from a callee can lead to elements that only another promise
         // describes, so those are followed a few steps.
         let rounds = if facts.iter().any(|f| !f.views.is_empty() && !f.f.vars.is_empty()) { 3 } else { 1 };
@@ -702,6 +730,8 @@ enum Use {
     Shifted,
     /// Only those about the memory that the goal reads, where the goal reads it.
     Own,
+    /// Only at the place that the goal is about.
+    Here,
 }
 
 /// The places in runs in which each is one more than the place before. `at` starts with the newest write.

@@ -774,7 +774,7 @@ fn contract_checks(b: &Block, e: &Entry, inputs: &[Input], sv: &mut Solver) -> (
     for l in &b.loose {
         let others: Vec<&Loose> = b.loose.iter().filter(|x| !std::ptr::eq(*x, l)).collect();
         let mut without = one_result(b, e, &others, [(&na, &ma), (&nb, &mb)]).into_iter().filter(|g| g.0 == l.name);
-        if without.all(|(_, g)| matches!(sv.prove_shifted(&facts, &g, &outs), Verdict::Proved)) {
+        if without.all(|(_, g)| sv.prove_shifted(&facts, &g, &outs) == Verdict::Proved || !g.vars.is_empty() && in_order(&facts, &g, &outs, sv)) {
             let m = format!("the `give` lines fix `{}` without `{}`; remove the line", l.name, print_loose(l));
             return ("strong", vec![Diag::new("C-LOOSE", l.line, m).into()]);
         }

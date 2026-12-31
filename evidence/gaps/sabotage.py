@@ -22,6 +22,7 @@ DIV = ["--test", "language", "--", "division", "both_read", "lines"]
 HINT = ["--test", "language", "--", "refused"]
 REP = ["--test", "rep"]
 FROM = ["--test", "language", "--", "elements_counted"]
+APART = ["--test", "elements", "--", "no_place", "loose_line"]
 LIST = ["--test", "elements", "--", "any_length"]
 ELEMS = ["--test", "elements", "--", "short_region", "build_on"]
 HTTP = ["--test", "http", "--", "c_calls"]
@@ -61,6 +62,10 @@ BUGS = [
     ("src/check.rs", "    let t = var(64);\n    let mut facts", "    let t = b64(0);\n    let mut facts", LIST, "in order: only the first element"),
     ("src/check.rs", "&around, &[]) == Verdict::Proved", "&around, &[]) != Verdict::out_of_steps()", LIST, "in order: anything but out of steps is a proof"),
     ("src/check.rs", "goals[long.remove(at)].1.clone()));\n", "goals[long.remove(at)].1.clone()));\n            k += 1;\n", LIST, "in order: the result that asked is taken as fixed"),
+    ("src/check.rs", "!g.vars.is_empty() && in_order(&facts, &g, &outs, sv)", "!g.vars.is_empty()", APART, "in order: every `loose` line for a long region must go"),
+    ("src/solve.rs", "        places.iter().all(|p| self.prove_at(facts, l0, &goal.at(&[*p]), cands, &[], Use::All) == Verdict::Proved)\n            && ", "        ", APART, "place by place: the few places are left out"),
+    ("src/solve.rs", "places.iter().all(|p| self.prove_at(facts, l0, &goal.at(&[*p])", "places.iter().any(|p| self.prove_at(facts, l0, &goal.at(&[*p])", APART, "place by place: one of the few places is enough"),
+    ("src/solve.rs", "\n            && self.prove_at(facts, l0, &rest, cands, &[], Use::Here) == Verdict::Proved", "", APART, "place by place: all other places are left out"),
     ("src/check.rs", "            facts.push(Fact::new(g.clone()));\n        }\n        !fixed", "        }\n        !fixed", HTTP, "short region: an element that is fixed does not help to show the next"),
     ("src/solve.rs", "if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {", "if more {", FROM, "a failed claim passes when a line counts from elsewhere"),
     ("src/solve.rs", "if more && self.within(SHIFTED, facts, goal, cands, Use::Shifted) {", "if false {", FROM, "a line that counts from elsewhere is not used"),
