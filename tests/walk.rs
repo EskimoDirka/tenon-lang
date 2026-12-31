@@ -25,6 +25,24 @@ struct Real {
     mem: Vec<Vec<u8>>,
 }
 
+/// Is it a number of its own, which no fact and no other register or flag of this state speaks of?
+fn unknown(t: T, r: u8, at: &State) -> bool {
+    let free = |x: T| subst(x, &mut HashMap::from([(t, b64(0))])) == x;
+    let flags = [at.flags.cf, at.flags.zf, at.flags.sf, at.flags.of];
+    let regs = at.regs.iter().enumerate().filter(|(k, _)| *k != r as usize);
+    matches!(node(t), N::Var(..))
+        && regs.flat_map(|(_, v)| match v {
+            Val::Int(x) | Val::Ptr(_, x) => vec![*x],
+            Val::Near(_, null, x) => vec![*null, *x],
+            Val::Vec(b) => b.to_vec(),
+            Val::Wide(b) => b.to_vec(),
+        })
+        .chain(flags.into_iter().flatten())
+        .chain(at.facts.iter().map(|f| f.f.m))
+        .chain(at.mem.iter().copied())
+        .all(free)
+}
+
 /// Everything that must hold if the run is in this state of the walk, or none if the shape differs.
 fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
     let mut to: HashMap<T, T> = HashMap::new();
@@ -45,6 +63,8 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input) -> Option<Vec<T>> {
                 let bytes = [a.to_le_bytes(), b.to_le_bytes()].concat();
                 must.extend(t.iter().zip(bytes).map(|(t, b)| eq(*t, bv(8, b as u64))));
             }
+            // A loop or a call has made the register junk for the walk, but this run did not get that far.
+            (V::Ptr(..), Val::Int(t)) if unknown(t, *r, at) => {}
             // The walk may know less of it, never more.
             (V::Vec(v) | V::Wide(v, _), Val::Vec(t)) => must.extend(t.iter().zip(v.to_le_bytes()).map(|(t, b)| eq(*t, bv(8, b as u64)))),
             _ => return None,
