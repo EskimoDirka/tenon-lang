@@ -89,9 +89,9 @@ struct Rs<'a> {
     b: &'a Block,
     defs: Vec<(&'a str, Sort)>,
     regions: Vec<Region>,
-    /// Sequences that this line may use, and the one that it defines, with its variable.
+    /// Sequences that this line may use, and the one that it defines.
     seqs: Vec<&'a str>,
-    own: Option<(&'a str, &'a str)>,
+    own: Option<&'a str>,
     place: Place,
     line: usize,
     bound: Vec<String>,
@@ -163,11 +163,11 @@ impl Rs<'_> {
                 return self.bad("a `loose` range cannot read memory; name the value with `def` first");
             }
             Expr::Elem { old, region, ix } => {
-                if let Some((own, var)) = self.own.filter(|o| o.0 == region) {
-                    let ix = if let Expr::Call { is, .. } = &**ix { is } else { ix };
-                    if *old || **ix != Expr::Name(var.into()) {
-                        return self.bad(format!("a step may only use the element before it, `{own}[{var}]`"));
+                if let Some(own) = self.own.filter(|o| *o == region) {
+                    if *old {
+                        return self.bad(format!("`old {own}[..]`: a sequence never changes; drop `old`"));
                     }
+                    self.want(ix, Int)?;
                     return Ok(Int);
                 }
                 if self.seqs.contains(&region.as_str()) {
@@ -399,7 +399,7 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
             return bad(q.line, format!("`{}` is already a name", q.var));
         }
         rs.bound.push(q.var.clone());
-        rs.own = Some((&q.name, &q.var));
+        rs.own = Some(&q.name);
         rs.want(&q.step, Sort::Int)?;
         rs.own = None;
         rs.bound.pop();
@@ -566,7 +566,7 @@ struct St {
     idx: Vec<T>,
     defined: Vec<Formula>,
     in_def: bool,
-    /// Inside the step of a sequence: its name, and what stands for the element before.
+    /// Inside the step of a sequence: its name, and the index of the element before.
     own: Option<(String, T)>,
     /// What `exists` says, and what stands for the element that it speaks of.
     some: Option<(T, T)>,
@@ -709,14 +709,14 @@ impl Cx<'_> {
         (t, s.defined)
     }
     /// The definition of a sequence, and when it makes sense. The step must do so for every
-    /// index below the end and whatever the element before may be.
+    /// index below the end and whatever the elements before may be.
     pub fn sequence(&self, q: &Seq) -> (SeqDef, Vec<Formula>) {
-        let (index, before) = seq_holes();
+        let index = seq_index();
         let mut s = St { in_def: true, ..St::default() };
         let (first, end) = (self.val(&q.first, &mut s), self.val(&q.end, &mut s));
         s.guard.push(ult(index, end));
         s.bound.push((q.var.clone(), index));
-        s.own = Some((q.name.clone(), before));
+        s.own = Some((q.name.clone(), index));
         let step = self.val(&q.step, &mut s);
         (SeqDef { first, step, end }, s.defined)
     }
@@ -791,10 +791,11 @@ impl Cx<'_> {
                 }
             }
             Expr::Elem { old, region, ix } => {
-                if let Some((_, before)) = s.own.as_ref().filter(|o| o.0 == *region) {
-                    return One(*before);
-                }
                 let i = self.val(ix, s);
+                if let Some((_, last)) = s.own.clone().filter(|o| o.0 == *region) {
+                    self.need(s, ule(i, last));
+                    return One(own(i));
+                }
                 if let Some(q) = self.b.seqs.iter().find(|q| q.name == *region) {
                     // Whether the definition itself makes sense is checked with the contract.
                     let d = self.sequence(q).0;
@@ -933,7 +934,12 @@ pub struct World<'a> {
 }
 /// Elements of sequences found so far. They depend on the input alone, so one input can share them.
 #[derive(Default)]
-pub struct Seqs(RefCell<HashMap<String, Vec<u64>>>);
+pub struct Seqs {
+    /// The first ones without a gap, and others.
+    known: RefCell<HashMap<String, (Vec<u64>, HashMap<u64, u64>)>>,
+    /// The steps in work: the sequence, the element, and an earlier one that it needs and that is not known.
+    now: RefCell<Vec<(String, u64, Option<u64>)>>,
+}
 /// Why a line has no value on some input.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum NoValue {
@@ -958,34 +964,55 @@ impl World<'_> {
     pub fn int(&self, e: &Expr) -> Result<u64, NoValue> {
         self.ev(e, &mut vec![], false)
     }
-    /// Element `i` of a sequence, worked out from the first one on.
+    /// Element `i` of a sequence, worked out from the elements that it needs: a step says which one is missing, and is
+    /// tried again once that one is known. The next few are worked out in order, which is what most steps need.
     fn seq(&self, q: &Seq, i: u64) -> Result<u64, NoValue> {
-        let known = || self.seqs.0.borrow().get(&q.name).and_then(|v| v.get(usize::try_from(i).ok()?).copied());
+        const NEXT: u64 = 1024;
         // Only elements up to the end are ever stored.
-        if let Some(v) = known() {
+        let known = |i: u64| self.seqs.known.borrow().get(&q.name).and_then(|(first, far)| first.get(i as usize).or(far.get(&i)).copied());
+        if let Some(v) = known(i) {
             return Ok(v);
         }
         if i > self.ev(&q.end, &mut vec![], true)? {
             return Err(Undefined);
         }
-        if i > LONGEST {
-            return Err(TooLong);
+        // Inside a step. It may not use the element that it defines, or a later one.
+        if let Some(x) = self.seqs.now.borrow_mut().iter_mut().find(|x| x.0 == q.name) {
+            x.2 = x.2.or((i < x.1).then_some(i));
+            return Err(Undefined);
         }
-        let mut n = self.seqs.0.borrow().get(&q.name).map_or(0, |v| v.len()) as u64;
-        while n <= i {
-            let v = match n {
-                0 => self.ev(&q.first, &mut vec![], true)?,
-                // The step finds the element before among the known ones.
-                _ => self.ev(&q.step, &mut vec![(q.var.clone(), n - 1)], true)?,
-            };
-            let mut all = self.seqs.0.borrow_mut();
-            match all.get_mut(&q.name) {
-                Some(s) => s.push(v),
-                None => drop(all.insert(q.name.clone(), vec![v])),
+        let n = self.seqs.known.borrow().get(&q.name).map_or(0, |v| v.0.len()) as u64;
+        let mut todo: Vec<u64> = if i < n + NEXT { (n..=i).rev().collect() } else { vec![i] };
+        let mut tries = 0;
+        while let Some(&k) = todo.last() {
+            if known(k).is_some() {
+                todo.pop();
+                continue;
             }
-            n += 1;
+            tries += 1;
+            if tries > LONGEST / 8 {
+                return Err(TooLong);
+            }
+            self.seqs.now.borrow_mut().push((q.name.clone(), k, None));
+            let v = match k {
+                0 => self.ev(&q.first, &mut vec![], true),
+                _ => self.ev(&q.step, &mut vec![(q.var.clone(), k - 1)], true),
+            };
+            let (_, _, missing) = self.seqs.now.borrow_mut().pop().unwrap();
+            if let Some(m) = missing {
+                todo.push(m);
+                continue;
+            }
+            let v = v?;
+            let mut all = self.seqs.known.borrow_mut();
+            let (first, far) = all.entry(q.name.clone()).or_default();
+            if k == first.len() as u64 {
+                first.push(v);
+            } else {
+                far.insert(k, v);
+            }
         }
-        Ok(known().unwrap())
+        Ok(known(i).unwrap())
     }
     /// The bytes of `n` elements from `i` on, as they are now or on entry.
     fn bytes(&self, entry: bool, region: &str, i: u64, n: u64) -> Result<&[u8], NoValue> {

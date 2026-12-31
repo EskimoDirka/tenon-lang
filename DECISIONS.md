@@ -1425,3 +1425,33 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Options:** (a) `cmov` instead of jumps, which also gives one path; (b) blocks of their own. (b): each has a contract of one line that an agent can read and edit alone, and it is checked in less than a second.
 - **Choice:** `http_host_end`, `http_size_end` and `http_coded_end` say what is known of a header after its value has ended, `http_body_kind` how long the body is. The contract of `http_headers` stays as it was. Another agent challenged the four contracts with 112,607 cases and found nothing.
 - **Result** (tested, four cores): 395 claims. 22 to 29 s with five Z3 seeds instead of 31 to 39. It runs as fast as before or slightly faster. Five wrong edits take 7 to 58 s to be refused, and a mistake in one of the four decisions, which took minutes before, less than a second.
+
+## D143. A step of a sequence may use all its earlier elements
+
+- **Question:** the first cipher, ChaCha20 (RFC 8439), works on a state of 16 words. Each new word depends on four words of the round before. A step could use only the element just before it, so a contract could not say this without repeating the code of ten rounds.
+- **Options:** (a) sequences of several numbers at once, `seq (a, b, c, d)`, which is new syntax in definitions, uses and errors; (b) a sequence of wide numbers with parts cut out, which has no operators for the parts and gives large questions; (c) `s[E]` in a step for any `E <= k`, with the state laid out in one row, `x[16 * round + word]`.
+- **Choice:** (c). No new syntax, one rule fewer to know, and it also says recurrences such as `f[k] + f[k - 1]`. `E <= k` is an obligation of the definition like any index, so a step that uses the element itself or a later one is `C-UNDEF`.
+- **Why it is sound:** each element is defined by elements with a smaller index, so there is exactly one such sequence. As before, the step must have a value whatever numbers those elements are, so no induction is needed to see that.
+- **In runs** only the elements that a claim needs are worked out. Computing all from the first on took 40 s for a cipher with a block number, now 5 s.
+- **Price:** the row needs index arithmetic. Whether agents find that easy is assumed, not measured.
+- **Tests:** `a_step_may_use_its_own_earlier_elements`, and `both_readings_agree` as for all contracts.
+
+## D144. Steps of a sequence are followed back to known elements, and only those
+
+- **Question:** one double round of ChaCha20 leads from each of 16 words back through eight half rounds, up to 100 elements. Z3 had no answer in minutes, because each step also held the cases that do not apply, and because the contract computes with 64 bits and masks where the code has 32.
+- **Options:** (a) more budget, which helped little; (b) lines in the code after each quarter round, which makes the author do the checker's work; (c) smaller questions.
+- **Choice:** (c), as a first try for claims about sequences. From the goal's elements the steps are followed back up to 8 times, until the facts speak of the elements. Comparisons that the facts settle are settled first, one that they leave open makes two questions, and each element is then written out. `narrow` turns masked arithmetic into the 32-bit arithmetic that it is, and an index has one form, a sum of multiples plus a constant, so that `8 * (n - (r - 1))` and `8 * (n - r) + 8` are the same place. A `forall` over at most 64 elements is asked for each one.
+- **Then** a claim about all elements is tried with sequences as numbers of which nothing is known, which is enough for a caller that passes on what a callee says.
+- **A question over 2 MB** is not asked and counts as a budget that ran out. The largest one in the library has 377 KB. Reading 8 MB took Z3 minutes, which the budget does not limit.
+- **Why it is sound:** every term is replaced only by one that the facts make equal, and the solver has said so for each place and each comparison. Leaving facts out can only lose a proof. The new rewrites of numbers are proven one by one in `tests/rules.rs`, 5 widths, and a fact that is not used can never make anything true.
+- **Result** (tested, one machine with four cores): the complete cipher for messages of any length is proven in 8 to 11 s, before not in 4 minutes. Wrong code is refused in about 2 s with an example, a wrong line of the contract in 5 to 50 s. The programs in this repository get the same verdicts in the same time.
+- **Found on the way:** the cipher was proven, but a loop of plain quarter rounds, `tests/programs/quarter_rounds.tn`, was not, because it counts down and its places had two spellings. Planted bugs that no test noticed led to it.
+- **Tests:** `steps_back_miss_no_case`, whose mistakes lie where no test run gets to, `every_narrow_form_is_proven`, `every_index_of_an_element_is_proven`, and 21 planted bugs, all caught.
+
+## D145. A run shows every line that a mistake makes false
+
+- **Why:** one wrong rotation in a cipher makes several `inv` lines and the result false. A run stopped at the first, and the solver then searched for the others, for up to 5 minutes.
+- **Options:** (a) report only the first, which hides how far a mistake reaches, and the wrong `give` line is what says that the code is wrong and not the `inv`; (b) look at all lines of the loop at the place where one is false, and run once more without stopping there to see the results.
+- **Choice:** (b). A line that a run shows false needs no solver.
+- **What changes:** reports of wrong programs can have more entries: other `inv` lines, the `give` line, or an access outside a region later in the same run. No program changes from refused to accepted or back. In the comparison with the version before, that is the only difference.
+- **Test:** `a_run_shows_every_false_line`.

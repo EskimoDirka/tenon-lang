@@ -39,6 +39,8 @@ pub struct Fail {
     pub l0: bool,
     /// The end of the message about the obligation that this run breaks, if that is certain.
     pub place: Option<String>,
+    /// The lines of other claims that are false at the same place.
+    pub with: Vec<usize>,
     /// The rule was broken inside this block, called from `line`. The code is then empty.
     pub callee: Option<(String, Box<Fail>)>,
 }
@@ -362,7 +364,7 @@ fn enter(
     let mut i = 0;
     let fail = |m: &Machine, code: &'static str, line, access, place: Option<String>| {
         let l0 = ["E-BOUNDS", "E-CLOBBER", "E-DIV", "E-JUNK", "E-NULL", "E-OUT"].contains(&code);
-        Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, place, callee: None })))
+        Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, place, with: vec![], callee: None })))
     };
     while *fuel > 0 {
         *fuel -= 1;
@@ -432,7 +434,7 @@ fn enter(
             }
             Kind::Loop { .. } if !proofs => m.flags = Flags::default(),
             Kind::Loop { inv, dec, .. } => {
-                let mut skipped = false;
+                let (mut skipped, mut wrong) = (false, vec![]);
                 let when = if active.iter().any(|a| a.0 == i) { "after a pass through the loop" } else { "when the loop is first reached" };
                 let ints = |n: &str| input.ints.iter().find(|x| x.0 == n).map(|x| x.1);
                 let reg = |r: Reg| m.int(r);
@@ -440,10 +442,16 @@ fn enter(
                 for c in inv {
                     match w.truth(&c.e) {
                         Ok(true) => {}
-                        Ok(false) => return fail(&m, "E-INV", c.line, None, Some(when.into())),
+                        Ok(false) => wrong.push(c.line),
+                        // Another line is false, and it may be what gives this one a meaning.
+                        Err(_) if !wrong.is_empty() => {}
                         Err(NoValue::Undefined) => return fail(&m, "C-UNDEF", c.line, None, None),
                         Err(NoValue::TooLong) => skipped = true,
                     }
+                }
+                if let [first, with @ ..] = &wrong[..] {
+                    let f = Fail { code: "E-INV", line: *first, regs: m.regs, access: None, l0: false, place: Some(when.into()), with: with.to_vec(), callee: None };
+                    return Some(Err(Box::new(f)));
                 }
                 let Ok(d) = w.int(&dec.e) else { return fail(&m, "C-UNDEF", dec.line, None, None) };
                 match active.iter_mut().find(|a| a.0 == i) {
@@ -597,7 +605,7 @@ impl Machine {
     fn call(&mut self, name: &str, flow: &Flow, fuel: &mut usize, us: Caller) -> Option<Result<(), Box<Fail>>> {
         let callee = &flow.callees[name];
         let (c, rs) = (&callee.b, regions(&callee.b));
-        let fail = |l0| Some(Err(Box::new(Fail { code: "E-CALL", line: 0, regs: self.regs, access: None, l0, place: None, callee: None })));
+        let fail = |l0| Some(Err(Box::new(Fail { code: "E-CALL", line: 0, regs: self.regs, access: None, l0, place: None, with: vec![], callee: None })));
         let mut ints = vec![];
         let mut at = vec![];
         for x in &c.ins {
@@ -653,7 +661,7 @@ impl Machine {
         let mine = World { b, regions: ours, ints, reg: &|_| None, now: &self.mem, entry: &self.mem, seqs: &Default::default() };
         for (k, r) in rs.iter().enumerate() {
             let (p, off) = at[k];
-            let dead = |place| Some(Err(Box::new(Fail { code: "E-LIVE", line: 0, regs: self.regs, access: None, l0: false, place: Some(place), callee: None })));
+            let dead = |place| Some(Err(Box::new(Fail { code: "E-LIVE", line: 0, regs: self.regs, access: None, l0: false, place: Some(place), with: vec![], callee: None })));
             let (l, its) = (b.live.iter().find(|l| l.region == ours[p].name), c.live.iter().find(|l| l.region == r.name));
             if let (Some(l), None) = (l, its) {
                 let mut read = vec![];
@@ -680,9 +688,9 @@ impl Machine {
         }
         let inner = |f: Box<Fail>| {
             let callee = Some((name.to_string(), f));
-            Some(Err(Box::new(Fail { code: "", line: 0, regs: self.regs, access: None, l0: false, place: None, callee })))
+            Some(Err(Box::new(Fail { code: "", line: 0, regs: self.regs, access: None, l0: false, place: None, with: vec![], callee })))
         };
-        let whole = |code| inner(Box::new(Fail { code, line: c.line, regs: self.regs, access: None, l0: false, place: None, callee: None }));
+        let whole = |code| inner(Box::new(Fail { code, line: c.line, regs: self.regs, access: None, l0: false, place: None, with: vec![], callee: None }));
         // A body that cannot run, or does not end, is the callee's fault and not ours.
         let Some(its) = &callee.flow else { return whole("E-CALL") };
         let d = match enter(c, its, &input, start, false, fuel, None, &Seqs::default()) {

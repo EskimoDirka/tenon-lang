@@ -326,6 +326,16 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
     let flow = flow_of(b, all);
     let ran = flow.as_ref().map_or(vec![], |f| runs(b, f, &inputs.all, true));
     let mut seen = broken(&inputs.all, &ran);
+    // Where a line of a loop is false, the results of the same run may be wrong too.
+    if let Ok(f) = &flow {
+        let past: Vec<Input> = seen.iter().filter(|x| ["E-INV", "E-DEC"].contains(&x.1.code)).map(|x| x.0.clone()).collect();
+        let on = runs(b, f, &past, false);
+        for x in broken(&past, &on) {
+            if !seen.iter().any(|y| (y.1.code, y.1.line, &y.1.place) == (x.1.code, x.1.line, &x.1.place)) {
+                seen.push(x);
+            }
+        }
+    }
     // A bad store in an unrolled loop can break a loop invariant only
     // on a back edge, even when shorter runs already fail at return.
     // 257 bytes leave a byte past two 128-byte chunks.
@@ -606,13 +616,15 @@ fn runs(b: &Block, flow: &Flow, inputs: &[Input], proofs: bool) -> Vec<Run> {
     let one = |k: usize| run_chunk(b, flow, pieces[k], proofs).collect::<Vec<Run>>();
     in_parallel(pieces.len(), one).into_iter().flatten().collect()
 }
-/// The claims that runs show to be false, each with the smallest input that does. A run stops at the first.
+/// The claims that runs show to be false, each with the smallest input that does. A run stops at the first place with some.
 fn broken(inputs: &[Input], runs: &[Run]) -> Vec<(Input, Fail)> {
     let mut out: Vec<(Input, Fail)> = vec![];
     for (i, r) in inputs.iter().zip(runs) {
         if let Some(Err(f)) = r {
-            if !out.iter().any(|x| (x.1.code, x.1.line, &x.1.place) == (f.code, f.line, &f.place)) {
-                out.push((i.clone(), (**f).clone()));
+            for line in [f.line].into_iter().chain(f.with.iter().copied()) {
+                if !out.iter().any(|x| (x.1.code, x.1.line, &x.1.place) == (f.code, line, &f.place)) {
+                    out.push((i.clone(), Fail { line, with: vec![], ..(**f).clone() }));
+                }
             }
         }
     }

@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct T(u32);
 
 /// Bit-vector widths are 1..=64. `Arr` maps 64-bit byte offsets to bytes.
@@ -68,10 +68,10 @@ struct Arena {
     ids: HashMap<N, T>,
     vars: u32,
     seqs: Vec<SeqDef>,
-    /// What stands for the index and the element before in every `SeqDef::step`.
-    holes: Option<(T, T)>,
+    /// What stands for the index in every `SeqDef::step`.
+    hole: Option<T>,
 }
-/// `s[0] == first`, and `s[k + 1] == step` for every `k < end`, where `step` speaks of `k` and `s[k]`.
+/// `s[0] == first`, and `s[k + 1] == step` for every `k < end`, where `step` speaks of `k` and of elements of `s` up to `s[k]`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SeqDef {
     pub first: T,
@@ -102,14 +102,19 @@ fn next_var() -> u32 {
 pub fn var(w: u8) -> T {
     mk(N::Var(w, next_var()))
 }
-/// The terms for the index and for the element before it, in the step of any sequence.
-pub fn seq_holes() -> (T, T) {
-    if let Some(h) = A.with(|a| a.borrow().holes) {
+/// The term for the index in the step of any sequence.
+pub fn seq_index() -> T {
+    if let Some(h) = A.with(|a| a.borrow().hole) {
         return h;
     }
-    let h = (var(64), var(64));
-    A.with(|a| a.borrow_mut().holes = Some(h));
+    let h = var(64);
+    A.with(|a| a.borrow_mut().hole = Some(h));
     h
+}
+/// In the step of a sequence, an element of that sequence itself. Nothing is known about it there.
+const OWN: u32 = u32::MAX;
+pub fn own(i: T) -> T {
+    element(OWN, i)
 }
 /// Equal definitions are one sequence, so what is known of one is known of the other.
 pub fn seq(d: SeqDef, i: T) -> T {
@@ -121,15 +126,59 @@ pub fn seq(d: SeqDef, i: T) -> T {
             seqs.len() - 1
         })
     });
-    mk(N::Seq(k as u32, i))
+    element(k as u32, i)
+}
+/// An index has one form, a sum of multiples plus a constant, so that `s[k - 16 + 5]` and `s[k - 11]` are the same term, and
+/// so are `s[8 * (n - (r - 1))]` and `s[8 * (n - r) + 8]`.
+pub fn element(k: u32, i: T) -> T {
+    /// Adds `times * t` to the sum. Terms can share parts many times over, so this ends after `left` of them.
+    fn go(t: T, times: u64, sum: &mut Vec<(T, u64)>, plus: &mut u64, left: &mut u32) {
+        *left = left.saturating_sub(1);
+        match node(t) {
+            _ if *left == 0 => {}
+            N::Bv(_, v) => *plus = plus.wrapping_add(v.wrapping_mul(times)),
+            N::Add(a, b) => {
+                go(a, times, sum, plus, left);
+                go(b, times, sum, plus, left);
+            }
+            N::Sub(a, b) => {
+                go(a, times, sum, plus, left);
+                go(b, times.wrapping_neg(), sum, plus, left);
+            }
+            N::Mul(a, b) if as_const(b).is_some() => go(a, times.wrapping_mul(as_const(b).unwrap()), sum, plus, left),
+            _ => match sum.iter_mut().find(|x| x.0 == t) {
+                Some(x) => x.1 = x.1.wrapping_add(times),
+                None => sum.push((t, times)),
+            },
+        }
+    }
+    let (mut sum, mut plus, mut left) = (vec![], 0, 200);
+    go(i, 1, &mut sum, &mut plus, &mut left);
+    if left == 0 {
+        return mk(N::Seq(k, i));
+    }
+    sum.sort();
+    // What is taken away comes last.
+    let (up, down): (Vec<_>, Vec<_>) = sum.into_iter().filter(|x| x.1 != 0).partition(|x| x.1 >> 63 == 0);
+    let times = |(t, n): (T, u64)| if n == 1 { t } else { mul(t, b64(n)) };
+    let first = up.into_iter().map(times).reduce(add);
+    let last = |a, (t, n): (T, u64)| sub(a, times((t, n.wrapping_neg())));
+    let i = match (first, down.is_empty()) {
+        (Some(a), _) => add(down.into_iter().fold(a, last), b64(plus)),
+        (None, true) => b64(plus),
+        (None, false) => down.into_iter().fold(b64(plus), last),
+    };
+    mk(N::Seq(k, i))
 }
 /// What the definition says about one element, for `Seq` terms.
 pub fn unfold(t: T) -> T {
     let N::Seq(k, i) = node(t) else { panic!("not an element of a sequence") };
+    if k == OWN {
+        return bool(true);
+    }
     let d = A.with(|a| a.borrow().seqs[k as usize]);
-    let (index, before) = seq_holes();
     let p = add(i, b64(u64::MAX));
-    let step = subst(d.step, &mut HashMap::from([(index, p), (before, mk(N::Seq(k, p)))]));
+    let step = subst_own(d.step, &mut HashMap::from([(seq_index(), p)]), k);
     let zero = eq(i, b64(0));
     conj(implies(zero, eq(t, d.first)), implies(conj(not(zero), ule(i, d.end)), eq(t, step)))
 }
@@ -224,6 +273,11 @@ pub fn mul(a: T, b: T) -> T {
     let w = same(a, b);
     match (as_const(a), as_const(b)) {
         (Some(x), Some(y)) => bv(w, x.wrapping_mul(y)),
+        (Some(_), None) => mul(b, a),
+        (_, Some(k)) => match node(a) {
+            N::Add(p, c) if as_const(c).is_some() => add(mul(p, b), bv(w, as_const(c).unwrap().wrapping_mul(k))),
+            _ => mk(N::Mul(a, b)),
+        },
         _ => mk(N::Mul(a, b)),
     }
 }
@@ -278,6 +332,10 @@ pub fn and(a: T, b: T) -> T {
     match (as_const(a), as_const(b)) {
         (Some(x), Some(y)) => bv(w, x & y),
         _ if a == b => a,
+        // The place in a round, `32 * r + 5 & 31`.
+        (_, Some(m)) | (Some(m), _) if known_below(if as_const(a).is_some() { b } else { a }, m) => {
+            bv(w, low_bits(if as_const(a).is_some() { b } else { a }).1 & m)
+        }
         _ => mk(N::And(a, b)),
     }
 }
@@ -468,9 +526,18 @@ pub fn low_bits(t: T) -> (u8, u64) {
             let plus = matches!(node(t), N::Add(..));
             (n.min(k), if plus { v.wrapping_add(z) } else { v.wrapping_sub(z) })
         }
+        N::Mul(a, k) if as_const(k).is_some_and(|k| k != 0) => {
+            let (k, (n, v)) = (as_const(k).unwrap(), low_bits(a));
+            ((n + k.trailing_zeros() as u8).min(width(t)), v.wrapping_mul(k))
+        }
         _ => (0, 0),
     };
     (n, if n == 0 { 0 } else { v & mask(n) })
+}
+/// Are all bits of `t` known that are set in `m`?
+fn known_below(t: T, m: u64) -> bool {
+    let (n, _) = low_bits(t);
+    n > 0 && m & !mask(n) == 0
 }
 /// Never equal: the same term plus two different constants, or known low bits that differ.
 fn apart(i: T, j: T) -> bool {
@@ -528,12 +595,25 @@ pub fn kids(n: N) -> Vec<T> {
 
 /// Replace variables, rebuilding through the constructors.
 pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
+    subst_own(t, memo, OWN)
+}
+/// The same, and an element of the sequence itself becomes one of sequence `own`.
+fn subst_own(t: T, memo: &mut HashMap<T, T>, own: u32) -> T {
     if let Some(r) = memo.get(&t) {
         return *r;
     }
     let n = node(t);
-    let k: Vec<T> = kids(n).into_iter().map(|x| subst(x, memo)).collect();
+    let k: Vec<T> = kids(n).into_iter().map(|x| subst_own(x, memo, own)).collect();
     let r = match n {
+        N::Seq(OWN, _) => element(own, k[0]),
+        _ => rebuilt(t, &k),
+    };
+    memo.insert(t, r);
+    r
+}
+/// The same term with other parts.
+fn rebuilt(t: T, k: &[T]) -> T {
+    match node(t) {
         N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) => t,
         N::Add(..) => add(k[0], k[1]),
         N::Sub(..) => sub(k[0], k[1]),
@@ -544,7 +624,7 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
         N::Or(..) => or(k[0], k[1]),
         N::Xor(..) => xor(k[0], k[1]),
         N::Lshr(..) => lshr(k[0], k[1]),
-        N::Seq(d, _) => mk(N::Seq(d, k[0])),
+        N::Seq(d, _) => element(d, k[0]),
         N::Elem(a, _) => elem(a, k[0]),
         N::MulHigh(..) => mul_high(k[0], k[1]),
         N::MulOk(..) => mul_ok(k[0], k[1]),
@@ -564,6 +644,45 @@ pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
         N::Moved(..) => moved(k[0], k[1]),
         N::Fill(_) => filled(k[0]),
         N::Sel(..) => sel(k[0], k[1]),
+    }
+}
+/// The same value, worked out with as few bits as it needs: `(x & 0xffffffff) + (y & 0xffffffff) & 0xffffffff` in a
+/// contract becomes the 32-bit sum that `add` makes, and `(x & 0xffffffff) * 0x100000001 >> 25` the parts that `rol` moves.
+pub fn narrow(t: T, memo: &mut HashMap<T, T>) -> T {
+    if let Some(r) = memo.get(&t) {
+        return *r;
+    }
+    let k: Vec<T> = kids(node(t)).into_iter().map(|x| narrow(x, memo)).collect();
+    let r = match (node(t), k.iter().find_map(|k| as_const(*k))) {
+        (N::And(..), Some(m)) if m & m.wrapping_add(1) == 0 && m != 0 => {
+            let x = if as_const(k[0]).is_some() { k[1] } else { k[0] };
+            zx(width(t), lowest(m.count_ones() as u8, x, &mut HashMap::new()))
+        }
+        (N::Mul(..), Some(0x1_0000_0001)) if width(t) == 64 => {
+            let x = if as_const(k[0]).is_some() { k[1] } else { k[0] };
+            match node(x) {
+                N::Zx(_, x) if width(x) <= 32 => cat(zx(32, x), zx(32, x)),
+                _ => rebuilt(t, &k),
+            }
+        }
+        _ => rebuilt(t, &k),
+    };
+    memo.insert(t, r);
+    r
+}
+/// The lowest `n` bits. Those of a sum, a difference or a product need no higher bits of its parts.
+fn lowest(n: u8, t: T, memo: &mut HashMap<T, T>) -> T {
+    if let Some(r) = memo.get(&t) {
+        return *r;
+    }
+    let r = match node(t) {
+        _ if width(t) == n => t,
+        N::Add(..) | N::Sub(..) | N::Mul(..) | N::And(..) | N::Or(..) | N::Xor(..) => {
+            let k: Vec<T> = kids(node(t)).into_iter().map(|x| lowest(n, x, memo)).collect();
+            rebuilt(t, &k)
+        }
+        N::Ite(c, a, b) => ite(c, lowest(n, a, memo), lowest(n, b, memo)),
+        _ => ext(n - 1, 0, t),
     };
     memo.insert(t, r);
     r

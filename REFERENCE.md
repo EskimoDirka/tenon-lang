@@ -50,7 +50,7 @@ loop @next
 | `stack N` | bytes used: 8 for each `push`, and 8 plus the callee's `stack` for a `call` |
 | `def x = EXPR`, `def f(c) = EXPR` | shorthand in contracts: `def low(c) = c < 32`, then `!low(b[r])`. It reads memory as on entry |
 | `need EXPR` | true on entry; the caller proves it |
-| `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | a sequence for `inv` and `give`: what a loop computes. STEP may use `k`, `s[k]` and memory on entry, and must be defined whatever number `s[k]` is |
+| `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | a sequence for `inv` and `give`: what a loop computes. STEP may use `k`, `s[k]` or earlier ones, memory on entry; it must be defined whatever they are |
 | `give EXPR` | true at every `ret`; you prove it. At least one |
 | `secret NAME` | last: this input may not decide a jump or an address, else `E-SECRET`. Two lines can follow it, `reveal` and `wipe`: `tenon help 7` |
 
