@@ -148,7 +148,7 @@ fn both_solvers_must_agree() {
         ("echo sat", "the solvers do not agree: Z3 says unsat, Bitwuzla says sat"),
         ("echo unknown", "Z3 says unsat, but Bitwuzla gave no clear answer: it said `unknown`"),
         ("true", "it said ``"),
-        ("exit 1", "it said ``"),
+        ("exit 1", "gave no answer: the solver failed with exit status: 1"),
         ("echo unsat; echo sat", "it said `unsat sat`"),
         ("echo unsat; echo", "it said `unsat `"),
     ] {
@@ -163,7 +163,20 @@ fn both_solvers_must_agree() {
     let real = std::env::var("TENON_BITWUZLA").unwrap_or(format!("{ROOT}/tools/bitwuzla"));
     let gone = d.second("0.11.1", "");
     std::fs::write(&gone, "#!/bin/sh\necho 0.11.1\nrm \"$0\"\n").unwrap();
-    for (fake, why) in [(gone, "Bitwuzla gave no answer: "), (d.second("0.11.1", &format!("'{real}' \"$@\"; echo more")), "sat more`")] {
+    // The right answer counts only if it is all that the solver said, and if it ended well.
+    let then = |more: &str| d.second("0.11.1", &format!("'{real}' \"$@\"; {more}"));
+    assert_eq!(build(&copy, &out, Some(&then("true"))).status.code(), Some(0));
+    assert_eq!((std::fs::remove_file(out.with_extension("s")).is_ok(), std::fs::remove_file(out.with_extension("h")).is_ok()), (true, true));
+    for (fake, why) in [
+        (gone, "Bitwuzla gave no answer: "),
+        (then("echo more"), "sat more`"),
+        (then("echo --; echo unsat; echo sat"), "sat -- unsat sat`"),
+        (then("printf '\\377\\n'; echo sat; echo unsat"), "gave no answer: the solver's output cannot be read"),
+        (then("printf 'error \\377'"), "gave no answer: the solver's output cannot be read"),
+        (then("exit 3"), "the solver failed with exit status: 3"),
+        (then("kill -9 $$"), "the solver failed with signal: 9"),
+        (then("exec >&-; exit 3"), "the solver failed with exit status: 3"),
+    ] {
         let j = text(&build(&copy, &out, Some(&fake)).stdout);
         assert!(j.contains("E-UNKNOWN") && j.contains(why) && !j.contains(r#""level":"L2""#), "{why}: {j}");
     }
@@ -206,6 +219,7 @@ fn a_solver_that_has_to_wait_is_not_given_up() {
     assert_eq!(ask("exec sleep 30", ms(20_000), ms(500)).0, Err("the solver hung".into()));
     // What it said before is no answer.
     assert_eq!(ask("echo unsat; exec sleep 30", ms(20_000), ms(500)).0, Err("the solver hung".into()));
+    assert_eq!(ask("echo unsat; exec sleep 30 >&-", ms(20_000), ms(500)).0, Err("the solver hung".into()));
 
     // Bitwuzla's own limits in seconds go by the clock. This one is on a machine so busy that any such time is over at once.
     let d = Dir::new("slow");

@@ -60,7 +60,7 @@ impl Verdict {
 pub struct Proc {
     child: Child,
     to: Option<ChildStdin>,
-    from: Receiver<String>,
+    from: Receiver<std::io::Result<String>>,
 }
 impl Proc {
     pub fn start(path: &str, args: &[&str]) -> std::io::Result<Proc> {
@@ -69,8 +69,10 @@ impl Proc {
         let (to, out) = (child.stdin.take(), child.stdout.take().unwrap());
         let (tx, from) = channel();
         std::thread::spawn(move || {
-            for l in BufReader::new(out).lines().map_while(Result::ok) {
-                if tx.send(l).is_err() {
+            for l in BufReader::new(out).lines() {
+                // An error is passed on, and is the last thing: what follows is not known.
+                let last = l.is_err();
+                if tx.send(l).is_err() || last {
                     break;
                 }
             }
@@ -94,32 +96,41 @@ impl Proc {
         let ok = unsafe { libc::clock_getcpuclockid(self.child.id() as _, &mut clock) == 0 && libc::clock_gettime(clock, &mut t) == 0 };
         ok.then(|| Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
     }
-    /// The lines that it prints before the marker, or after `close`, before it ends. An error once `halt` is
-    /// true, after `work` of processor time, or if it gets none for as long as `hang`.
+    /// The lines that it prints before the marker. After `close`, all that it prints until it ends, which must be
+    /// without a failure. An error once `halt` is true, after `work` of processor time, or if it gets none for as
+    /// long as `hang`.
     pub fn lines(&mut self, halt: &Option<Arc<AtomicBool>>, work: Duration, hang: Duration) -> Result<Vec<String>, String> {
         let start = self.used();
         let mut last = (start, Instant::now());
         let mut lines = vec![];
         loop {
             match self.from.recv_timeout(LOOK) {
-                Ok(l) if l == "--" => return Ok(lines),
-                Ok(l) => lines.push(l),
-                Err(RecvTimeoutError::Disconnected) if self.to.is_none() => return Ok(lines),
-                Err(RecvTimeoutError::Disconnected) => return Err("the solver stopped".into()),
-                Err(RecvTimeoutError::Timeout) => {
-                    if halt.as_ref().is_some_and(|h| h.load(Ordering::Relaxed)) {
-                        return Err("no longer needed".into());
-                    }
-                    let now = self.used();
-                    if now.zip(start).is_some_and(|(n, s)| n.saturating_sub(s) > work) {
-                        return Err(format!("no answer after {} s of processor time", work.as_secs()));
-                    }
-                    if now != last.0 {
-                        last = (now, Instant::now());
-                    } else if last.1.elapsed() > hang {
-                        return Err("the solver hung".into());
-                    }
+                Ok(Ok(l)) if l == "--" && self.to.is_some() => return Ok(lines),
+                Ok(Ok(l)) => {
+                    lines.push(l);
+                    continue;
                 }
+                Ok(Err(e)) => return Err(format!("the solver's output cannot be read: {e}")),
+                Err(RecvTimeoutError::Disconnected) if self.to.is_some() => return Err("the solver stopped".into()),
+                Err(RecvTimeoutError::Disconnected) => match self.child.try_wait() {
+                    Ok(Some(end)) if end.success() => return Ok(lines),
+                    Ok(Some(end)) => return Err(format!("the solver failed with {end}")),
+                    Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                    Err(e) => return Err(e.to_string()),
+                },
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if halt.as_ref().is_some_and(|h| h.load(Ordering::Relaxed)) {
+                return Err("no longer needed".into());
+            }
+            let now = self.used();
+            if now.zip(start).is_some_and(|(n, s)| n.saturating_sub(s) > work) {
+                return Err(format!("no answer after {} s of processor time", work.as_secs()));
+            }
+            if now != last.0 {
+                last = (now, Instant::now());
+            } else if last.1.elapsed() > hang {
+                return Err("the solver hung".into());
             }
         }
     }

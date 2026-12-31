@@ -1364,5 +1364,5 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Cost:** a question that Bitwuzla cannot answer now holds a build up for 120 s instead of 30.
 - **The first reason is named.** After a question without an answer the checker tries others, which may run out of steps, and then said "the step budget ran out". It now names the first missing answer, and tells "gave no answer" from "the solvers do not agree".
 - **Stricter:** if an answer is missing while the checker looks whether a `loose` line is needed, the contract is `unknown`. Before, the line passed as needed.
-- **Still never a pass:** only the exact answer that Z3 gave counts as agreement.
-- **Result** (tested, 4 processors with 28 other busy programs): `http_chunk_line` was refused after 313 s, and is now proven in 108 s; alone it takes 16 s. Tests: `a_solver_that_has_to_wait_is_not_given_up`, `both_solvers_must_agree`, and seven planted bugs, all caught.
+- **Still never a pass:** only the answer that Z3 gave counts as agreement, if it is all that Bitwuzla printed and Bitwuzla ended without a failure. The first version stopped reading too early in two odd cases, found in the review.
+- **Result** (tested, 4 processors with 28 other busy programs): `http_chunk_line` was refused after 313 s, and is now proven in 108 s; alone it takes 16 s. Tests: `a_solver_that_has_to_wait_is_not_given_up`, `both_solvers_must_agree`, and ten planted bugs, all caught.
