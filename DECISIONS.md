@@ -1542,3 +1542,14 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
   - With the new instructions: 12 of 12, 9 at the first attempt.
   - `def` with parameters stays. 12 of 12 with it and 12 of 12 without. All tokens: 0.4 % fewer and 3.7 % more. Without the tokens that every session costs: 3.5 % fewer and 9.6 % more, close to the limit, and mostly from one task, `utf8_decode`, where the smaller model did not use them. 9 of the 12 programs use them. So they do no harm, but the test does not show that they save anything; what they give is contracts that say a rule once.
   - Not by the book: two agents sent two commands at once, one read a page about its own machine and one tried to send a message, both after their program was accepted. No run was repeated or left out.
+
+## D153. ChaCha20-Poly1305 for CPUs with AVX2
+
+- **Question:** the library's cipher works on one block at a time and takes three times as long as Rust's best crate on long messages. How do the instructions of D151 get into it?
+- **Options:** (a) replace the old blocks: one version less, but CPUs without AVX2 are left out; (b) a jump inside the block that asks the CPU: hidden from the caller, and every contract would have to speak of both; (c) a second version of the cipher, seal and open beside the old ones, and the caller picks, as in D112; (d) a file of its own: it would repeat the 300 lines that both versions call, since a block can only call blocks of its file.
+- **Choice:** (c). `chacha20_four` makes four blocks at once, `xor_four` applies them, and `chacha20_xor_avx2`, `chacha20_poly1305_seal_avx2` and `chacha20_poly1305_open_avx2` have the contracts of the old ones. New for the caller: `cpu avx2`, the xmm registers, and a scratch buffer of 64 numbers.
+- **One block at the end:** with at most 64 bytes left the old `chacha20_block` is called, so short messages cost what they did.
+- **Two double rounds in one pass** of the loop would save storing and loading the state every other time, about a tenth. Their proof did not end within 110 s, one double round takes 12 s. Left out.
+- **A sturdier loop:** the first `xor_four` counted bytes and failed with two of five other solver seeds. Counting the 32-bit numbers, as the contract does, is proven with all of them in half the time. Eight steps written out instead of the loop were worse.
+- **The test that compares runs with the checker** (`tests/walk.rs`) could not find the state of a run in `chacha20_four`: the solver would have had to undo two rounds. It now also asks with the known numbers put into the definitions, as it did for long numbers. Whatever fits that fits the question as it was.
+- **Tests:** the C programs of the old versions run with the new ones too, `mistakes_in_the_avx2_versions_are_refused` has 14 mistakes, and the crates are compared on random messages.

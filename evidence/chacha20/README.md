@@ -22,9 +22,18 @@
 | 4096 | 7047 | 2218 | 3.18 | 1.04 |
 | 65536 | 112682 | 35237 | 3.20 | 1.05 |
 
-So up to one block it is as fast as the crate, and for long messages about three times slower. The crate computes several blocks at once in vector registers. Tenon has no 32-bit additions, shifts or shuffles of vectors.
+So up to one block it is as fast as the crate, and for long messages about three times slower. The crate computes several blocks at once in vector registers.
 
-Reaching them needs new instructions, and by our rule an instruction for speed goes in only if fresh agents still write everyday programs as well with it.
+`chacha20_xor_avx2` does so too, with four blocks at a time, since D151 and D153. The same program, 2027-01-01, one Intel Xeon at 2.1 GHz on a shared machine; 200,000 random messages gave the same bytes:
+
+| Bytes | Tenon, AVX2 | Crate, AVX2 | Tenon / crate | Tenon / the crate's plain Rust |
+|---|---|---|---|---|
+| 16 | 140 | 140 | 1.00 | 1.18 |
+| 64 | 130 | 123 | 1.06 | 1.16 |
+| 256 | 189 | 175 | 1.08 | 0.40 |
+| 1024 | 651 | 573 | 1.13 | 0.39 |
+| 4096 | 2809 | 2333 | 1.20 | 0.40 |
+| 65536 | 44642 | 37059 | 1.20 | 0.40 |
 
 ## What got in the way
 
@@ -43,4 +52,6 @@ uint32_t scratch[16];
 chacha20_xor(message, length, key, 1, nonce, scratch);
 ```
 
-`key` and `nonce` are the bytes of the standard, aligned to 4. Use a nonce once only with a key. Call `chacha20_xor`, not its two helpers: only it clears registers and stack. ChaCha20 alone does not notice a changed message; for that use `chacha20_poly1305_seal` and `chacha20_poly1305_open` in the same file, see [the other README](../chacha20poly1305/README.md).
+`chacha20_xor_avx2` is called the same way with `uint32_t scratch[64]`, on a CPU with AVX2 only: ask `__builtin_cpu_supports("avx2")` first.
+
+`key` and `nonce` are the bytes of the standard, aligned to 4. Use a nonce once only with a key. Call `chacha20_xor` or `chacha20_xor_avx2`, not their helpers: only they clear registers and stack. ChaCha20 alone does not notice a changed message; for that use `chacha20_poly1305_seal` and `chacha20_poly1305_open` in the same file, see [the other README](../chacha20poly1305/README.md).

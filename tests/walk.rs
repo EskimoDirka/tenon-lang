@@ -168,7 +168,10 @@ fn settled(mut facts: Vec<T>) -> [Vec<T>; 2] {
 /// head, so there are more versions, each with more said about them. Numbers that fit one of these fit the facts.
 fn closer(facts: Vec<T>, long: bool) -> Vec<Vec<T>> {
     if !long {
-        return vec![facts];
+        // First as they are. The same with each known number put in says what rounds of a cipher the solver would
+        // otherwise have to undo.
+        let known = settled(facts.clone());
+        return [facts].into_iter().chain(known).collect();
     }
     let mut places: Vec<T> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Seq(_, i) = node(t) { Some(i) } else { None }).filter(|i| matches!(node(*i), N::Var(..))).collect();
     places.sort();

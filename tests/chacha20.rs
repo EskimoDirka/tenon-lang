@@ -20,11 +20,14 @@ fn c_calls_the_blocks() {
     };
     run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build", FILE]).arg(d.join("chacha20")));
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    for main in ["chacha20.c", "poly1305.c", "seal.c"] {
+    for (main, define) in [("chacha20.c", ""), ("chacha20.c", "-DAVX2"), ("poly1305.c", ""), ("seal.c", ""), ("seal.c", "-DAVX2")] {
         for extra in [&[][..], &["-DTENON_CHECK"]] {
+            let extra = extra.iter().chain([&define].into_iter().filter(|d| !d.is_empty()));
             let exe = d.join("main");
             run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(tests.join(main)).arg(d.join("chacha20.s")).args(extra));
-            assert_eq!(run(&mut Command::new(&exe)), b"all right\n", "{main}");
+            let said = run(&mut Command::new(&exe));
+            let skipped = !define.is_empty() && !std::is_x86_feature_detected!("avx2") && said == b"no AVX2\n";
+            assert!(said == b"all right\n" || skipped, "{main} {define}");
         }
     }
     std::fs::remove_dir_all(&d).unwrap();
@@ -96,6 +99,31 @@ fn mistakes_in_seal_and_open_are_refused() {
         ("same_tag", "  or rax, rdx\n", "", "E-GIVE"),
         ("chacha20_poly1305_open", "  mov rax, r13\n", "  mov eax, 1\n", "E-GIVE"),
         ("chacha20_poly1305_open", "  mov qword [r15 + 8], rax\n", "", "E-GIVE"),
+    ]);
+}
+
+/// The same kinds of mistakes in the versions for AVX2.
+#[test]
+fn mistakes_in_the_avx2_versions_are_refused() {
+    refused(&[
+        // One rotation, a shuffle that turns by the wrong number of bytes, the wrong lanes, and a round left out.
+        ("chacha20_four", "  vpsrld ymm1, ymm1, 20\n", "  vpsrld ymm1, ymm1, 21\n", "E-GIVE"),
+        ("chacha20_four", "  vpshufb ymm3, ymm3, ymm9\n", "  vpshufb ymm3, ymm3, ymm10\n", "E-GIVE"),
+        ("chacha20_four", "  vpshufd ymm1, ymm1, 0x39\n", "  vpshufd ymm1, ymm1, 0x93\n", "E-GIVE"),
+        ("chacha20_four", "  cmp rax, 10\n", "  cmp rax, 9\n", "E-INV"),
+        // Two blocks with the same number, and two that change places.
+        ("chacha20_four", "  add ecx, 1\n", "", "E-INV"),
+        ("chacha20_four", "  vperm2i128 ymm8, ymm0, ymm1, 0x31\n", "  vperm2i128 ymm8, ymm0, ymm1, 0x20\n", "E-GIVE"),
+        // 32 bytes where fewer are left.
+        ("xor_four", "  cmp rcx, 32\n", "  cmp rcx, 31\n", "E-INV"),
+        ("xor_four", "  vpxor ymm0, ymm0, ymm1\n", "  vpor ymm0, ymm0, ymm1\n", "E-INV"),
+        // One block where four are needed, and key stream that stays in a register, its upper half, or the buffer.
+        ("chacha20_xor_avx2", "  lea rax, [r14 + 64]\n", "  lea rax, [r14 + 65]\n", "E-CALL"),
+        ("chacha20_xor_avx2", "  vpxor ymm7, ymm7, ymm7\n", "", "E-SECRET"),
+        ("chacha20_xor_avx2", "  vpxor ymm15, ymm15, ymm15\n  vzeroupper\n", "  vpxor ymm15, ymm15, ymm15\n", "E-UPPER"),
+        ("chacha20_xor_avx2", "  mov ecx, 256\n", "  mov ecx, 255\n", "E-GIVE"),
+        ("chacha20_poly1305_open_avx2", "  mov ecx, 256\n", "  mov ecx, 64\n", "E-GIVE"),
+        ("chacha20_poly1305_seal_avx2", "  mov ecx, 1\n", "  mov ecx, 0\n", "E-GIVE"),
     ]);
 }
 

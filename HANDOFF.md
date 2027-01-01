@@ -1,10 +1,9 @@
 # Tenon development handoff
 
 Updated 2026-12-31 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decisions are D151 and D152: seven AVX2 instructions for 32-bit numbers, and the
-test with fresh agents that they had to pass. The next piece is a ChaCha20 for
-the library that works on four blocks at once with them, and seal and open on
-top of it.
+decisions are D151 to D153: seven AVX2 instructions for 32-bit numbers, the test
+with fresh agents that they had to pass, and ChaCha20-Poly1305 with them in the
+library. No next piece is chosen; [GAPS.md](GAPS.md) lists what is open.
 
 ## Where development stands
 
@@ -86,7 +85,7 @@ about 80 s to 25 s, and no single cause is left.
 D146 adds the first cipher, `programs/chacha20.tn`, whose contract states the
 rounds of RFC 8439 (D143, D144). It is as fast as Rust's `chacha20` crate up to
 64 bytes and about 3 times slower on long messages, because it
-works on one block at a time. [Figures and gaps](evidence/chacha20/README.md).
+works on one block at a time; D153 adds a version for AVX2. [Figures and gaps](evidence/chacha20/README.md).
 
 D150 adds Poly1305 and the two combined to the same file: `chacha20_poly1305_seal`
 and `chacha20_poly1305_open`. They take less time than the plain Rust crates and up
