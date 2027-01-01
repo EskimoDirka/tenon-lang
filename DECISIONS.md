@@ -1553,3 +1553,9 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **A sturdier loop:** the first `xor_four` counted bytes and failed with two of five other solver seeds. Counting the 32-bit numbers, as the contract does, is proven with all of them in half the time. Eight steps written out instead of the loop were worse.
 - **The test that compares runs with the checker** (`tests/walk.rs`) could not find the state of a run in `chacha20_four`: the solver would have had to undo two rounds. It now also asks with the known numbers put into the definitions, as it did for long numbers. Whatever fits that fits the question as it was.
 - **Tests:** the C programs of the old versions run with the new ones too, `mistakes_in_the_avx2_versions_are_refused` has 14 mistakes, and the crates are compared on random messages.
+
+## D154. Three online test parts of the same length
+
+- **Question:** the online check `test (2)` took 29 minutes, `test (1)` 14 and `test (0)` 4, and a merge waits for the slowest. How do they come closer, with the same seven required checks on main?
+- **Options:** (a) more parts: 9 minutes each with five, but the new names would have to be added to the rules of main, or hang behind jobs that only pass results on, and the merge helper (D122) accepts exactly seven checks; (b) the same three names with the files dealt out by their time; (c) building the tests with more optimization: tried with `tests/remainders.rs`, 107 and 106 s, because the time goes to the solvers.
+- **Choice:** (b). Two parts name their files, and the third takes every file that they do not name, so a new file is never forgotten. Expected from the times of one run: 15 minutes each.
