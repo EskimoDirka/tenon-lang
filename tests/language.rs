@@ -55,8 +55,12 @@ fn number(r: &mut Rng, wide: bool, depth: u32) -> String {
         }
         let (a, b) = (number(r, x || !y, d), number(r, y, d));
         let by = ["pole", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x100000000000000000000000000000000", "0x1fffffffffffffffd"];
-        return match r.next() % 6 {
-            4 => format!("({} % {})", number(r, y, d), by[r.next() as usize % 4]),
+        let mut by = || by[r.next() as usize % 4];
+        let (p, p2) = (by(), by());
+        return match r.next() % 7 {
+            4 => format!("({} % {p})", number(r, y, d)),
+            // All parts of a remainder, side by side, but not at the lowest place.
+            6 => format!("((({b} % {p}) * 0x{:x} - {}) % {p2})", 1u128 << (r.next() % 2 * 64), r.next() % 2),
             5 => format!("({} & {})", number(r, true, d), number(r, true, d)),
             0 => format!("({a} + {b})"),
             1 => format!("({a} - {b})"),

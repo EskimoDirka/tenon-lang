@@ -95,7 +95,11 @@ fn remainders_match_plain_arithmetic() {
         let inner = modulo(k, c, a);
         let whole = long(&(0..parts_for(k)).map(|j| part(j as u8, inner)).collect::<Vec<T>>());
         assert_eq!(whole, inner);
+        // All its parts again, but 64 bits higher.
+        let higher = long(&[&[b64(3)][..], &(0..parts_for(k)).map(|j| part(j as u8, inner)).collect::<Vec<T>>()].concat());
+        let power = plain(&[0, 1], p);
         for (t, n) in [
+            (modulo(k, c, higher), plain_sum(3 % p, plain_product(px, power, p), p)),
             (modulo(k, c, a), px),
             (modulo(k, c, plus(times(inner, b), a)), plain_sum(plain_product(px, py, p), px, p)),
             (modulo(k, c, times(plus(whole, b), plus(b, inner))), plain_product(plain_sum(px, py, p), plain_sum(px, py, p), p)),
@@ -254,6 +258,11 @@ fn only_true_claims_about_remainders_are_proven() {
     let sum = plus(long(&[v[0]]), long(&[v[1]]));
     let next = |x: T| by(times(x, plus(n(2), one)));
     let top = part(2, ab);
+    // The carry of a + b, as `adc` finds it from a, b and the sum: with other numbers in its place it is none.
+    let end = |some: T, no: T| ite(eq(ext(63, 63, or(and(v[0], v[1]), and(some, no))), bv(1, 1)), b64(1), b64(0));
+    let with = |carry: T| same(by(long(&[add(v[0], v[1]), carry])), by(sum));
+    let (any, no) = (or(v[0], v[1]), xor(add(v[0], v[1]), b64(u64::MAX)));
+    let other = |x: T| modulo(130, 7, x);
     for (facts, claim, holds) in [
         (vec![], same(ab, by(times(n(2), n(0)))), true),
         (vec![], same(ab, by(plus(times(n(0), n(2)), one))), false),
@@ -266,6 +275,12 @@ fn only_true_claims_about_remainders_are_proven() {
         (vec![same(by(n(4)), ab)], same(next(n(4)), next(times(n(0), n(2)))), true),
         (vec![eq(part(0, by(n(4))), part(0, ab))], same(next(n(4)), next(times(n(0), n(2)))), false),
         (vec![eq(part(0, by(n(4))), part(0, ab)), eq(part(1, by(n(4))), part(1, ab))], same(next(n(4)), next(times(n(0), n(2)))), false),
+        (vec![], with(end(any, no)), true),
+        (vec![], with(end(or(v[0], v[2]), no)), false),
+        (vec![], with(end(any, xor(add(v[0], v[1]), v[2]))), false),
+        // By another divisor, the claim or what is known.
+        (vec![], same(ab, other(times(n(0), n(2)))), false),
+        (vec![same(other(n(4)), other(times(n(0), n(2))))], same(next(n(4)), next(times(n(0), n(2)))), false),
         // 130 bits are 2 more than two parts have.
         (vec![], ule(top, b64(3)), true),
         (vec![], ult(top, b64(3)), false),

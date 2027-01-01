@@ -140,6 +140,10 @@ pub fn parts_of(t: T) -> Vec<T> {
                 out.push(x);
                 at = more;
             }
+            // All parts of a remainder together are that remainder, here above the others.
+            if node(at) != N::Zero {
+                out.extend(parts_of(at));
+            }
             out
         }
         N::Plus(a, b) => sum(&parts_of(a), &parts_of(b)),
