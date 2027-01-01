@@ -1,11 +1,10 @@
 # Tenon development handoff
 
 Updated 2027-01-01 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision is D159: `defs NAME` holds definitions that several blocks share, and a
-block says `use NAME` (SPEC section 6). The programs do not use it yet. Before it,
-D158: seven instructions for CPUs that do SHA-256 themselves, SPEC section 17.
-`programs/sha256.tn` (D157) does not use them yet; proven blocks with them are in
-`tests/programs/sha_block.tn`. Next are those blocks in the library.
+decision is D161: `programs/sha256.tn` has a second version for CPUs with the SHA
+instructions (D158), and its blocks share the definitions of the standard (`defs
+NAME`, D159). The agent test of both is D160. Next: `programs/chacha20.tn` with
+shared definitions.
 [GAPS.md](GAPS.md) lists what is open.
 
 ## Where development stands

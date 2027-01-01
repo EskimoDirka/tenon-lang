@@ -9,10 +9,13 @@ use std::time::Instant;
 global_asm!(include_str!(env!("TENON_S")), options(att_syntax));
 extern "sysv64" {
     fn sha256(data: *const u8, n: u64, out: *mut [u8; 32], work: *mut [u32; 136]);
+    fn sha256_sha(data: *const u8, n: u64, out: *mut [u8; 32], work: *mut [u32; 136]);
 }
 fn tenon(m: &[u8]) -> [u8; 32] {
     let (mut out, mut work) = ([0; 32], [0; 136]);
-    unsafe { sha256(m.as_ptr(), m.len() as u64, &mut out, &mut work) };
+    // Each version beside the crate with the same instructions. `main` asks the CPU.
+    let hash = if cfg!(sha2_backend = "soft") { sha256 } else { sha256_sha };
+    unsafe { hash(m.as_ptr(), m.len() as u64, &mut out, &mut work) };
     out
 }
 fn rust(m: &[u8]) -> [u8; 32] {
@@ -21,6 +24,9 @@ fn rust(m: &[u8]) -> [u8; 32] {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if cfg!(not(sha2_backend = "soft")) && !std::is_x86_feature_detected!("sha") {
+        return println!("this CPU has no SHA instructions");
+    }
     let mut seed = 1u64;
     let mut next = || {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

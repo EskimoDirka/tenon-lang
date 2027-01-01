@@ -1646,3 +1646,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result, definitions in use:** passed. 12 of 12 right before and after, 11 and 12 at the first attempt. 1.1 % fewer tokens for the larger model, 2.0 % more for the smaller. 7 of the 12 programs say `use`: all 6 of the larger model and 1 of the smaller, which mostly wrote its rule without names. So shared definitions do no harm, but the test does not show that they save anything.
 - **Result, everyday code with the SHA instructions:** passed. The prompts and the help pages are the same (at the end of `tenon help avx2` there is one line break more, not a letter else), and so are the reports about all 133 programs that do not use the new instructions.
 - **Not by the book:** four runs of the old version broke because that copy could not find its solver. They were repeated, and their 195,435 tokens count: 3.25 million in all. In 16 runs of the smaller model one command was the name of the tool alone.
+
+## D161. SHA-256 with the CPU's instructions, and shared definitions in `programs/sha256.tn`
+
+- **Question:** how does the library use D158, and should the file use D159?
+- **Options for the version:** (a) replace the old blocks: older CPUs would be left out; (b) a second version beside the old one, and the caller picks, as in D112 and D153; (c) a file of its own: it would repeat the blocks that both call.
+- **Choice:** (b). `sha256_sha` has the contract of `sha256` and adds `cpu sha`. It shares the constants, the padding of the last block and the digest with the old version. New are four words of the message with one shuffle, four words of the schedule in one step, and all 64 rounds without a loop.
+- **Definitions:** the functions and constants of the standard stand once, in `defs fips180`. What speaks of the message, such as its padding, stays in the headers, as a set knows no block's inputs. Five of the eight old blocks keep their `rev`. The headers of the other three had an unused `def` or another order, so their new text went to another agent for approval.
+- **Figures:** `evidence/sha256/README.md`. 2 to 4 times faster than before, 1.2 times the time of Rust's crate on long messages and up to 1.9 times on the shortest.
+- **Tests:** the C program runs with both versions, 8 more mistakes are refused, and 100,000 random messages are compared with the crate.

@@ -19,10 +19,15 @@ fn c_calls_the_hash() {
     };
     run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build", FILE]).arg(d.join("sha256")));
     let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sha256.c");
-    for extra in [&[][..], &["-DTENON_CHECK"]] {
-        let exe = d.join("main");
-        run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(&main).arg(d.join("sha256.s")).args(extra));
-        assert_eq!(run(&mut Command::new(&exe)), b"all right\n");
+    for define in [&[][..], &["-DSHA"]] {
+        if !define.is_empty() && !std::is_x86_feature_detected!("sha") {
+            continue;
+        }
+        for extra in [&[][..], &["-DTENON_CHECK"]] {
+            let exe = d.join("main");
+            run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(&main).arg(d.join("sha256.s")).args(define).args(extra));
+            assert_eq!(run(&mut Command::new(&exe)), b"all right\n");
+        }
     }
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -59,6 +64,21 @@ fn mistakes_in_the_hash_are_refused() {
         ("sha256_digest", "{\n", "{\n  cmp dword [rdi + 256], 0\n  je @next\n@next:\n", "E-SECRET"),
         ("sha256", "  xor r8d, r8d\n", "", "E-SECRET"),
         ("sha256", "  push rax\n  push rax\n", "  push rax\n  pop rax\n  push rax\n", "E-SECRET"),
+    ]);
+}
+
+/// The version for CPUs with the SHA instructions: bytes in order, words of the schedule, words of the state, secrets.
+#[test]
+fn mistakes_with_the_sha_instructions_are_refused() {
+    refused(&[
+        ("sha256_words_sha", "  mov rax, 0x405060700010203\n", "  mov rax, 0x405060700010302\n", "E-GIVE"),
+        ("sha256_words_sha", "  add r8, 64\n", "  add r8, 63\n", "E-BOUNDS"),
+        ("sha256_schedule_sha", "  palignr xmm7, xmm5, 4\n", "  palignr xmm7, xmm5, 8\n", "E-INV"),
+        ("sha256_next_sha", "  call sha256_words_sha\n  call sha256_schedule_sha\n", "  call sha256_schedule_sha\n  call sha256_words_sha\n", "E-JUNK"),
+        ("sha256_sha", "  lea r13, [rsi + 8]\n", "  lea r13, [rsi + 9]\n", "E-CALL"),
+        ("sha256_sha", "  mov dword [rdi + 256], 0x6a09e667\n", "  mov dword [rdi + 256], 0x6a09e668\n", "E-INV"),
+        ("sha256_sha", "  movq xmm2, rax\n", "", "E-SECRET"),
+        ("sha256_sha", "  cpu sha\n", "", "E-CPU"),
     ]);
 }
 
