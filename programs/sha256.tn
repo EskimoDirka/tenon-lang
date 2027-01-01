@@ -297,19 +297,7 @@ block sha256_block
   in rdi = work: &mut [u32; 136]
   clobber rax, rcx, rdx, rsi, r8, r9, r10, r11, flags
   stack 40
-  def low(w) = w & 0xffffffff
-  def up(w) = w >> 32
-  def plus(v, w) = low(low(v) + low(w))
-  def turn(w, m) = low(low(w) * 0x100000001 >> m)
-  def big1(e) = turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)
-  def big0(a) = turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)
-  def choose(e, f, g) = g ^ (e & (f ^ g))
-  def most(a, b, c) = b ^ ((a ^ b) & (b ^ c))
-  def both(a, b, c, d, t1) = plus(plus(t1, most(a, b, c)), big0(a)) * 0x100000000 | plus(d, t1)
-  def first(e, f, g, h, kw) = plus(plus(plus(h, kw), choose(e, f, g)), big1(e))
-  def round(p, q, o, m, kw) = both(up(p), up(q), up(o), up(m), first(low(p), low(q), low(o), low(m), kw))
-  def sums(p, q) = plus(up(p), up(q)) * 0x100000000 | plus(low(p), low(q))
-  def join(a, e) = a * 0x100000000 | e
+  use fips180
   seq r[0] = join(work[67], work[71]), r[k + 1] = if k < 3 then join(work[66 - k], work[70 - k]) else round(r[k], r[k - 1], r[k - 2], r[k - 3], plus(work[k + 69], work[k - 3])), k < 67
   give work[64] == plus(old work[64], up(r[67]))
   give work[65] == plus(old work[65], up(r[66]))
@@ -609,35 +597,10 @@ block sha256_next
   in rcx = j: u64
   clobber rax, rcx, rdx, rsi, r8, r9, r10, r11, flags
   stack 48
-  def low(w) = w & 0xffffffff
-  def up(w) = w >> 32
-  def plus(v, w) = low(low(v) + low(w))
-  def turn(w, m) = low(low(w) * 0x100000001 >> m)
-  def big1(e) = turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)
-  def big0(a) = turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)
-  def small1(w) = turn(w, 17) ^ turn(w, 19) ^ (low(w) >> 10)
-  def small0(w) = turn(w, 7) ^ turn(w, 18) ^ (low(w) >> 3)
-  def choose(e, f, g) = g ^ (e & (f ^ g))
-  def most(a, b, c) = b ^ ((a ^ b) & (b ^ c))
-  def row0(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x428a2f98 else 0x71374491) else if t < 3 then 0xb5c0fbcf else 0xe9b5dba5) else if t < 6 then (if t < 5 then 0x3956c25b else 0x59f111f1) else if t < 7 then 0x923f82a4 else 0xab1c5ed5
-  def row1(t) = if t < 4 then (if t < 2 then (if t < 1 then 0xd807aa98 else 0x12835b01) else if t < 3 then 0x243185be else 0x550c7dc3) else if t < 6 then (if t < 5 then 0x72be5d74 else 0x80deb1fe) else if t < 7 then 0x9bdc06a7 else 0xc19bf174
-  def row2(t) = if t < 4 then (if t < 2 then (if t < 1 then 0xe49b69c1 else 0xefbe4786) else if t < 3 then 0xfc19dc6 else 0x240ca1cc) else if t < 6 then (if t < 5 then 0x2de92c6f else 0x4a7484aa) else if t < 7 then 0x5cb0a9dc else 0x76f988da
-  def row3(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x983e5152 else 0xa831c66d) else if t < 3 then 0xb00327c8 else 0xbf597fc7) else if t < 6 then (if t < 5 then 0xc6e00bf3 else 0xd5a79147) else if t < 7 then 0x6ca6351 else 0x14292967
-  def row4(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x27b70a85 else 0x2e1b2138) else if t < 3 then 0x4d2c6dfc else 0x53380d13) else if t < 6 then (if t < 5 then 0x650a7354 else 0x766a0abb) else if t < 7 then 0x81c2c92e else 0x92722c85
-  def row5(t) = if t < 4 then (if t < 2 then (if t < 1 then 0xa2bfe8a1 else 0xa81a664b) else if t < 3 then 0xc24b8b70 else 0xc76c51a3) else if t < 6 then (if t < 5 then 0xd192e819 else 0xd6990624) else if t < 7 then 0xf40e3585 else 0x106aa070
-  def row6(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x19a4c116 else 0x1e376c08) else if t < 3 then 0x2748774c else 0x34b0bcb5) else if t < 6 then (if t < 5 then 0x391c0cb3 else 0x4ed8aa4a) else if t < 7 then 0x5b9cca4f else 0x682e6ff3
-  def row7(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x748f82ee else 0x78a5636f) else if t < 3 then 0x84c87814 else 0x8cc70208) else if t < 6 then (if t < 5 then 0x90befffa else 0xa4506ceb) else if t < 7 then 0xbef9a3f7 else 0xc67178f2
-  def key(t) = if t < 8 then row0(t & 7) else if t < 16 then row1(t & 7) else if t < 24 then row2(t & 7) else if t < 32 then row3(t & 7) else if t < 40 then row4(t & 7) else if t < 48 then row5(t & 7) else if t < 56 then row6(t & 7) else row7(t & 7)
-  def start(r) = if r < 2 then (if r < 1 then 0xa54ff53a5be0cd19 else 0x3c6ef3721f83d9ab) else if r < 3 then 0xbb67ae859b05688c else 0x6a09e667510e527f
+  use fips180
   def size = (n + 8 >> 6) + 1
   def octet(i) = if i < n then data[i] else if i == n then 128 else if i < 64 * size - 8 then 0 else (8 * n >> 8 * (64 * size - 1 - i)) & 255
   def entry(i) = octet(4 * i) * 0x1000000 + octet(4 * i + 1) * 0x10000 + octet(4 * i + 2) * 256 + octet(4 * i + 3)
-  def both(a, b, c, d, t1) = plus(plus(t1, most(a, b, c)), big0(a)) * 0x100000000 | plus(d, t1)
-  def first(e, f, g, h, kw) = plus(plus(plus(h, kw), choose(e, f, g)), big1(e))
-  def round(p, q, o, m, kw) = both(up(p), up(q), up(o), up(m), first(low(p), low(q), low(o), low(m), kw))
-  def sums(p, q) = plus(up(p), up(q)) * 0x100000000 | plus(low(p), low(q))
-  def join(a, e) = a * 0x100000000 | e
-  def expand(a, b, c, d) = plus(plus(plus(small1(a), b), small0(c)), d)
   need j < size
   need forall i in 0..64: work[72 + i] == key(i)
   seq part[0] = entry(0), part[k + 1] = entry(k + 1), k < 16 * size - 1
@@ -752,35 +715,10 @@ block sha256
   in rcx = work: &mut [u32; 136]
   clobber rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, flags
   stack 96
-  def low(w) = w & 0xffffffff
-  def up(w) = w >> 32
-  def plus(v, w) = low(low(v) + low(w))
-  def turn(w, m) = low(low(w) * 0x100000001 >> m)
-  def big1(e) = turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)
-  def big0(a) = turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)
-  def small1(w) = turn(w, 17) ^ turn(w, 19) ^ (low(w) >> 10)
-  def small0(w) = turn(w, 7) ^ turn(w, 18) ^ (low(w) >> 3)
-  def choose(e, f, g) = g ^ (e & (f ^ g))
-  def most(a, b, c) = b ^ ((a ^ b) & (b ^ c))
-  def row0(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x428a2f98 else 0x71374491) else if t < 3 then 0xb5c0fbcf else 0xe9b5dba5) else if t < 6 then (if t < 5 then 0x3956c25b else 0x59f111f1) else if t < 7 then 0x923f82a4 else 0xab1c5ed5
-  def row1(t) = if t < 4 then (if t < 2 then (if t < 1 then 0xd807aa98 else 0x12835b01) else if t < 3 then 0x243185be else 0x550c7dc3) else if t < 6 then (if t < 5 then 0x72be5d74 else 0x80deb1fe) else if t < 7 then 0x9bdc06a7 else 0xc19bf174
-  def row2(t) = if t < 4 then (if t < 2 then (if t < 1 then 0xe49b69c1 else 0xefbe4786) else if t < 3 then 0xfc19dc6 else 0x240ca1cc) else if t < 6 then (if t < 5 then 0x2de92c6f else 0x4a7484aa) else if t < 7 then 0x5cb0a9dc else 0x76f988da
-  def row3(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x983e5152 else 0xa831c66d) else if t < 3 then 0xb00327c8 else 0xbf597fc7) else if t < 6 then (if t < 5 then 0xc6e00bf3 else 0xd5a79147) else if t < 7 then 0x6ca6351 else 0x14292967
-  def row4(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x27b70a85 else 0x2e1b2138) else if t < 3 then 0x4d2c6dfc else 0x53380d13) else if t < 6 then (if t < 5 then 0x650a7354 else 0x766a0abb) else if t < 7 then 0x81c2c92e else 0x92722c85
-  def row5(t) = if t < 4 then (if t < 2 then (if t < 1 then 0xa2bfe8a1 else 0xa81a664b) else if t < 3 then 0xc24b8b70 else 0xc76c51a3) else if t < 6 then (if t < 5 then 0xd192e819 else 0xd6990624) else if t < 7 then 0xf40e3585 else 0x106aa070
-  def row6(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x19a4c116 else 0x1e376c08) else if t < 3 then 0x2748774c else 0x34b0bcb5) else if t < 6 then (if t < 5 then 0x391c0cb3 else 0x4ed8aa4a) else if t < 7 then 0x5b9cca4f else 0x682e6ff3
-  def row7(t) = if t < 4 then (if t < 2 then (if t < 1 then 0x748f82ee else 0x78a5636f) else if t < 3 then 0x84c87814 else 0x8cc70208) else if t < 6 then (if t < 5 then 0x90befffa else 0xa4506ceb) else if t < 7 then 0xbef9a3f7 else 0xc67178f2
-  def key(t) = if t < 8 then row0(t & 7) else if t < 16 then row1(t & 7) else if t < 24 then row2(t & 7) else if t < 32 then row3(t & 7) else if t < 40 then row4(t & 7) else if t < 48 then row5(t & 7) else if t < 56 then row6(t & 7) else row7(t & 7)
-  def start(r) = if r < 2 then (if r < 1 then 0xa54ff53a5be0cd19 else 0x3c6ef3721f83d9ab) else if r < 3 then 0xbb67ae859b05688c else 0x6a09e667510e527f
+  use fips180
   def size = (n + 8 >> 6) + 1
   def octet(i) = if i < n then data[i] else if i == n then 128 else if i < 64 * size - 8 then 0 else (8 * n >> 8 * (64 * size - 1 - i)) & 255
   def entry(i) = octet(4 * i) * 0x1000000 + octet(4 * i + 1) * 0x10000 + octet(4 * i + 2) * 256 + octet(4 * i + 3)
-  def both(a, b, c, d, t1) = plus(plus(t1, most(a, b, c)), big0(a)) * 0x100000000 | plus(d, t1)
-  def first(e, f, g, h, kw) = plus(plus(plus(h, kw), choose(e, f, g)), big1(e))
-  def round(p, q, o, m, kw) = both(up(p), up(q), up(o), up(m), first(low(p), low(q), low(o), low(m), kw))
-  def sums(p, q) = plus(up(p), up(q)) * 0x100000000 | plus(low(p), low(q))
-  def join(a, e) = a * 0x100000000 | e
-  def expand(a, b, c, d) = plus(plus(plus(small1(a), b), small0(c)), d)
   seq part[0] = entry(0), part[k + 1] = entry(k + 1), k < 16 * size - 1
   seq words[0] = part[0], words[k + 1] = if k + 1 & 63 < 16 then part[16 * (k + 1 >> 6) + (k + 1 & 63)] else expand(words[k - 1], words[k - 6], words[k - 14], words[k - 15]), k < 64 * size - 1
   seq rk[0] = key(0), rk[k + 1] = key(k + 1), k < 63
