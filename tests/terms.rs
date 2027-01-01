@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use tenon::contract::Formula;
 use tenon::interp::Rng;
 use tenon::solve::{high_zeros, of_division, of_product, of_small, Solver, Verdict, MEND};
-use tenon::symex::Fact;
+use tenon::symex::{element_at, Fact};
 use tenon::term::*;
 
 /// Build a random 64-bit term over the leaves; `raw` says how to combine.
@@ -79,6 +79,36 @@ fn rewriting_keeps_the_meaning() {
 }
 
 /// Comparisons and conditions on random constants.
+/// A number with zeros put after it is that number with zeros after it, also where a constant is moved out of it.
+#[test]
+fn zeros_after_a_sum() {
+    let mut s = Solver::new().unwrap();
+    for (h, zeros) in [(61, 2), (60, 3), (7, 3), (31, 2), (60, 2)] {
+        for c in [1, 72, 1 << 61, u64::MAX - 6] {
+            let (x, sum) = (var(64), var(64));
+            let t = cat(ext(h, 0, add(x, b64(c))), bv(zeros, 0));
+            assert_eq!(width(t), h + 1 + zeros);
+            let right = conj(eq(ext(h + zeros, zeros, t), ext(h, 0, sum)), eq(ext(zeros - 1, 0, t), bv(zeros, 0)));
+            assert!(matches!(s.sat(&[eq(sum, add(x, b64(c))), not(right)], &[]), Verdict::Proved), "{h} {zeros} {c}");
+        }
+    }
+}
+
+/// The place of an element, spelled as the counter and a distance, also for one before the counter.
+#[test]
+fn an_offset_leads_to_its_element() {
+    let mut s = Solver::new().unwrap();
+    for (k, c) in [(2, 0), (2, 72), (2, 2u64.wrapping_neg()), (3, 5), (3, 7u64.wrapping_neg())] {
+        let i = var(64);
+        let place = add(i, b64(c));
+        let at = element_at(cat(ext(63 - k, 0, place), bv(k, 0)), k);
+        assert_eq!(at, place);
+        // Another offset, which no such number leads to.
+        let off = var(64);
+        assert!(matches!(s.sat(&[ult(off, b64(1 << 56)), not(eq(element_at(off, k), lshr(off, b64(k as u64))))], &[]), Verdict::Proved));
+    }
+}
+
 #[test]
 fn conditions_match_z3() {
     let mut sv = Solver::new().unwrap();

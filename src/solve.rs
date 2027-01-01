@@ -31,6 +31,8 @@ const RESTS: usize = 2;
 const SUMS: usize = 6;
 /// A sequence that ends after so many steps is written out.
 const FEW: u64 = 4;
+/// Claims with more parts than this are taken apart by `swept` first.
+const SWEEP: usize = 50;
 /// For questions that are easy or else of no use.
 const QUICK: u64 = 300_000;
 /// The budget of a first try with few facts.
@@ -688,6 +690,9 @@ impl Solver {
         self.prove_one(same.as_deref().unwrap_or(facts), l0, goal, cands, show)
     }
     fn prove_one(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        if each_place(goal) {
+            return Verdict::Proved;
+        }
         if !l0 && goal.vars.is_empty() && self.worked_out(facts, goal, cands) {
             return Verdict::Proved;
         }
@@ -713,6 +718,13 @@ impl Solver {
             return Verdict::Proved;
         }
         if !l0 && !elements(&[goal.m], &mut HashSet::new()).is_empty() {
+            // The lines before this one may have said all that it needs. Not with few questions left: see `left`.
+            if goal.vars.is_empty() && self.left.is_none() {
+                let said: Vec<Fact> = facts.iter().filter(|f| f.f.vars.is_empty()).cloned().collect();
+                if self.within(SHORT, &said, goal, &[], Use::Few) {
+                    return Verdict::Proved;
+                }
+            }
             let back = self.prove_back(facts, goal, cands);
             if back == Verdict::Proved {
                 return back;
@@ -853,7 +865,7 @@ impl Solver {
             let mut closed = |steps: u64, m: T| {
                 let m = inside.map_or(m, |i| implies(i, m));
                 // What is known about memory can matter, at this place and where the steps read.
-                if inside.is_none() || !reads_memory(m) {
+                if !reads_memory(m) {
                     return self.holds_closed(steps, facts, vec![], m, cands);
                 }
                 // First without what is said about other memory, which can use up the budget.
@@ -861,11 +873,14 @@ impl Solver {
                 let near: Vec<Fact> = facts.iter().filter(|f| !reads_memory(f.f.m) || !ours.is_disjoint(&arrays(f.f.m))).cloned().collect();
                 let tries: [&[Fact]; 2] = [&near, facts];
                 tries.iter().any(|facts| {
-                    self.holds_closed(steps, facts, vec![], m, cands) || self.holds_closed(steps, facts, vec![k], m, cands) || self.holds_there(steps, facts, m, &places(m))
+                    self.holds_closed(steps, facts, vec![], m, cands) || inside.is_some() && self.holds_closed(steps, facts, vec![k], m, cands) || self.holds_there(steps, facts, m, &places(m))
                 })
             };
             as_bool(m) == Some(true) || match any_node(m, |n| matches!(n, N::Mod(..))) {
-                false => closed(QUICK, m),
+                false => {
+                    let pieces = piece_by_piece(m);
+                    !pieces.is_empty() && pieces.iter().all(|m| closed(QUICK, *m)) || closed(QUICK, m)
+                }
                 true => part_by_part(m).is_some_and(|m| closed(SHORT, m)) || {
                     let given = inside.map(|m| Fact::new(Formula::plain(m)));
                     let facts: Vec<Fact> = facts.iter().cloned().chain(given).collect();
@@ -910,9 +925,62 @@ impl Solver {
         }
     }
 
+    /// That two sequences go the same way, `x[i] == y[64 * j + i]` for all `i` in a range: by complete induction, the two
+    /// steps to any place are compared piece by piece. What they are worked out from are any numbers here, of which the
+    /// facts and the claim at the places before may say that they are equal.
+    fn in_step(&mut self, facts: &[Fact], goal: &Formula) -> bool {
+        let [v] = goal.vars[..] else { return false };
+        let t = var(64);
+        parts(goal.at(&[t]).m).into_iter().all(|m| {
+            let elements = |c: &T| matches!(node(*c), N::Eq(a, b) if [a, b].iter().all(|e| matches!(node(*e), N::Seq(..))));
+            let (same, when): (Vec<T>, Vec<T>) = either(m).into_iter().partition(elements);
+            let [same] = same[..] else { return false };
+            let N::Eq(a, b) = node(same) else { return false };
+            let mut facts = facts.to_vec();
+            facts.extend(when.into_iter().map(|c| Fact::new(Formula::plain(not(c)))));
+            let numbers: Vec<T> = facts.iter().filter(|f| f.f.vars.is_empty() && !reads_memory(f.f.m)).map(|f| f.f.m).collect();
+            facts.push(Fact::new(Formula { m: implies(ult(v, t), goal.m), ..goal.clone() }));
+            let Some((in_a, a)) = worked_from(a) else { return false };
+            let Some((in_b, b)) = worked_from(b) else { return false };
+            // Beyond its end a sequence is any numbers.
+            self.holds(&numbers, conj(in_a, in_b)) && self.same_steps(&facts, numbers, a, b, 4)
+        })
+    }
+    /// The two are equal, each with its cases settled by the facts, or else in both cases of the first open one.
+    fn same_steps(&mut self, facts: &[Fact], mut numbers: Vec<T>, a: T, b: T, splits: usize) -> bool {
+        let mut cases = self.cases(&numbers, &[a, b], true);
+        let (a, b) = (subst(a, &mut cases), subst(b, &mut cases));
+        let open = [a, b].into_iter().find_map(|t| if let N::Ite(c, ..) = node(t) { Some(c) } else { None });
+        if let (Some(c), true) = (open, splits > 0) {
+            return [c, not(c)].into_iter().all(|c| {
+                let mut facts = facts.to_vec();
+                facts.push(Fact::new(Formula::plain(c)));
+                numbers.push(c);
+                let ok = self.same_steps(&facts, numbers.clone(), a, b, splits - 1);
+                numbers.pop();
+                ok
+            });
+        }
+        let claim = eq(a, b);
+        let pieces = piece_by_piece(claim);
+        let pieces = if pieces.is_empty() { vec![claim] } else { pieces };
+        pieces.into_iter().all(|m| {
+            if as_bool(m) == Some(true) {
+                return true;
+            }
+            // First without what is said about other elements and other memory, which can use up the budget.
+            let ours = elements_of(m);
+            let near: Vec<Fact> = facts.iter().filter(|f| !reads_memory(f.f.m) || !ours.is_disjoint(&elements_of(f.f.m))).cloned().collect();
+            let tries: [&[Fact]; 2] = [&near, facts];
+            tries.iter().any(|facts| self.holds_there(SHORT, facts, m, &places(m)))
+        })
+    }
     /// A claim about every element of a sequence in a range, by complete induction: it holds at `t` if it holds
     /// at all places before, for any `t`. So a state is followed over a stretch of any length.
     pub fn prove_onwards(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
+        if self.left.is_none() && self.in_step(facts, goal) {
+            return true;
+        }
         let [v] = goal.vars[..] else { return false };
         // The newest place has most of the news, and knowing it by its name makes the question small.
         let newest = bound(goal.m, v, false).map(|end| add(end, b64(u64::MAX)));
@@ -1096,8 +1164,10 @@ impl Solver {
         // `algebra` compares sums as they are written, and has its own way with their lowest bits.
         let tidy: Tidy = if rests { one_form } else { narrow };
         let mut memo = written_out(&given, tidy);
+        let values: Vec<T> = memo.values().copied().collect();
+        let held: HashSet<T> = elements(&values, &mut HashSet::new()).into_iter().collect();
         let known = elements(rest, &mut HashSet::new());
-        let known: HashSet<T> = known.into_iter().map(|t| match node(t) {
+        let mut known: HashSet<T> = known.into_iter().map(|t| match node(t) {
             N::Seq(k, i) => element(k, tidy(i, &mut memo)),
             _ => t,
         }).collect();
@@ -1105,7 +1175,12 @@ impl Solver {
         let Some((goal, rest)) = facts.split_last() else { return none };
         let numbers: Vec<T> = rest.iter().filter(|t| !reads_memory(**t)).copied().collect();
         if !rests && !leads_back(*goal, &known, most) {
-            return none;
+            // What was shown before about the same pass of a loop speaks of its last elements, too. Those that stand for a
+            // variable are the ones that it began with.
+            known.retain(|t| held.contains(t));
+            if !leads_back(*goal, &known, most) {
+                return none;
+            }
         }
         let mut seen = known.clone();
         let now = elements(&[*goal], &mut seen);
@@ -1190,7 +1265,40 @@ impl Solver {
                 None => v,
             };
         }
+        if nodes(goal).len() > SWEEP && as_bool(self.swept(goal)) == Some(true) {
+            return Verdict::Proved;
+        }
         self.sat(&facts, &[])
+    }
+    /// The claim with one term in place of those that are always equal to it. In a long computation that was done in two ways,
+    /// each middle result is then a short question, where the whole would be too much. Which terms may be equal is a guess:
+    /// those that are so for a few inputs. The solver has to prove each.
+    fn swept(&mut self, claim: T) -> T {
+        const INPUTS: u64 = 8;
+        let leaf = |t: T| matches!(node(t), N::Var(..) | N::Sel(..) | N::Seq(..) | N::Elem(..));
+        let order = inner_first(claim, leaf);
+        let leaves: Vec<T> = order.iter().copied().filter(|t| leaf(*t)).collect();
+        let mut inputs: Vec<HashMap<T, T>> = (1..=INPUTS).map(|s| {
+            let values = leaves.iter().enumerate().map(|(i, t)| (*t, bv(width(*t), scattered(i as u64 * INPUTS + s) & mask(width(*t)))));
+            values.collect()
+        }).collect();
+        let mut is: HashMap<T, T> = leaves.iter().map(|t| (*t, *t)).collect();
+        let mut first: HashMap<(u8, Vec<u64>), T> = HashMap::new();
+        for t in order {
+            let now = subst(t, &mut is);
+            if !is_bits(now) || as_const(now).is_some() {
+                continue;
+            }
+            let Some(values) = inputs.iter_mut().map(|i| as_const(subst(t, i))).collect::<Option<Vec<u64>>>() else { continue };
+            let like = *first.entry((width(now), values)).or_insert(now);
+            if like != now {
+                let (a, b) = loosened(now, like);
+                if self.holds(&[], eq(a, b)) || self.holds(&[], eq(now, like)) {
+                    is.insert(t, like);
+                }
+            }
+        }
+        subst(claim, &mut is)
     }
     /// `back_to_known` where `c` holds, and where it does not.
     fn each_case(&mut self, given: &[T], c: T, most: usize, splits: usize) -> Verdict {
@@ -1493,6 +1601,30 @@ fn bound(t: T, v: T, condition: bool) -> Option<T> {
         _ => None,
     }
 }
+/// Whether a claim about a few hundred places at most is true at each of them by arithmetic alone.
+fn each_place(goal: &Formula) -> bool {
+    const MOST: u64 = 256;
+    let [v] = goal.vars[..] else { return false };
+    let end = either(goal.m).into_iter().find_map(|t| match node(t) {
+        N::Not(c) => match node(c) {
+            N::Ult(a, b) if a == v => as_const(b),
+            _ => None,
+        },
+        _ => None,
+    });
+    end.is_some_and(|end| end <= MOST && (0..end).all(|k| as_bool(goal.at(&[bv(64, k)]).m) == Some(true)))
+}
+/// The claims of which one is to hold.
+fn either(t: T) -> Vec<T> {
+    match node(t) {
+        N::Disj(a, b) => [either(a), either(b)].concat(),
+        N::Not(a) => match node(a) {
+            N::Conj(b, c) => [either(not(b)), either(not(c))].concat(),
+            _ => vec![t],
+        },
+        _ => vec![t],
+    }
+}
 /// Claims that together say the same as `t`: `a => b && c` is `a => b` and `a => c`.
 fn parts(t: T) -> Vec<T> {
     match node(t) {
@@ -1527,18 +1659,36 @@ fn reads(t: T) -> Vec<T> {
     }
     out
 }
-/// The places of the elements that a term reads, without those that are written as numbers.
+/// The places of the elements that a term reads. Where a place is a number, its size is not known, so it is tried as
+/// that of a byte and of 4 or 8 bytes. Also the places of its elements of sequences.
 fn places(t: T) -> Vec<T> {
     let mut out = vec![];
     for at in reads(t) {
-        let place = match node(at) {
-            N::Cat(high, none) if as_const(none) == Some(0) => if let N::Ext(_, 0, x) = node(high) { x } else { at },
-            // A later byte of an element.
-            N::Add(_, n) if as_const(n).is_some_and(|n| n < 8) => continue,
-            _ => at,
+        let (base, n) = base_plus(at);
+        let found = match base {
+            None => [0, 2, 3].into_iter().filter(|k| n % (1 << k) == 0).map(|k| b64(n >> k)).collect(),
+            Some(p) => match node(p) {
+                N::Cat(high, none) if as_const(none) == Some(0) => match node(high) {
+                    N::Ext(_, 0, x) if n % (1 << width(none)) == 0 => vec![add(x, b64((n as i64 >> width(none)) as u64))],
+                    // A later byte of an element.
+                    N::Ext(_, 0, _) => vec![],
+                    _ => vec![at],
+                },
+                _ if n != 0 && n < 8 => vec![],
+                _ => vec![at],
+            },
         };
-        if as_const(place).is_none() && !out.contains(&place) {
-            out.push(place);
+        for p in found {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    for e in elements(&[t], &mut HashSet::new()) {
+        if let N::Seq(_, i) = node(e) {
+            if !out.contains(&i) {
+                out.push(i);
+            }
         }
     }
     out
@@ -1984,28 +2134,52 @@ fn leads_back(goal: T, known: &HashSet<T>, most: usize) -> bool {
     }
     false
 }
-/// What to put in place of each variable that one of the facts gives a value. It speaks only of variables
-/// that are older, so this comes to an end.
+/// What to put in place of each variable that one of the facts gives a value. First those whose value speaks only of older
+/// variables, then others, as `rax == s[rbp]` at the head of a loop, unless that would lead back to the variable itself.
 fn written_out(facts: &[T], tidy: Tidy) -> HashMap<T, T> {
-    let older = |v: T, t: T| variables(t, |n| matches!(n, N::Var(..))).iter().all(|x| *x < v);
-    let mut is: Vec<(T, T)> = vec![];
-    for f in facts {
-        if let N::Eq(a, b) = node(*f) {
-            for (v, t) in [(a, b), (b, a)] {
-                if matches!(node(v), N::Var(..)) && !is.iter().any(|x| x.0 == v) && older(v, t) {
-                    is.push((v, t));
-                    break;
+    let inside = |t: T| variables(t, |n| matches!(n, N::Var(..)));
+    let mut is: HashMap<T, T> = HashMap::new();
+    for any in [false, true] {
+        for f in facts {
+            let N::Eq(a, b) = node(*f) else { continue };
+            let fits = |v: T, t: T| matches!(node(v), N::Var(..)) && !is.contains_key(&v) && if any {
+                let (mut todo, mut seen) = (vec![t], HashSet::new());
+                while let Some(t) = todo.pop() {
+                    let new: Vec<T> = inside(t).into_iter().filter(|x| seen.insert(*x)).collect();
+                    todo.extend(new.iter().filter_map(|x| is.get(x)));
                 }
+                !seen.contains(&v)
+            } else {
+                inside(t).iter().all(|x| *x < v)
+            };
+            if let Some((v, t)) = [(a, b), (b, a)].into_iter().find(|(v, t)| fits(*v, *t)) {
+                is.insert(v, t);
             }
         }
     }
-    is.sort();
+    // Each after those that its value speaks of.
     let mut memo = HashMap::new();
-    for (v, t) in is {
-        let t = tidy(t, &mut memo);
-        memo.insert(v, t);
+    let mut todo: Vec<T> = is.keys().copied().collect();
+    todo.sort_by(|a, b| b.cmp(a));
+    while let Some(v) = todo.last().copied() {
+        let mut first: Vec<T> = inside(is[&v]).into_iter().filter(|x| is.contains_key(x) && !memo.contains_key(x)).collect();
+        if first.is_empty() {
+            todo.pop();
+            if !memo.contains_key(&v) {
+                let t = tidy(is[&v], &mut memo);
+                memo.insert(v, t);
+            }
+        } else {
+            first.sort();
+            todo.extend(first);
+        }
     }
     memo
+}
+/// The sequences whose elements are in a term.
+fn elements_of(t: T) -> HashSet<u32> {
+    let of = |e| if let N::Seq(s, _) = node(e) { Some(s) } else { None };
+    elements(&[t], &mut HashSet::new()).into_iter().filter_map(of).collect()
 }
 /// The sequences that a term speaks of, and those that their steps are defined with.
 fn sequences(t: T) -> HashSet<u32> {
@@ -2020,6 +2194,44 @@ fn sequences(t: T) -> HashSet<u32> {
         }
     }
     out
+}
+/// The condition under which the definition says what an element is, and what it then is.
+fn worked_from(e: T) -> Option<(T, T)> {
+    let N::Seq(k, i) = node(e) else { return None };
+    let (own, d) = defined(k)?;
+    let [d] = &d[..] else { return None };
+    Some((ule(i, d.end), ite(eq(i, b64(0)), d.first, step_at(d, add(i, b64(u64::MAX)), own))))
+}
+/// Claims that are enough for these about equal numbers: where the two sides are worked out in the same way, that they are
+/// worked out from the same, each in the cases that need it. None if there is nothing to take apart, or too much.
+pub fn piece_by_piece(m: T) -> Vec<T> {
+    const MOST: usize = 64;
+    fn go(when: T, a: T, b: T, seen: &mut HashSet<(T, T, T)>, out: &mut Vec<T>) {
+        if a == b || out.len() > MOST || !seen.insert((when, a, b)) {
+            return;
+        }
+        let (x, y) = (kids(node(a)), kids(node(b)));
+        match (node(a), node(b)) {
+            (N::Ite(c, a, b), N::Ite(d, p, q)) if c == d => {
+                go(disj(when, not(c)), a, p, seen, out);
+                go(disj(when, c), b, q, seen, out);
+            }
+            _ if !x.is_empty() && x.len() == y.len() && !matches!(node(a), N::Sel(..) | N::Seq(..)) && x.iter().zip(&y).all(|(x, y)| is_bits(*x) && is_bits(*y) && width(*x) == width(*y)) && rebuilt(a, &y) == b => {
+                x.into_iter().zip(y).for_each(|(x, y)| go(when, x, y, seen, out));
+            }
+            _ => out.push(disj(when, eq(a, b))),
+        }
+    }
+    let mut out = vec![];
+    for c in conjuncts(m) {
+        let N::Eq(a, b) = node(c) else { return vec![] };
+        go(bool(false), a, b, &mut HashSet::new(), &mut out);
+    }
+    if out.len() > MOST || out.len() == 1 && out[0] == m { vec![] } else { out }
+}
+/// Is it a number of up to 64 bits?
+fn is_bits(t: T) -> bool {
+    !matches!(node(t), N::Bool(_) | N::Eq(..) | N::Ult(..) | N::Not(_) | N::Conj(..) | N::Disj(..) | N::MulOk(..) | N::SmulOk(..) | N::ArrVar(_) | N::Store(..) | N::Splice(..) | N::Moved(..) | N::Fill(_)) && !is_long(t)
 }
 /// A claim that is enough for this one about equal numbers: where the two sides are worked out in the same way, that they
 /// are worked out from the same. None if it says nothing else.
@@ -2076,6 +2288,44 @@ fn value_at(k: u32, n: u64) -> T {
     });
     let mut own: HashMap<T, T> = own.collect();
     subst(step, &mut own)
+}
+/// A number that looks like chance, the same for the same `n`.
+fn scattered(n: u64) -> u64 {
+    let x = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^ x >> 27
+}
+/// The parts of a term, each after its own parts, and none of those of a leaf.
+fn inner_first(t: T, leaf: impl Fn(T) -> bool) -> Vec<T> {
+    let (mut todo, mut seen, mut out) = (vec![(t, false)], HashSet::new(), vec![]);
+    while let Some((t, done)) = todo.pop() {
+        if done {
+            out.push(t);
+        } else if seen.insert(t) {
+            todo.push((t, true));
+            if !leaf(t) {
+                todo.extend(kids(node(t)).into_iter().rev().map(|k| (k, false)));
+            }
+        }
+    }
+    out
+}
+/// The two with a new variable for each largest part that both have. If these are equal, so are the two.
+fn loosened(a: T, b: T) -> (T, T) {
+    let both: HashSet<T> = nodes(a).intersection(&nodes(b)).copied().collect();
+    let (mut todo, mut seen, mut new) = (vec![a, b], HashSet::new(), HashMap::new());
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            let n = node(t);
+            // That the upper bits are 0 can matter.
+            if both.contains(&t) && is_bits(t) && !matches!(n, N::Zx(..) | N::Cat(..) | N::Bv(..)) {
+                new.insert(t, var(width(t)));
+            } else {
+                todo.extend(kids(n));
+            }
+        }
+    }
+    (subst(a, &mut new), subst(b, &mut new))
 }
 /// This term and all its parts.
 fn nodes(t: T) -> HashSet<T> {

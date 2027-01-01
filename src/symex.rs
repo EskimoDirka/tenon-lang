@@ -38,6 +38,19 @@ fn near(k: usize, p: T, elem: u8, from: T) -> Val {
 fn at_element(off: T, bytes: T, elem: u8) -> T {
     conj(eq(and(off, b64(elem as u64 - 1)), b64(0)), ult(off, bytes))
 }
+/// The number of the element of 2^k bytes at this offset, as `i + 14` if the offset is written `4 * i + 56`.
+/// Only for places to look at: the two differ where `4 * i` passes 2^64.
+pub fn element_at(off: T, k: u8) -> T {
+    if let (Some(b), c) = base_plus(off) {
+        if let N::Cat(high, none) = node(b) {
+            match node(high) {
+                N::Ext(_, 0, i) if width(i) == 64 && width(none) == k && as_const(none) == Some(0) => return add(i, b64((c as i64 >> k) as u64)),
+                _ => {}
+            }
+        }
+    }
+    shr(off, k)
+}
 /// The inverse of `near`, for a pointer that is null or passes `at_element`.
 fn element(null: T, off: T, elem: u8) -> T {
     ite(null, b64(u64::MAX), shr(off, elem.trailing_zeros() as u8))
@@ -326,7 +339,7 @@ impl Exec<'_> {
         self.touch(st, r, &meets, line);
         let lg = elem.trailing_zeros() as u8;
         for k in 0..m.size {
-            let c = shr(add(off, b64(k as u64)), lg);
+            let c = element_at(add(off, b64(k as u64)), lg);
             if !st.cands.contains(&c) {
                 st.cands.push(c);
             }
