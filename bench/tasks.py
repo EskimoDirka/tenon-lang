@@ -1201,5 +1201,66 @@ for size, how, uses in ((16, ANY_CPU, ["movdqu"]), (32, AVX2, ["vmovdqu"])):
         uses=uses,
     )
 
+
+
+def words32(b):
+    return [int.from_bytes(b[i : i + 4], "little") for i in range(0, len(b), 4)]
+
+
+def bytes32(w):
+    return b"".join((x % 2**32).to_bytes(4, "little") for x in w)
+
+
+def mixed(c):
+    k, out = words32(c["k"]), []
+    for i, x in enumerate(words32(c["d"])):
+        x ^= k[i % 8]
+        out.append((x << 13 | x >> 19) % 2**32 + k[i % 8])
+    return None, {"d": bytes32(out)}
+
+
+WORDS = "Work with the 32-byte ymm registers (`helper help avx2`), not one number at a time. The code only has to run on CPUs with AVX2."
+task(
+    id="mix_words",
+    group="words",
+    text="Replace each of the n numbers of d: xor it with a number of k, rotate the result left by 13 bits, and add the same number of k, "
+    "all with 32 bits. Number i of d goes with number i % 8 of k. n is a multiple of 8 and may be 0. " + WORDS,
+    params=[region("d", "n", 4, mut=True), num("n"), region("k", 8, 4)],
+    ret=None,
+    model=mixed,
+    gen=lambda r: (lambda n: {"d": r.randbytes(4 * n), "n": n, "k": r.randbytes(32)})(8 * r.randrange(9)),
+    edges=[{"d": x * n, "n": n, "k": y * 8} for n in (0, 8, 16, 24) for x in (b"\xff" * 4, b"\x01\x00\x00\x80") for y in (b"\0" * 4, b"\xff" * 4)],
+    examples=[{"d": bytes32(range(8)), "n": 8, "k": bytes32([1] * 8)}, {"d": b"", "n": 0, "k": bytes32(range(8))}],
+    needs=["n % 8 == 0"],
+    uses=["vmovdqu"],
+)
+task(
+    id="reverse_words",
+    group="words",
+    text="Turn the order of the 16 numbers of d round: the last one comes first. " + WORDS,
+    params=[region("d", 16, 4, mut=True)],
+    ret=None,
+    model=lambda c: (None, {"d": bytes32(words32(c["d"])[::-1])}),
+    gen=lambda r: {"d": r.randbytes(64)},
+    edges=[{"d": bytes(range(64))}],
+    examples=[{"d": bytes32(range(16))}],
+    uses=["vmovdqu"],
+)
+task(
+    id="look_up",
+    group="words",
+    text="Replace each of the n bytes of d by a byte of table: the one whose index is the lower four bits of the byte of d. The caller "
+    "guarantees that the two halves of table are the same. n is a multiple of 32 and may be 0. " + WORDS.replace("number", "byte"),
+    params=[region("d", "n", mut=True), num("n"), region("table", 32)],
+    ret=None,
+    model=lambda c: (None, {"d": bytes(c["table"][x & 15] for x in c["d"])}),
+    gen=lambda r: (lambda n: {"d": r.randbytes(n), "n": n, "table": r.randbytes(16) * 2})(32 * r.randrange(8)),
+    edges=[{"d": bytes(range(256))[-n:] if n else b"", "n": n, "table": bytes(range(200, 216)) * 2} for n in (0, 32, 64, 256)],
+    examples=[{"d": bytes(range(32)), "n": 32, "table": b"0123456789abcdef" * 2}, {"d": b"", "n": 0, "table": b"0123456789abcdef" * 2}],
+    needs=["n % 32 == 0", "forall i in 0..16: table[i] == table[i + 16]"],
+    uses=["vmovdqu"],
+)
+
 WIDTH16 = ["all_same_16", "find_either_16", "swap_16"]
 WIDTH32 = ["all_same_32", "find_either_32", "swap_32"]
+WORD_TASKS = ["mix_words", "reverse_words", "look_up"]

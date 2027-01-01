@@ -1,0 +1,37 @@
+block mix_words
+  in rdi = d: &mut [u32; n]
+  in rsi = n: u64
+  in rdx = k: &[u32; 8]
+  clobber rax, xmm0, xmm1, xmm2, flags
+  stack 0
+  cpu avx2
+  def low(w) = w & 0xffffffff
+  def turn(w) = low(low(w) * 0x100000001 >> 19)
+  def mixed(w, m) = low(low(m) + turn(low(w) ^ low(m)))
+  need n % 8 == 0
+  give forall i in 0..n: d[i] == mixed(old d[i], k[i & 7])
+{
+  xor eax, eax
+  test rsi, rsi
+  je @none
+  vmovdqu ymm2, ymmword [rdx]
+loop @next
+  inv rax < rsi
+  inv rax & 7 == 0
+  inv forall i in 0..rax: d[i] == mixed(old d[i], k[i & 7])
+  inv forall i in rax..n: d[i] == old d[i]
+  dec rsi - rax
+  vmovdqu ymm0, ymmword [rdi + rax*4]
+  vpxor ymm0, ymm0, ymm2
+  vpslld ymm1, ymm0, 13
+  vpsrld ymm0, ymm0, 19
+  vpor ymm0, ymm0, ymm1
+  vpaddd ymm0, ymm0, ymm2
+  vmovdqu ymmword [rdi + rax*4], ymm0
+  add rax, 8
+  cmp rax, rsi
+  jb @next
+@none:
+  vzeroupper
+  ret
+}

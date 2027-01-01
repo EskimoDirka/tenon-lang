@@ -202,9 +202,10 @@ impl Walk<'_> {
                 }
                 return;
             }
-            Vector::Movq(d, s) | Vector::Pmovmskb(d, s) | Vector::Vpbroadcastb(d, s) | Vector::Vpmovmskb(d, s) => (d, t.regs[s as usize]),
+            Vector::Movq(d, s) | Vector::Pmovmskb(d, s) | Vector::Vpbroadcastb(d, s) | Vector::Vpmovmskb(d, s) | Vector::Vwords(_, d, s, _) => (d, t.regs[s as usize]),
             Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) => (d, t.regs[d as usize] || t.regs[s as usize]),
-            Vector::Vlanes(_, d, a, b) => (d, t.regs[a as usize] || t.regs[b as usize]),
+            Vector::Vlanes(_, d, ..) if v.zeroing() => (d, false),
+            Vector::Vlanes(_, d, a, b) | Vector::Vhalves(d, a, b, _) => (d, t.regs[a as usize] || t.regs[b as usize]),
             // The lower halves stay as they are. A `ret` comes only after this, so no upper half keeps a secret.
             Vector::Vzeroupper => return,
         };

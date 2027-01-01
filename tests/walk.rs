@@ -36,7 +36,7 @@ fn unknown(t: T, r: u8, e: &Entry, at: &State) -> bool {
             Val::Int(x) | Val::Ptr(_, x) => vec![*x],
             Val::Near(_, null, x) => vec![*null, *x],
             Val::Vec(b) => b.to_vec(),
-            Val::Wide(b) => b.to_vec(),
+            Val::Wide(b) => b.bytes.to_vec(),
         })
         .chain(flags.into_iter().flatten())
         .chain(at.facts.iter().map(|f| f.f.m))
@@ -71,7 +71,10 @@ fn agree(e: &Entry, at: &State, real: &Real, i: &Input, long: bool) -> Option<Ve
             (V::Int(0), Val::Near(_, null, _)) => must.push(null),
             (V::Wide(a, b), Val::Wide(t)) => {
                 let bytes = [a.to_le_bytes(), b.to_le_bytes()].concat();
-                must.extend(t.iter().zip(bytes).map(|(t, b)| eq(*t, bv(8, b as u64))));
+                must.extend(t.bytes.iter().zip(&bytes).map(|(t, b)| eq(*t, bv(8, *b as u64))));
+                // The numbers beside the bytes must say the same.
+                let numbers = bytes.chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as u64);
+                must.extend(t.numbers().into_iter().flatten().zip(numbers).map(|(t, n)| eq(t, bv(32, n))));
             }
             // A loop or a call has made the register junk for the walk, but this run did not get that far.
             (V::Ptr(..), Val::Int(t)) if unknown(t, *r, e, at) => {}

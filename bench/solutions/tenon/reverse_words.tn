@@ -1,0 +1,18 @@
+block reverse_words
+  in rdi = d: &mut [u32; 16]
+  clobber xmm0, xmm1
+  stack 0
+  cpu avx2
+  give forall i in 0..16: d[i] == old d[15 - i]
+{
+  vmovdqu ymm0, ymmword [rdi]
+  vmovdqu ymm1, ymmword [rdi + 32]
+  vpshufd ymm0, ymm0, 0x1b
+  vpshufd ymm1, ymm1, 0x1b
+  vperm2i128 ymm0, ymm0, ymm0, 0x01
+  vperm2i128 ymm1, ymm1, ymm1, 0x01
+  vmovdqu ymmword [rdi], ymm1
+  vmovdqu ymmword [rdi + 32], ymm0
+  vzeroupper
+  ret
+}

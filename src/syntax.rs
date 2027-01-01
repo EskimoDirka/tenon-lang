@@ -160,7 +160,7 @@ impl Vector {
         use Vector::*;
         match self {
             Load(_, m) | Store(m, _) | Vload(_, m) | Vstore(m, _) => Some(m),
-            Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) | Vpbroadcastb(..) | Vlanes(..) | Vpmovmskb(..) | Vzeroupper => None,
+            Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) | Vpbroadcastb(..) | Vlanes(..) | Vwords(..) | Vhalves(..) | Vpmovmskb(..) | Vzeroupper => None,
         }
     }
     /// Does it write or read more than the lower half of a vector register?
@@ -168,7 +168,7 @@ impl Vector {
         use Vector::*;
         match self {
             Load(..) | Store(..) | Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) => false,
-            Vload(..) | Vstore(..) | Vpbroadcastb(..) | Vlanes(..) | Vpmovmskb(..) | Vzeroupper => true,
+            Vload(..) | Vstore(..) | Vpbroadcastb(..) | Vlanes(..) | Vwords(..) | Vhalves(..) | Vpmovmskb(..) | Vzeroupper => true,
         }
     }
 }
@@ -179,15 +179,41 @@ impl Ins {
     }
 }
 
-/// What `vpcmpeqb`, `vpor` and `vpand` do with the bytes in the same place.
+/// What the instructions with three ymm registers do: most work on the bytes in the same place,
+/// `vpaddd` on 32-bit numbers, and `vpshufb` takes the places from its last operand.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Lanes {
     Eq,
     Or,
     And,
+    Xor,
+    Add,
+    Bytes,
 }
-const LANES: [(&str, Lanes); 3] = [("vpcmpeqb", Lanes::Eq), ("vpor", Lanes::Or), ("vpand", Lanes::And)];
+const LANES: [(&str, Lanes); 6] = [
+    ("vpcmpeqb", Lanes::Eq),
+    ("vpor", Lanes::Or),
+    ("vpand", Lanes::And),
+    ("vpxor", Lanes::Xor),
+    ("vpaddd", Lanes::Add),
+    ("vpshufb", Lanes::Bytes),
+];
 
+/// What the instructions with two ymm registers and a number do with the 32-bit numbers.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Words {
+    Shl,
+    Shr,
+    Shuffle,
+}
+const WORDS: [(&str, Words); 3] = [("vpslld", Words::Shl), ("vpsrld", Words::Shr), ("vpshufd", Words::Shuffle)];
+
+impl Vector {
+    /// A register xor itself is 0, whatever it held.
+    pub fn zeroing(&self) -> bool {
+        matches!(self, Vector::Vlanes(Lanes::Xor, _, a, b) if a == b)
+    }
+}
 /// Instructions on vector registers, the destination first. Every kind of register goes by number:
 /// `ymm3` has the number of `xmm3`, which is its lower half.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -210,6 +236,9 @@ pub enum Vector {
     /// From the lowest byte of an xmm register.
     Vpbroadcastb(u8, u8),
     Vlanes(Lanes, u8, u8, u8),
+    Vwords(Words, u8, u8, u8),
+    /// `vperm2i128`: each half of the result is one of the four halves of the two registers.
+    Vhalves(u8, u8, u8, u8),
     /// To a 32-bit register.
     Vpmovmskb(u8, u8),
     Vzeroupper,
@@ -825,7 +854,10 @@ impl Line {
             "pmovmskb" => "a 32-bit register, then an xmm register",
             "vmovdqu" => "a ymm register and `ymmword [...]`, in either order",
             "vpbroadcastb" => "a ymm register, then an xmm register",
-            "vpcmpeqb" | "vpor" | "vpand" => "three ymm registers, the result first",
+            "vpcmpeqb" | "vpor" | "vpand" | "vpxor" | "vpaddd" | "vpshufb" => "three ymm registers, the result first",
+            "vpslld" | "vpsrld" => "two ymm registers, the result first, then a number from 1 to 31",
+            "vpshufd" => "two ymm registers, the result first, then a number from 0 to 255",
+            "vperm2i128" => "three ymm registers, the result first, then `0x` and two digits from 0 to 3",
             "vpmovmskb" => "a 32-bit register, then a ymm register",
             "vzeroupper" => return Ok(Some(Vector::Vzeroupper)),
             _ => return Ok(None),
@@ -840,6 +872,19 @@ impl Line {
             }
             let (Ok((d, YMM)), Ok((x, YMM)), Ok((y, YMM))) = (a, b, self.reg_or_vector_word()?) else { return bad };
             return Ok(Some(Vector::Vlanes(*op, d, x, y)));
+        }
+        if let Some((_, op)) = WORDS.iter().find(|l| l.0 == m) {
+            let (Ok((d, YMM)), Ok((x, YMM)), true) = (a, b, self.eat(",")) else { return bad };
+            let n = self.num("a number")?;
+            let fits = if *op == Words::Shuffle { n < 256 } else { 0 < n && n < 32 };
+            return if fits { Ok(Some(Vector::Vwords(*op, d, x, n as u8))) } else { bad };
+        }
+        if m == "vperm2i128" {
+            let (Ok((d, YMM)), Ok((x, YMM)), true) = (a, b, self.eat(",")) else { return bad };
+            let (Ok((y, YMM)), true) = (self.reg_or_vector_word()?, self.eat(",")) else { return bad };
+            // The other bits would clear a half or mean nothing.
+            let n = self.num("a number")?;
+            return if n & !0x33 == 0 { Ok(Some(Vector::Vhalves(d, x, y, n as u8))) } else { bad };
         }
         Ok(Some(match (m, a, b) {
             ("movdqu", Ok((x, 128)), Err(m)) if m.size == 16 => Vector::Load(x, m),
@@ -1452,6 +1497,12 @@ fn print_vector(v: &Vector) -> String {
             let m = LANES.iter().find(|l| l.1 == *op).unwrap().0;
             format!("{m} {}, {}, {}", y(d), y(a), y(b))
         }
+        Vector::Vwords(op, d, a, n) => {
+            let m = WORDS.iter().find(|l| l.1 == *op).unwrap().0;
+            let n = if *op == Words::Shuffle { format!("0x{n:02x}") } else { n.to_string() };
+            format!("{m} {}, {}, {n}", y(d), y(a))
+        }
+        Vector::Vhalves(d, a, b, n) => format!("vperm2i128 {}, {}, {}, 0x{n:02x}", y(d), y(a), y(b)),
         Vector::Vpmovmskb(d, s) => format!("vpmovmskb {}, {}", reg_name((*d, 32)), y(s)),
         Vector::Vzeroupper => "vzeroupper".into(),
     }

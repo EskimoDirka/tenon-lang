@@ -3,7 +3,7 @@
 //! TRUSTED. The checker applies it to symbolic terms and the interpreter
 //! applies it to constants, so tests/hardware.rs exercises this same code
 //! against the CPU.
-use crate::syntax::Lanes;
+use crate::syntax::{Lanes, Words};
 use crate::term::*;
 
 pub const REGS: [&str; 16] = [
@@ -320,28 +320,107 @@ pub fn pmovmskb(a: Bytes) -> T {
 }
 
 /// The bytes of a ymm register, the lowest first. The first 16 are the xmm register.
-pub type Wide = [T; 32];
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Wide {
+    pub bytes: [T; 32],
+    /// The 32-bit number that these four bytes are, where an instruction made them as one. Only the
+    /// spelling of terms depends on it: shifts and sums of numbers stay in one piece for the solvers.
+    words: [Option<T>; 8],
+}
+impl From<[T; 32]> for Wide {
+    fn from(bytes: [T; 32]) -> Wide {
+        Wide { bytes, words: [None; 8] }
+    }
+}
+impl Wide {
+    /// The eight 32-bit numbers, if each was made as one.
+    pub fn numbers(&self) -> Option<[T; 8]> {
+        self.words.iter().all(Option::is_some).then(|| self.words.map(Option::unwrap))
+    }
+    fn of_words(f: impl Fn(usize) -> T) -> Wide {
+        let w: [T; 8] = std::array::from_fn(f);
+        let byte = |k: usize| ext(8 * (k % 4) as u8 + 7, 8 * (k % 4) as u8, w[k / 4]);
+        Wide { bytes: std::array::from_fn(byte), words: w.map(Some) }
+    }
+    /// The 32-bit number `k`, lowest byte first.
+    fn word(&self, k: usize) -> T {
+        let joined = |k: usize| {
+            let b = &self.bytes[4 * k..][..4];
+            // Neighbours of one term first, so that a rotation by whole bytes reads as one.
+            let mut runs = vec![b[3]];
+            for &x in b[..3].iter().rev() {
+                let both = cat(*runs.last().unwrap(), x);
+                match node(both) {
+                    N::Cat(..) => runs.push(x),
+                    _ => *runs.last_mut().unwrap() = both,
+                }
+            }
+            runs.into_iter().rev().reduce(|low, x| cat(x, low)).unwrap()
+        };
+        self.words[k].unwrap_or_else(|| joined(k))
+    }
+}
 
 /// `vpbroadcastb`: the lowest byte, 32 times.
 pub fn vpbroadcastb(a: Bytes) -> Wide {
-    [a[0]; 32]
+    [a[0]; 32].into()
 }
-/// `vpcmpeqb`, `vpor` or `vpand`, byte by byte.
+/// `vpshufb`: byte `k` of `b` picks a byte from the same half of `a` with its low four bits, or 0 with its top bit.
+fn picked(a: &Wide, b: T, k: usize) -> T {
+    let mut from: Vec<T> = a.bytes[k & 16..][..16].to_vec();
+    for i in 0..4 {
+        let set = eq(ext(i, i, b), bv(1, 1));
+        from = from.chunks(2).map(|c| ite(set, c[1], c[0])).collect();
+    }
+    ite(eq(ext(7, 7, b), bv(1, 1)), bv(8, 0), from[0])
+}
+/// The instructions with three registers.
 pub fn vlanes(op: Lanes, a: Wide, b: Wide) -> Wide {
-    std::array::from_fn(|k| match op {
-        Lanes::Eq => ite(eq(a[k], b[k]), bv(8, 255), bv(8, 0)),
-        Lanes::Or => or(a[k], b[k]),
-        Lanes::And => and(a[k], b[k]),
+    let all = |f: fn(T, T) -> T| {
+        let mut w = Wide::from(std::array::from_fn(|k| f(a.bytes[k], b.bytes[k])));
+        for k in 0..8 {
+            if let (Some(x), Some(y)) = (a.words[k], b.words[k]) {
+                let x = Wide::of_words(|_| f(x, y));
+                w.words[k] = x.words[k];
+                w.bytes[4 * k..][..4].copy_from_slice(&x.bytes[..4]);
+            }
+        }
+        w
+    };
+    match op {
+        Lanes::Eq => Wide::from(std::array::from_fn(|k| ite(eq(a.bytes[k], b.bytes[k]), bv(8, 255), bv(8, 0)))),
+        Lanes::Or => all(or),
+        Lanes::And => all(and),
+        Lanes::Xor => Wide::of_words(|k| xor(a.word(k), b.word(k))),
+        Lanes::Add => Wide::of_words(|k| add(a.word(k), b.word(k))),
+        Lanes::Bytes => Wide::from(std::array::from_fn(|k| picked(&a, b.bytes[k], k))),
+    }
+}
+/// `vpslld`, `vpsrld` by 1 to 31 and `vpshufd`, whose number has two bits for each place in a half.
+pub fn vwords(op: Words, a: Wide, n: u8) -> Wide {
+    Wide::of_words(|k| match op {
+        Words::Shl => cat(ext(31 - n, 0, a.word(k)), bv(n, 0)),
+        Words::Shr => zx(32, ext(31, n, a.word(k))),
+        Words::Shuffle => a.word(k & 4 | (n >> (2 * (k & 3)) & 3) as usize),
     })
+}
+/// `vperm2i128`: the two digits of `n` pick the lower and the upper half from: `a` lower, `a` upper, `b` lower, `b` upper.
+pub fn vhalves(a: Wide, b: Wide, n: u8) -> Wide {
+    let from = |k: usize| (n >> (k * 4) & 3) as usize;
+    let of = |k: usize| if from(k) < 2 { &a } else { &b };
+    Wide {
+        bytes: std::array::from_fn(|k| of(k / 16).bytes[from(k / 16) % 2 * 16 + k % 16]),
+        words: std::array::from_fn(|k| of(k / 4).words[from(k / 4) % 2 * 4 + k % 4]),
+    }
 }
 /// `vpmovmskb`: bit `k` is the top bit of byte `k`.
 pub fn vpmovmskb(a: Wide) -> T {
-    let top = |k: usize| ext(7, 7, a[k]);
+    let top = |k: usize| ext(7, 7, a.bytes[k]);
     (1..32).fold(top(0), |low, k| cat(top(k), low))
 }
 /// `vzeroupper` for one register: the upper half becomes 0, which nothing reads after it.
 pub fn lower(a: Wide) -> Bytes {
-    std::array::from_fn(|k| a[k])
+    std::array::from_fn(|k| a.bytes[k])
 }
 
 /// New 64-bit register value after writing `v` to its low bits.
