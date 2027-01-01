@@ -1,0 +1,78 @@
+defs calendar
+  def leap(year) = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+  def short(month) = month == 4 || month == 6 || month == 9 || month == 11
+  def days(year, month) = if month == 2 then (if leap(year) then 29 else 28) else if short(month) then 30 else 31
+
+block days_left
+  in rdi = y: u64
+  in rsi = m: u64
+  in rdx = d: u64
+  out rax = r: u64
+  clobber rcx, rdx, r8, flags
+  stack 8
+  use calendar
+  give m >= 1 && m <= 12 && d >= 1 && d <= days(y, m) => r == days(y, m) - d
+  give !(m >= 1 && m <= 12 && d >= 1 && d <= days(y, m)) => r == MAX
+{
+  mov r8, rdx
+  test r8, r8
+  je @bad
+  test rsi, rsi
+  je @bad
+  cmp rsi, 12
+  ja @bad
+  cmp rsi, 2
+  je @february
+  mov eax, 30
+  cmp rsi, 4
+  je @have
+  cmp rsi, 6
+  je @have
+  cmp rsi, 9
+  je @have
+  cmp rsi, 11
+  je @have
+  mov eax, 31
+  jmp @have
+@february:
+  call is_leap
+  add rax, 28
+@have:
+  cmp r8, rax
+  ja @bad
+  sub rax, r8
+  ret
+@bad:
+  mov rax, -1
+  ret
+}
+
+block is_leap
+  in rdi = y: u64
+  out rax = r: u64
+  clobber rcx, rdx, flags
+  stack 0
+  use calendar
+  give r == (if leap(y) then 1 else 0)
+{
+  test rdi, 3
+  jne @no
+  mov rax, rdi
+  xor edx, edx
+  mov ecx, 400
+  div rcx
+  test rdx, rdx
+  je @yes
+  mov rax, rdi
+  xor edx, edx
+  mov ecx, 100
+  div rcx
+  test rdx, rdx
+  je @no
+@yes:
+  mov eax, 1
+  ret
+@no:
+  mov eax, 0
+  ret
+}

@@ -1,0 +1,28 @@
+block hex_value
+  in dil = c: u8
+  out eax = r: u32
+  clobber rcx, flags
+  stack 0
+  def digit(x) = x >= 48 && x <= 57
+  def small(x) = x >= 97 && x <= 102
+  def large(x) = x >= 65 && x <= 70
+  def value(x) = if digit(x) then x - 48 else if small(x) then x - 87 else if large(x) then x - 55 else 255
+  give r == value(c)
+{
+  movzx eax, dil
+  mov ecx, 255
+  sub eax, 48
+  cmp eax, 10
+  jb @done
+  movzx eax, dil
+  or eax, 32
+  sub eax, 97
+  cmp eax, 6
+  jae @none
+  add eax, 10
+  jmp @done
+@none:
+  mov eax, ecx
+@done:
+  ret
+}

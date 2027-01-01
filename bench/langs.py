@@ -126,12 +126,26 @@ class Tenon(Lang):
     def start(self, task):
         a, b = self.interface(task)
         lib = [t.split("\n{")[0] + "\n{ .. }\n" for t in self.library(task)]
+        if task.shared:
+            lib = [s.rstrip("\n") + "\n" for s in self.sets(task)] + lib
+            return "\n".join(a) + "\n\nThe file has these lines already. Use them if they help, but leave them out of what you submit:\n\n" + "\n".join(lib)
         more = "\nThese blocks stand behind yours in the file. Call them, but leave them out of what you submit:\n\n" + "\n".join(lib) if lib else ""
         return "\n".join(a + (["  (your clobber and stack lines)"] + b if b else [])) + "\n" + more
+
+    def shared(self, task):
+        """The file of blocks with equal `def` lines, in the form that this version has for it."""
+        return (HERE / "shared" / ("" if "`defs " in self.reference() else "plain") / task.shared).read_text()
+
+    def sets(self, task):
+        """What stands above the agent's blocks: [the text] or []."""
+        text = self.shared(task) if task.shared else ""
+        return [text[: text.index("\nblock ")]] if text.startswith("defs ") else []
 
     def library(self, task):
         """The text of the blocks that the task offers."""
         texts = [(re.search(rf"^block {n}\n.*?^\}}\n", (ROOT / f).read_text(), re.S | re.M)[0]) for f, names in task.lib.items() for n in names]
+        if task.shared:
+            texts += re.findall(r"^block \w+\n.*?^\}\n", self.shared(task), re.S | re.M)
         return texts
 
     def reference(self):
@@ -144,7 +158,7 @@ class Tenon(Lang):
         code, spec = sh([sys.executable, ROOT / "tools/agent-reference.py"], ROOT)
         assert code == 0, spec
         # The names that `tenon help` knows too, in versions that have the section.
-        names = {"vectors": "14", "pointers": "15"} | ({"avx2": "16"} if "\n## 16. " in spec else {})
+        names = {"vectors": "14", "pointers": "15"} | ({"avx2": "16"} if "\n## 16. " in spec else {}) | ({"sha": "17"} if "\n## 17. " in spec else {})
         topic = names.get(topic, topic)
         if section := re.search(rf"^## {re.escape(topic)}\. .*?(?=^## |\Z)", spec, re.S | re.M):
             return section[0].strip()
@@ -154,7 +168,13 @@ class Tenon(Lang):
         return "no such topic. Give an error code such as E-INV, or a section number: " + "; ".join(re.findall("^## (.*)", spec, re.M))
 
     def check(self, task, d):
+        sets = self.sets(task)
+        if sets:
+            # `fmt` has to know the set; then it goes again.
+            (d / self.file).write_text("\n".join(sets + [(d / self.file).read_text()]))
         sh([TENON, "fmt", self.file], d)
+        if sets:
+            (d / self.file).write_text((d / self.file).read_text().removeprefix(sets[0] + "\n"))
         text = (d / self.file).read_text()
         block = re.search(rf"^block {task.id}\n(.*?)^\{{", text, re.S | re.M)
         if not block:
@@ -178,10 +198,16 @@ class Tenon(Lang):
         for name in task.uses:
             if not re.search(rf"^  {name} ", body, re.M):
                 return False, f"`{task.id}` must use `{name}`"
-        if lib:
-            (d / self.file).write_text(text.rstrip("\n") + "\n\n" + "\n".join(lib))
+        sets = self.sets(task)
+        if lib or sets:
+            (d / self.file).write_text("\n".join(sets + [text.rstrip("\n") + "\n"] + lib))
         code, out = sh([TENON, "check", self.file], d)
-        return code == 0, out
+        return code == 0, self.own_lines(task, out)
+
+    def own_lines(self, task, out):
+        """Line numbers as the agent counts them, without the set above."""
+        above = sum(s.count("\n") + 1 for s in self.sets(task))
+        return re.sub(r'("line":|\bline )(\d+)', lambda m: m[1] + str(int(m[2]) - above if int(m[2]) > above else m[2]), out) if above else out
 
     def build(self, task, d):
         blocks, at = {}, {task.id: 0}
@@ -209,7 +235,10 @@ class Tenon(Lang):
     def helper(self, task, d, args):
         if args[0] == "help":
             return 0, self.help(*args[1:2]) if args[1:] else self.reference()
-        return sh([TENON, args[0], self.file, *args[1:]], d)
+        if args[0] == "known" and args[1:] and args[1].isdigit():
+            args = [args[0], str(int(args[1]) + sum(s.count("\n") + 1 for s in self.sets(task))), *args[2:]]
+        code, out = sh([TENON, args[0], self.file, *args[1:]], d)
+        return code, self.own_lines(task, out)
 
 
 class TenonForm(Tenon):

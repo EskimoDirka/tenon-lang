@@ -1631,3 +1631,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Tests:** `tests/sets.rs`, 10 tests, among them 19 wrong files, all commands that change a file, and an approval after the set has changed. 21 planted bugs in `evidence/sets/sabotage.py`.
 - It is merged only after an agent test: it adds a sentence to the short reference, which every agent reads.
 - **With it:** the reviewer of D158 planted two mistakes in the checker that no test noticed. Both have a test now, in `tests/steps.rs` and in `src/solve.rs`, and a planted bug in `evidence/sha256/sabotage.py`.
+
+## D160. The agent test for the SHA instructions and for shared definitions (the rules were written before its runs)
+
+- **The rule** (D60): a feature that every agent reads about, or that is there for speed, stays only if tests show that everyday Tenon does not get harder for agents to write. Ron set 3.5 million tokens for both features together on 2027-01-01. Each is judged alone: one can pass and the other fail.
+- Three versions: **old** is main at f5bc07b; **sha** is old with D158; **defs** is old with D159. Models: `claude-opus-5-6` and `claude-haiku-5-5`. Every run is a fresh agent with one task, as in D152.
+- **SHA, everyday code:** passes if the prompts of all older tasks and `tenon help vectors`, `avx2`, `pointers`, 6 and 7 are the same byte for byte as in the old version, and if both answer every program that we have with the same report. Then there is nothing that an agent could notice, and no runs are needed.
+- **SHA, new instructions:** `sha_rounds`, `sha_words` and `big_endian`, twice each, both models, version sha: 12 runs. **Passes if** no accepted run is wrong and at least 9 of the 12 are right.
+- **Definitions, everyday code:** the short reference has one more sentence, and two others are shorter. `parse_hhmm`, `hex_decode` and `insert_sorted`, which need no second block, versions old and defs, twice each, both models: 24 runs. **Passes if** no accepted run is wrong, defs has at most one failed run more than old, and for neither model it costs more than 10 % more tokens on average.
+- **Definitions in use:** `mix_list`, `hex_end` and `days_left`. The file already has a block that speaks of the same things; in the old version its header holds the `def` lines, in the new one a set does. Versions old and defs, twice each, both models: 24 runs. **Passes if** no accepted run is wrong and defs has at most one failed run more than old. Tokens, attempts and how many agents write `use` are reported.
+- The runs stop before 3.5 million tokens, and then what is missing is written here. Order: the first run of everything, then the second. A run is repeated only if the session broke it.

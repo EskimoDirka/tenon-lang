@@ -1,0 +1,18 @@
+block mix_one
+  in edi = v: u32
+  in esi = k: u32
+  out eax = r: u32
+  clobber flags
+  stack 0
+  def low(c) = c & 0xffffffff
+  def plus(a, c) = low(low(a) + low(c))
+  def turn(c) = low(low(c) * 0x100000001 >> 25)
+  def mix(a, b) = plus(turn(a ^ b), b)
+  give r == mix(v, k)
+{
+  mov eax, edi
+  xor eax, esi
+  rol eax, 7
+  add eax, esi
+  ret
+}
