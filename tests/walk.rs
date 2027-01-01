@@ -6,7 +6,7 @@
 //! anything about the runs.
 mod common;
 use common::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tenon::calls::flow_of;
 use tenon::check::in_parallel;
 use tenon::flow::Flow;
@@ -21,7 +21,7 @@ use tenon::term::*;
 /// What the run knows to be true before an instruction.
 struct Real {
     /// Registers that the run has written or got as input. The others hold anything.
-    regs: HashMap<u8, V>,
+    regs: BTreeMap<u8, V>,
     flags: Flags,
     mem: Vec<Vec<u8>>,
 }
@@ -210,7 +210,7 @@ fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, s
     for i in inputs {
         let mut steps: Vec<Step> = vec![];
         interp::run_traced(b, flow, i, true, Some(&mut steps));
-        let mut real = Real { regs: HashMap::new(), flags: Flags::default(), mem: i.mem.clone() };
+        let mut real = Real { regs: BTreeMap::new(), flags: Flags::default(), mem: i.mem.clone() };
         let (mut p, mut n) = (0, 0);
         for x in &b.ins {
             let v = match x.ty {
