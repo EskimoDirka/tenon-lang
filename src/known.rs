@@ -154,8 +154,12 @@ fn way(e: &Entry, known: &crate::flow::Kinds, st: &State, tx: &mut Text) -> J {
     let mut value = |v: &Val, k: Know| match (v, k) {
         (_, Know::Int(0)) => "unknown".to_string(),
         (Val::Vec(b), _) if b.iter().all(|x| *x == b[0]) => format!("16 bytes {}", tx.go(b[0]).0),
-        (Val::Wide(b), Know::Int(crate::model::YMM)) if b.iter().all(|x| *x == b[0]) => format!("32 bytes {}", tx.go(b[0]).0),
-        (Val::Wide(b), k) => {
+        (Val::Wide(crate::model::Wide { bytes: b, .. }), Know::Int(crate::model::YMM)) if b.iter().all(|x| *x == b[0]) => format!("32 bytes {}", tx.go(b[0]).0),
+        (Val::Wide(w), Know::Int(crate::model::YMM)) if w.numbers().is_some() => {
+            let all = w.numbers().unwrap().map(|x| tx.go(x).0);
+            format!("32-bit numbers {}", all.join(", "))
+        }
+        (Val::Wide(crate::model::Wide { bytes: b, .. }), k) => {
             let n = if k == Know::Int(crate::model::YMM) { 32 } else { 16 };
             format!("bytes {}", b[..n].iter().map(|x| tx.go(*x).0).collect::<Vec<_>>().join(", "))
         }

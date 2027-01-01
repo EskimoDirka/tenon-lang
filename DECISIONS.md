@@ -1515,3 +1515,30 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Price:** the four longest headers repeat the rounds of the cipher, and the longest block takes 40 s to check (GAPS.md).
 - **Result** (proven with both solvers; speed measured on one Intel machine): figures in `evidence/chacha20poly1305/README.md`.
 - **Tests:** `tests/chacha20.rs` with the examples of the standard, random messages beside a plain C version, and wrong versions that are refused.
+
+## D151. Seven instructions for 32-bit numbers in the 32-byte registers
+
+- **Question:** ChaCha20 takes 2.8 to 3.2 times as long as the best Rust crate from 256 bytes on (D146), and seal and open up to 2.5 times, because that crate works on several blocks at once. Which instructions close the distance, and how few are enough?
+- **Measured first**, in C with only the instructions in question, 64 KB, one Intel machine, the crate at 35 µs: shifts for all rotations 42 µs, 47 with the state written to memory in each pass, as a Tenon contract needs it; with a byte shuffle for the rotations by 8 and 16 it is 32 and 39 µs.
+- **Options:** (a) 16-byte forms, for every CPU: half the speed, and a second set to learn; (b) all AVX2 instructions of this kind, more than 60: a large trusted part that nobody has asked for; (c) the seven that the sketch uses; (d) also instructions that rotate (AVX-512), which many CPUs lack.
+- **Choice:** (c): `vpxor`, `vpaddd`, `vpslld`, `vpsrld`, `vpshufd`, `vpshufb`, `vperm2i128`. Ron agreed to add, shift and shuffle; `vpxor` belongs to them, since every cipher needs it. `vpshufb` also looks up 16 values at once, which parsers use.
+- **Numbers after the registers** have one spelling: shifts 1 to 31, and two hexadecimal digits for the places of a shuffle. `vperm2i128` takes only the bits that pick halves; those that clear one are refused.
+- **In the model** a register is 32 bytes as before. Beside them it remembers the 32-bit numbers that an instruction made, so that a rotation or a sum stays one term for the solvers instead of four. This changes only the spelling. `vpor` and `vpand` of bytes keep the terms they had.
+- **Junk:** `vpxor` of a register with itself is 0 and may read junk, as `xor` does.
+- **Result** (proven, and measured on one Intel machine): four blocks of ChaCha20 at once are proven in 12 s, a message of any length in 34 s, both on the first version of the contract that the scalar code has. 20,000 random messages equal the crate's. Time against the crate: 1.1 to 1.2 from 256 bytes on, 1.4 to 1.5 up to 64 bytes.
+- **Tests:** every instruction with many registers and all numbers on this CPU, three decoders, programs to accept and to refuse in `tests/avx2.rs`, and planted bugs in `evidence/speed/sabotage.py`.
+
+## D152. The agent test for these instructions and for `def` with parameters (the rules were written before its runs)
+
+- **The rule** (D60): a speed feature stays only if tests show that everyday Tenon does not get harder for agents to write. Ron set 3.5 million tokens for both questions together on 2026-12-31.
+- **Everyday code**, as in D111: passes if the prompts of all older tasks are the same byte for byte, `tenon help vectors` too, and if the old and the new version answer every program we have with the same report, except those that use the new instructions.
+- **Code with 32-byte registers** is where an agent meets the longer chapter. `all_same_32`, `find_either_32` and `swap_32`, with the version before D151 and the one after it, twice each, with `claude-opus-5-6` and `claude-haiku-5-5`: 24 runs. **Passes if** no accepted run is wrong and the new version has at most one failed run more than the old.
+- **Code with the new instructions:** `mix_words`, `reverse_words` and `look_up`, twice each, both models, only the new version: 12 runs. **Passes if** no accepted run is wrong and at least 9 of the 12 are right.
+- **`def` with parameters** (D130) is in the language already, but it was never measured. `utf8_decode`, `hex_decode` and `parse_hhmm`, whose contracts say one thing about several bytes, with the reference as it is and with one that knows only `def x = EXPR`, twice each, both models: 24 runs, with the new version otherwise. **It stays in the reference if** no accepted run is wrong, it costs at most one failed run more, and for neither model more than 10 % more tokens on average. Otherwise it leaves the reference, and Ron hears of it. How many agents use it is reported too.
+- The runs stop before 3.5 million tokens, and then what is missing is written here. Order: the first run of everything, then the second. A run is repeated only if the session broke it.
+- **Result:** passed. All 60 runs ended with an accepted program, and every one is right on 400 hidden cases. 3.01 million tokens.
+  - Everyday code: all prompts are the same, and so are all reports except those of the three new solutions.
+  - With 32-byte registers: 12 of 12 before, 12 of 12 after. The longer chapter costs the larger model 14 % more of the tokens that a task adds, the smaller one 4 % less; with so few runs neither says much.
+  - With the new instructions: 12 of 12, 9 at the first attempt.
+  - `def` with parameters stays. 12 of 12 with it and 12 of 12 without. All tokens: 0.4 % fewer and 3.7 % more. Without the tokens that every session costs: 3.5 % fewer and 9.6 % more, close to the limit, and mostly from one task, `utf8_decode`, where the smaller model did not use them. 9 of the 12 programs use them. So they do no harm, but the test does not show that they save anything; what they give is contracts that say a rule once.
+  - Not by the book: two agents sent two commands at once, one read a page about its own machine and one tried to send a message, both after their program was accepted. No run was repeated or left out.

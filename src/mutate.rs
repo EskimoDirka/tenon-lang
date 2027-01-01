@@ -166,9 +166,22 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                     Vector::Vload(d, m) => put(i, vec![Kind::Vector(Vector::Vload(d, next(m)))]),
                     Vector::Vstore(m, s) => put(i, vec![Kind::Vector(Vector::Vstore(next(m), s))]),
                     Vector::Vlanes(op, d, a, b) => {
-                        let other = if op == Lanes::Or { Lanes::And } else { Lanes::Or };
-                        put(i, vec![Kind::Vector(Vector::Vlanes(other, d, a, b))]);
+                        let (op, a, b) = match op {
+                            Lanes::Or => (Lanes::And, a, b),
+                            Lanes::Eq | Lanes::And => (Lanes::Or, a, b),
+                            Lanes::Xor => (Lanes::Add, a, b),
+                            Lanes::Add => (Lanes::Xor, a, b),
+                            // The places and what they pick from, swapped.
+                            Lanes::Bytes => (Lanes::Bytes, b, a),
+                        };
+                        put(i, vec![Kind::Vector(Vector::Vlanes(op, d, a, b))]);
                     }
+                    // One further or nearer, and another place for the lowest number.
+                    Vector::Vwords(op, d, a, n) => {
+                        let n = if op != Words::Shuffle && n & 30 == 0 { 2 } else { n ^ 1 };
+                        put(i, vec![Kind::Vector(Vector::Vwords(op, d, a, n))]);
+                    }
+                    Vector::Vhalves(d, a, b, n) => put(i, vec![Kind::Vector(Vector::Vhalves(d, a, b, n ^ 1))]),
                     Vector::Vpbroadcastb(..) | Vector::Vzeroupper => {}
                 }
             }

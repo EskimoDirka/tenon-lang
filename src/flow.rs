@@ -420,7 +420,12 @@ impl Step<'_> {
                 self.int(k, (s, 128));
                 (d, YMM)
             }
-            Vector::Vlanes(_, d, a, b) => {
+            Vector::Vlanes(_, d, ..) if v.zeroing() => (d, YMM),
+            Vector::Vwords(_, d, a, _) => {
+                self.int(k, (a, YMM));
+                (d, YMM)
+            }
+            Vector::Vlanes(_, d, a, b) | Vector::Vhalves(d, a, b, _) => {
                 self.int(k, (a, YMM));
                 if b != a {
                     self.int(k, (b, YMM));

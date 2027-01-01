@@ -187,6 +187,7 @@ pub fn vector(v: &Vector) -> Vec<u8> {
 fn wide(v: &Vector) -> Option<Vec<u8>> {
     let x = |r: u8| r - crate::model::XMM0;
     let reg = |r: u8| Opnd::Reg((r, crate::model::YMM));
+    let mut imm = None;
     let (map, pp, opcode, field, second, rm) = match *v {
         Vector::Vzeroupper => return Some(vec![0xc5, 0xf8, 0x77]),
         Vector::Vload(d, m) => (1, 2, 0x6f, x(d), 0, Opnd::Mem(m)),
@@ -195,6 +196,22 @@ fn wide(v: &Vector) -> Option<Vec<u8>> {
         Vector::Vlanes(Lanes::Eq, d, a, b) => (1, 1, 0x74, x(d), x(a), reg(x(b))),
         Vector::Vlanes(Lanes::Or, d, a, b) => (1, 1, 0xeb, x(d), x(a), reg(x(b))),
         Vector::Vlanes(Lanes::And, d, a, b) => (1, 1, 0xdb, x(d), x(a), reg(x(b))),
+        Vector::Vlanes(Lanes::Xor, d, a, b) => (1, 1, 0xef, x(d), x(a), reg(x(b))),
+        Vector::Vlanes(Lanes::Add, d, a, b) => (1, 1, 0xfe, x(d), x(a), reg(x(b))),
+        Vector::Vlanes(Lanes::Bytes, d, a, b) => (2, 1, 0x00, x(d), x(a), reg(x(b))),
+        Vector::Vwords(op, d, a, n) => {
+            imm = Some(n);
+            match op {
+                // The shifts have a digit in the place of a register, and name the result in the prefix.
+                Words::Shl => (1, 1, 0x72, 6, x(d), reg(x(a))),
+                Words::Shr => (1, 1, 0x72, 2, x(d), reg(x(a))),
+                Words::Shuffle => (1, 1, 0x70, x(d), 0, reg(x(a))),
+            }
+        }
+        Vector::Vhalves(d, a, b, n) => {
+            imm = Some(n);
+            (3, 1, 0x46, x(d), x(a), reg(x(b)))
+        }
         Vector::Vpmovmskb(d, s) => (1, 1, 0xd7, d, 0, reg(x(s))),
         _ => return None,
     };
@@ -203,6 +220,7 @@ fn wide(v: &Vector) -> Option<Vec<u8>> {
     let rex = rest.remove(0);
     let mut out = vec![0xc4, (!rex & 7) << 5 | map, (!second & 15) << 3 | 4 | pp, opcode];
     out.extend(rest);
+    out.extend(imm);
     Some(out)
 }
 

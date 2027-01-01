@@ -34,7 +34,7 @@ fn has_avx2() -> bool {
     yes
 }
 
-const LANES: [Lanes; 3] = [Lanes::Eq, Lanes::Or, Lanes::And];
+const LANES: [Lanes; 6] = [Lanes::Eq, Lanes::Or, Lanes::And, Lanes::Xor, Lanes::Add, Lanes::Bytes];
 
 /// Every form that has no memory operand, and every address with a few registers.
 fn forms() -> Vec<Vector> {
@@ -44,6 +44,11 @@ fn forms() -> Vec<Vector> {
         for b in xs.clone() {
             v.push(Vector::Vpbroadcastb(a, b));
             v.extend(xs.clone().flat_map(|c| LANES.map(|op| Vector::Vlanes(op, a, b, c))));
+            // Every number with a few registers, and every register with a few numbers.
+            let some = |n: u8| n % 16 == a - XMM0 && n / 16 == b - XMM0 || (a as u32 * 16 + b as u32 + n as u32) % 83 == 0;
+            v.extend((1..32).filter(|n| some(n * 8) || some(n * 8 + 3) || some(*n)).flat_map(|n| [Words::Shl, Words::Shr].map(|op| Vector::Vwords(op, a, b, n))));
+            v.extend((0..=255).filter(|n| some(*n)).map(|n| Vector::Vwords(Words::Shuffle, a, b, n)));
+            v.extend((0..16).map(|n| Vector::Vhalves(a, b, XMM0 + (a + 3 * b + n) % 16, n / 4 << 4 | n % 4)));
         }
         v.extend(regs().map(|r| Vector::Vpmovmskb(r, a)));
     }
@@ -119,7 +124,14 @@ fn our_decoder_reads_no_more_than_iced() {
         if n % 4 != 0 {
             b[1] = b[1] & 0xe0 | if n % 3 == 0 { 2 } else { 1 };
             b[2] &= 0x7f;
-            b[3] = [0x6f, 0x7f, 0x74, 0xeb, 0xdb, 0xd7, 0x78, 0x77][r.next() as usize % 8];
+            let (op, map) = [(0x6f, 1), (0x7f, 1), (0x74, 1), (0xeb, 1), (0xdb, 1), (0xd7, 1), (0x78, 2), (0x77, 1), (0xef, 1), (0xfe, 1), (0x00, 2), (0x70, 1), (0x72, 1), (0x46, 3)][r.next() as usize % 14];
+            b[3] = op;
+            if n % 8 != 1 {
+                b[1] = b[1] & 0xe0 | map;
+            }
+            if n % 5 != 0 {
+                b[5] &= 0x33;
+            }
         }
         let Some((Code::Plain(k), len)) = decode(&b) else { continue };
         read += 1;
@@ -127,6 +139,13 @@ fn our_decoder_reads_no_more_than_iced() {
         assert!(!x.is_invalid() && x.len() == len, "{} {b:02x?}", print_kind(&k));
         let Kind::Vector(v) = k else { panic!("{b:02x?}") };
         assert_eq!(encode::vector(&v), b[..len], "{}", text(&v));
+        // And it is a form of the language. Only a mask into `esp` is one for the CPU alone.
+        let t = text(&v);
+        if t.starts_with("vpmovmskb esp") {
+            continue;
+        }
+        let again = parse(&block("clobber none / stack 0 / give 0 == 0", &format!("{t} / ret"))).unwrap_or_else(|e| panic!("{t}: {}", e.msg)).remove(0);
+        assert_eq!(again.body[0].kind, Kind::Vector(v));
     }
     assert!(read > 5_000, "{read}");
 }
@@ -146,6 +165,13 @@ fn encodings_stay_fixed() {
         ("vpcmpeqb ymm10, ymm2, ymm15", "c4416d74d7"),
         ("vpor ymm3, ymm0, ymm2", "c4e17debda"),
         ("vpand ymm0, ymm8, ymm9", "c4c13ddbc1"),
+        ("vpxor ymm9, ymm1, ymm10", "c44175efca"),
+        ("vpaddd ymm1, ymm2, ymm3", "c4e16dfecb"),
+        ("vpshufb ymm8, ymm7, ymm1", "c4624500c1"),
+        ("vpslld ymm1, ymm12, 7", "c4c17572f407"),
+        ("vpsrld ymm12, ymm1, 25", "c4e11d72d119"),
+        ("vpshufd ymm3, ymm9, 0x4e", "c4c17d70d94e"),
+        ("vperm2i128 ymm0, ymm1, ymm2, 0x31", "c4e37546c231"),
         ("vpmovmskb ecx, ymm0", "c4e17dd7c8"),
         ("vpmovmskb r9d, ymm15", "c4417dd7cf"),
         ("vzeroupper", "c5f877"),
@@ -321,6 +347,9 @@ fn accepted_programs() {
 }
 
 const COPY: &str = "in rdi = d: &mut [u8; 32] / in rsi = s: &[u8; 32] / clobber xmm0 / stack 0 / cpu avx2 / give forall i in 0..32: d[i] == s[i]";
+const WORDS: &str = "in rdi = d: &mut [u32; 8] / in rsi = a: &[u32; 8] / in rdx = b: &[u32; 8] / clobber xmm0, xmm1 / stack 0 / cpu avx2 / give forall i in 0..8: d[i] == $";
+const TWO: &str = "vmovdqu ymm0, ymmword [rsi] / vmovdqu ymm1, ymmword [rdx]";
+const STORE: &str = "vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret";
 const NONE: &str = "clobber none / stack 0 / cpu avx2 / give 0 == 0";
 
 #[test]
@@ -328,6 +357,44 @@ fn more_accepted_programs() {
     let callee = "\nblock help\n  clobber none\n  stack 0\n  cpu avx2\n  give 0 == 0\n{\n  vzeroupper\n  ret\n}\n";
     for (why, src) in [
         ("a copy", block(COPY, "vmovdqu ymm0, ymmword [rsi] / vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret")),
+        (
+            "a register xor itself is 0, and no junk or secret",
+            block(
+                "in rdi = d: &mut [u8; 32] / in rsi = s: &[u8; 32] / clobber rax, xmm0, xmm1, flags / stack 0 / cpu avx2 / give forall i in 0..32: d[i] == 0 / secret s",
+                "vpxor ymm1, ymm1, ymm1 / vmovdqu ymm0, ymmword [rsi] / vpxor ymm0, ymm0, ymm0 / vmovdqu ymmword [rdi], ymm0 / vpor ymm1, ymm1, ymm0 / vpmovmskb eax, ymm1 / vzeroupper / test eax, eax / jne @a / @a: / ret",
+            ),
+        ),
+        (
+            "sums of 32-bit numbers, written as the scalar ones are",
+            block(&WORDS.replace("$", "(a[i] & 0xffffffff) + (b[i] & 0xffffffff) & 0xffffffff"), &format!("{TWO} / vpaddd ymm0, ymm0, ymm1 / {STORE}")),
+        ),
+        (
+            "a rotation",
+            block(&WORDS.replace("$", "((a[i] ^ b[i]) * 128 & 0xffffffff) + ((a[i] ^ b[i]) >> 25)"), &format!("{TWO} / vpxor ymm0, ymm0, ymm1 / vpslld ymm1, ymm0, 7 / vpsrld ymm0, ymm0, 25 / vpor ymm0, ymm0, ymm1 / {STORE}")),
+        ),
+        ("each number one place on in its half", block(&WORDS.replace("$", "a[(i & 4) + (i + 1 & 3)]"), &format!("{TWO} / vpshufd ymm0, ymm0, 0x39 / {STORE}"))),
+        ("the upper half of `a`, then the lower one of `b`", block(&WORDS.replace("$", "(if i < 4 then a[i + 4] else b[i - 4])"), &format!("{TWO} / vperm2i128 ymm0, ymm0, ymm1, 0x21 / {STORE}"))),
+        (
+            "sums that change halves and are added to again",
+            block(
+                &WORDS.replace("give forall", "def low(w) = w & 0xffffffff / give forall").replace("$", "low(low(a[i ^ 4]) + low(b[i ^ 4]) + low(b[i]))"),
+                &format!("{TWO} / vpaddd ymm0, ymm0, ymm1 / vperm2i128 ymm0, ymm0, ymm0, 0x01 / vpaddd ymm0, ymm0, ymm1 / {STORE}"),
+            ),
+        ),
+        (
+            "bytes picked by other bytes",
+            block(
+                &WORDS.replace("u32; 8", "u8; 32").replace("0..8", "0..32").replace("$", "(if b[i] >= 128 then 0 else a[(i & 16) + (b[i] & 15)])"),
+                &format!("{TWO} / vpshufb ymm0, ymm0, ymm1 / {STORE}"),
+            ),
+        ),
+        (
+            "bytes that the block has just written pick others",
+            block(
+                "in rdi = d: &mut [u8; 32] / in rsi = s: &[u8; 32] / clobber rax, xmm0, xmm1 / stack 0 / cpu avx2 / give forall i in 0..32: d[i] == s[i ^ 7]",
+                "mov rax, 0x1020304050607 / mov qword [rdi], rax / mov qword [rdi + 16], rax / mov rax, 0x8090a0b0c0d0e0f / mov qword [rdi + 8], rax / mov qword [rdi + 24], rax / vmovdqu ymm1, ymmword [rdi] / vmovdqu ymm0, ymmword [rsi] / vpshufb ymm0, ymm0, ymm1 / vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret",
+            ),
+        ),
         ("`vzeroupper` may stand anywhere", block(NONE, "vzeroupper / vzeroupper / ret")),
         (
             "the lower half stays, and xmm instructions work again",
@@ -378,6 +445,10 @@ fn rejected_programs() {
         ("junk is compared", NONE.replace("none", "xmm3"), s("vpcmpeqb ymm3, ymm3, ymm3 / vzeroupper / ret"), "E-JUNK"),
         ("the second is junk", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vpor ymm1, ymm2, ymm0 / vzeroupper / ret"), "E-JUNK"),
         ("the third is junk", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vpand ymm1, ymm0, ymm2 / vzeroupper / ret"), "E-JUNK"),
+        ("junk is added", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vpaddd ymm1, ymm0, ymm2 / vzeroupper / ret"), "E-JUNK"),
+        ("junk is shifted", NONE.replace("none", "xmm3"), s("vpslld ymm3, ymm4, 7 / vzeroupper / ret"), "E-JUNK"),
+        ("junk is halved", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vperm2i128 ymm1, ymm0, ymm2, 0x01 / vzeroupper / ret"), "E-JUNK"),
+        ("junk picks bytes", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vpshufb ymm1, ymm0, ymm2 / vzeroupper / ret"), "E-JUNK"),
         ("a mask of junk", NONE.replace("none", "rax"), s("vpmovmskb eax, ymm15 / vzeroupper / ret"), "E-JUNK"),
         ("junk is spread", NONE.replace("none", "xmm3"), s("vpbroadcastb ymm3, xmm4 / vzeroupper / ret"), "E-JUNK"),
         ("known in full on one way only", COPY.replace("xmm0", "xmm0, flags"), format!("cmp byte [rsi], 0 / je @a / {load} / jmp @b / @a: / movdqu xmm0, xmmword [rsi] / @b: / vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret"), "E-JUNK"),
@@ -389,6 +460,18 @@ fn rejected_programs() {
         ("copies 32 bytes of 33", COPY.replace("; 32", "; 33").replace("0..32", "0..33"), format!("{both} / vzeroupper / ret"), "E-GIVE"),
         ("only the first half is compared", s(same), format!("{two} / vpcmpeqb ymm0, ymm0, ymm1 / vpmovmskb eax, ymm0 / and eax, 65535 / cmp eax, 65535 / {answer}"), "E-GIVE"),
         ("some bytes are equal, not all", s(same), format!("{two} / vpcmpeqb ymm0, ymm0, ymm1 / vpmovmskb eax, ymm0 / test eax, eax / {}", answer.replace("jne", "je")), "E-GIVE"),
+        ("sums of 32-bit numbers pass nothing on", WORDS.replace("u32; 8", "u64; 4").replace("0..8", "0..4").replace("$", "a[i] + b[i]"), format!("{TWO} / vpaddd ymm0, ymm0, ymm1 / {STORE}"), "E-GIVE"),
+        ("rotates the wrong way", WORDS.replace("$", "(a[i] * 128 & 0xffffffff) + (a[i] >> 25)"), format!("{TWO} / vpslld ymm1, ymm0, 25 / vpsrld ymm0, ymm0, 7 / vpor ymm0, ymm0, ymm1 / {STORE}"), "E-GIVE"),
+        ("no number crosses the halves", WORDS.replace("$", "a[i + 1 & 7]"), format!("{TWO} / vpshufd ymm0, ymm0, 0x39 / {STORE}"), "E-GIVE"),
+        ("the two registers swapped", WORDS.replace("$", "(if i < 4 then a[i + 4] else b[i - 4])"), format!("{TWO} / vperm2i128 ymm0, ymm1, ymm0, 0x21 / {STORE}"), "E-GIVE"),
+        (
+            "a top bit gives 0, not the byte",
+            WORDS.replace("u32; 8", "u8; 32").replace("0..8", "0..32").replace("$", "a[(i & 16) + (b[i] & 15)]"),
+            format!("{TWO} / vpshufb ymm0, ymm0, ymm1 / {STORE}"),
+            "E-GIVE",
+        ),
+        ("a shifted secret decides", format!("{same} / secret a"), format!("{two} / vpslld ymm0, ymm0, 7 / vpmovmskb eax, ymm0 / cmp eax, -1 / {answer}"), "E-SECRET"),
+        ("half a secret decides", format!("{same} / secret b"), format!("{two} / vperm2i128 ymm0, ymm0, ymm1, 0x20 / vpmovmskb eax, ymm0 / cmp eax, -1 / {answer}"), "E-SECRET"),
         ("compares a register with itself", s(same), format!("{two} / vpcmpeqb ymm0, ymm1, ymm1 / vpmovmskb eax, ymm0 / cmp eax, -1 / {answer}"), "E-GIVE"),
         (
             "`or` where it must be `and`",
@@ -442,9 +525,13 @@ fn other_forms_do_not_exist() {
         "vmovdqu ymmword [rdi], xmm0", "movdqu ymm0, ymmword [rdi]", "movdqu xmm0, ymmword [rdi]", "movdqu ymmword [rdi], xmm0", "vmovdqu ymm16, ymmword [rdi]",
         "vmovdqu ymm0, ymmword [ymm1]", "vmovdqa ymm0, ymmword [rdi]", "vpbroadcastb ymm0, ymm1", "vpbroadcastb xmm0, xmm1", "vpbroadcastb ymm0, eax",
         "vpbroadcastb ymm0, byte [rdi]", "vpcmpeqb ymm0, ymm1", "vpcmpeqb xmm0, xmm1, xmm2", "vpcmpeqb ymm0, ymm1, xmm2", "vpcmpeqb ymm0, ymm1, ymmword [rdi]",
-        "vpor ymm0, ymm1, ymm2, ymm3", "vpxor ymm0, ymm0, ymm0", "vpand ymm0, ymm1, rax", "vpmovmskb rax, ymm0", "vpmovmskb esp, ymm0", "vpmovmskb eax, xmm0",
+        "vpor ymm0, ymm1, ymm2, ymm3", "vpxor ymm0, ymm0", "vpand ymm0, ymm1, rax", "vpmovmskb rax, ymm0", "vpmovmskb esp, ymm0", "vpmovmskb eax, xmm0",
         "pmovmskb eax, ymm0", "pcmpeqb ymm0, ymm1", "vzeroupper ymm0", "vzeroall", "xor ymm0, ymm0", "mov ymm0, ymm1", "push ymm0", "lea rax, ymmword [rdi]",
-        "movq ymm0, rax", "mov ymmword [rdi], 0", "cmp ymmword [rdi], 0",
+        "vpxor xmm0, xmm0, xmm0", "vpaddd ymm0, ymm1", "vpaddd ymm0, ymm1, ymmword [rdi]", "vpaddd ymm0, ymm1, 1", "vpaddb ymm0, ymm0, ymm0", "vpshufb ymm0, ymm1, 1",
+        "vpslld ymm0, ymm1", "vpslld ymm0, ymm1, 0", "vpslld ymm0, ymm1, 32", "vpslld ymm0, ymm1, ymm2", "vpslld ymm0, 7", "vpslld xmm0, xmm1, 7", "vpsrld ymm0, ymm1, 263",
+        "vpsrld ymm0, ymm1, -1", "vpslld ymmword [rdi], ymm1, 7", "vpshufd ymm0, ymm1, 256", "vpshufd ymm0, ymmword [rdi], 0x4e", "vpshufd ymm0, ymm1",
+        "vperm2i128 ymm0, ymm1, 0x20", "vperm2i128 ymm0, ymm1, ymm2", "vperm2i128 ymm0, ymm1, ymm2, 0x08", "vperm2i128 ymm0, ymm1, ymm2, 0x80", "vperm2i128 ymm0, ymm1, ymm2, 0x24",
+        "vperm2i128 ymm0, ymm1, ymm2, 0x120", "vperm2i128 xmm0, xmm1, xmm2, 0x20", "movq ymm0, rax", "mov ymmword [rdi], 0", "cmp ymmword [rdi], 0",
     ] {
         let Err(e) = parse(&block("in rdi = d: &mut [u8; 64] / clobber none / stack 0 / give 0 == 0", &format!("{t} / ret"))) else { panic!("{t}") };
         assert!(["E-INSTR", "E-PARSE"].contains(&e.code), "{t}: {}", e.msg);
@@ -506,6 +593,8 @@ fn loops_know_what_they_write() {
         ("vpor ymm1, ymm0, ymm0", vec![0, 17], vec![]),
         ("vpand ymm0, ymm1, ymm1", vec![0, 16], vec![]),
         ("vpcmpeqb ymm0, ymm1, ymm0", vec![0, 16], vec![]),
+        ("vpslld ymm1, ymm0, 7", vec![0, 17], vec![]),
+        ("vperm2i128 ymm1, ymm0, ymm0, 0x01", vec![0, 17], vec![]),
         ("vpmovmskb ecx, ymm1", vec![0, 1], vec![]),
         ("vzeroupper", vec![0], vec![]),
     ] {
@@ -528,11 +617,11 @@ fn a_loop_forgets_vectors() {
         [ways[0].regs[16], ways[0].regs[17]]
     };
     let seven = tenon::term::bv(8, 7);
-    let all = symex::Val::Wide([seven; 32]);
+    let all = symex::Val::Wide([seven; 32].into());
     let [a, b] = state("vpor ymm1, ymm1, ymm0");
     assert_eq!(a, all);
     let symex::Val::Wide(b) = b else { panic!("{b:?}") };
-    assert!(b.iter().enumerate().all(|(k, x)| *x != seven && !b[..k].contains(x)), "each byte is unknown, and on its own");
+    assert!(b.bytes.iter().enumerate().all(|(k, x)| *x != seven && !b.bytes[..k].contains(x)), "each byte is unknown, and on its own");
     // With `vzeroupper` in the loop, only the lower halves outlast it.
     assert_eq!(state("vzeroupper"), [symex::Val::Vec([seven; 16]); 2]);
 }
@@ -543,7 +632,9 @@ fn runs_stay_within_the_walk() {
     let head = "in rdi = d: &mut [u8; 64] / in rsi = k: u64 / clobber rcx, xmm0, xmm1, xmm2 / stack 0 / cpu avx2 / need k <= 32 / give 0 == 0 / loose d";
     let parts = [
         "vmovdqu ymm0, ymmword [rdi + rsi]", "vmovdqu ymmword [rdi + rsi], ymm1", "vpbroadcastb ymm2, xmm0", "vpcmpeqb ymm1, ymm0, ymm2", "vpor ymm2, ymm1, ymm0",
-        "vpand ymm0, ymm2, ymm1", "vpmovmskb ecx, ymm1", "vmovdqu ymmword [rdi], ymm2", "vpcmpeqb ymm2, ymm2, ymm0", "vmovdqu ymm1, ymmword [rdi]",
+        "vpand ymm0, ymm2, ymm1", "vpmovmskb ecx, ymm1", "vmovdqu ymmword [rdi], ymm2",
+        "vpxor ymm0, ymm0, ymm2", "vpaddd ymm1, ymm2, ymm0", "vpshufb ymm2, ymm1, ymm0", "vpslld ymm1, ymm0, 12", "vpsrld ymm0, ymm2, 25", "vpshufd ymm2, ymm0, 0x93",
+        "vperm2i128 ymm1, ymm0, ymm2, 0x21", "vpxor ymm0, ymm0, ymm0", "vpcmpeqb ymm2, ymm2, ymm0", "vmovdqu ymm1, ymmword [rdi]",
     ];
     let mut r = Rng(77);
     let mut sv = Solver::new().unwrap();
@@ -588,8 +679,8 @@ fn the_reports_say_what_it_needs() {
 #[test]
 fn the_chapter() {
     let text = help::help("avx2").unwrap();
-    for n in ["vmovdqu", "vpbroadcastb", "vpcmpeqb", "vpor", "vpand", "vpmovmskb", "vzeroupper"] {
-        assert!(text.contains(&format!("| `{n}`")) || text.contains(&format!("` `{n}` |")), "{n}");
+    for n in ["vmovdqu", "vpbroadcastb", "vpcmpeqb", "vpor", "vpand", "vpxor", "vpaddd", "vpslld", "vpsrld", "vpshufd", "vpshufb", "vperm2i128", "vpmovmskb", "vzeroupper"] {
+        assert!(text.lines().any(|l| l.starts_with("| `") && l.split(" | ").next().unwrap().contains(&format!("`{n}`"))), "{n}");
     }
     assert!(help::help("vectors").unwrap().contains("`tenon help avx2`") && !help::help("").unwrap().contains("avx2"));
     let program = text.split("```tenon\n").nth(1).unwrap().split("```").next().unwrap();

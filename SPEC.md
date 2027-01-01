@@ -720,7 +720,12 @@ block two
 | `vmovdqu` | ymm, m · m, ymm | loads or stores 32 bytes, any alignment; the size word is `ymmword` |
 | `vpbroadcastb` | ymm, xmm | every byte becomes byte 0 of the second |
 | `vpcmpeqb` | ymm, ymm, ymm | each byte is 255 if it is the same in the second and the third, else 0 |
-| `vpor` `vpand` | ymm, ymm, ymm | bitwise, of the second and the third |
+| `vpor` `vpand` `vpxor` | ymm, ymm, ymm | bitwise, of the second and the third; `vpxor` of a register with itself is 0, also of junk |
+| `vpaddd` | ymm, ymm, ymm | adds the eight 32-bit numbers, each on its own, mod 2^32 |
+| `vpslld` `vpsrld` | ymm, ymm, 1 to 31 | shifts each 32-bit number of the second left or right; 0s come in |
+| `vpshufd` | ymm, ymm, 0 to 255 | in each half: number `i` of the result is number `n >> 2 * i & 3` of the second; `0x39` moves each one place down, `0x93` up |
+| `vpshufb` | ymm, ymm, ymm | in each half: byte `i` of the result is byte `c[i] & 15` of the second, or 0 if `c[i] >= 128`; `c` is the third |
+| `vperm2i128` | ymm, ymm, ymm, 0xHL | upper half by `H`, lower by `L`, each 0 to 3: lower half of the second, its upper one, lower half of the third, its upper one |
 | `vpmovmskb` | r32, ymm | bit `i` is the top bit of byte `i` |
 | `vzeroupper` | none | the upper 16 bytes of all sixteen registers are gone; the lower 16 stay |
 
@@ -729,6 +734,8 @@ None of them changes the flags. The result comes first and may be one of the oth
 - **`vzeroupper` comes last.** After any instruction above that writes a ymm register, `ret`, `call` and the xmm instructions of section 14 are refused with `E-UPPER` until `vzeroupper` has run, on every way there. Without it, code that follows can be many times slower. So put `movq xmm1, rcx` before the first ymm instruction, let all ways out meet at one `vzeroupper`, and keep it out of loops.
 - `clobber` lists the xmm name, which stands for the whole register: `clobber rcx, xmm0, xmm1, flags`.
 - The other rules of section 14 hold for ymm registers too: junk on entry, forgotten by a loop that writes them, not named in contract lines, secret masks.
+
+**32-bit numbers.** Loads and stores of a `[u32; n]` go 8 numbers on: `[rdi + rax*4]`, then `add rax, 8`. **Rotate left by 7:** `vpslld ymm2, ymm1, 7` · `vpsrld ymm1, ymm1, 25` · `vpor ymm1, ymm1, ymm2`; in a contract `def low(w) = w & 0xffffffff` and `low(low(w) * 0x100000001 >> 25)`. A sum there is `low(low(v) + low(w))`, because a contract computes with 64 bits.
 
 **Repeat one byte** (value in `dl`): `movzx ecx, dl` · `movq xmm1, rcx` · `vpbroadcastb ymm1, xmm1`. **64 bytes per pass:** compare two registers, join the results with `vpor` and take one mask of that. At `@found` take a mask of each, `shl` the second by 32, `or`, then `bsf` of the 64 bits.
 

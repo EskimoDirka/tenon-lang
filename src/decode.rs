@@ -305,6 +305,19 @@ fn vex(s: &mut Bytes, first: u8) -> Option<Code> {
             (1, 0b101, 0x74, _, Opnd::Reg((b, _))) => lanes(Lanes::Eq, b),
             (1, 0b101, 0xeb, _, Opnd::Reg((b, _))) => lanes(Lanes::Or, b),
             (1, 0b101, 0xdb, _, Opnd::Reg((b, _))) => lanes(Lanes::And, b),
+            (1, 0b101, 0xef, _, Opnd::Reg((b, _))) => lanes(Lanes::Xor, b),
+            (1, 0b101, 0xfe, _, Opnd::Reg((b, _))) => lanes(Lanes::Add, b),
+            (2, 0b101, 0x00, _, Opnd::Reg((b, _))) => lanes(Lanes::Bytes, b),
+            (1, 0b101, 0x70, 0, Opnd::Reg((a, _))) => Vector::Vwords(Words::Shuffle, x(f), x(a), s.next()?),
+            (1, 0b101, 0x72, d, Opnd::Reg((a, _))) => {
+                let op = match f {
+                    6 => Words::Shl,
+                    2 => Words::Shr,
+                    _ => return None,
+                };
+                Vector::Vwords(op, x(d), x(a), s.next().filter(|n| (1..32).contains(n))?)
+            }
+            (3, 0b101, 0x46, a, Opnd::Reg((b, _))) => Vector::Vhalves(x(f), x(a), x(b), s.next().filter(|n| n & !0x33 == 0)?),
             (1, 0b101, 0xd7, 0, Opnd::Reg((r, _))) => Vector::Vpmovmskb(f, x(r)),
             (2, 0b101, 0x78, 0, Opnd::Reg((r, _))) => Vector::Vpbroadcastb(x(f), x(r)),
             _ => return None,

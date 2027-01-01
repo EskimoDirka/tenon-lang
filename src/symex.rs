@@ -519,13 +519,16 @@ impl Exec<'_> {
             Vector::Punpcklqdq(d, s) => (d, Val::Vec(model::punpcklqdq(self.bytes(st, d), self.bytes(st, s)))),
             Vector::Pcmpeqb(d, s) => (d, Val::Vec(model::pcmpeqb(self.bytes(st, d), self.bytes(st, s)))),
             Vector::Pmovmskb(d, s) => (d, Val::Int(model::write_reg(b64(0), model::pmovmskb(self.bytes(st, s))))),
-            Vector::Vload(d, m) => (d, Val::Wide(self.load_bytes(st, &m, line))),
+            Vector::Vload(d, m) => (d, Val::Wide(self.load_bytes(st, &m, line).into())),
             Vector::Vstore(m, s) => {
-                let bytes = self.wide(st, s);
+                let bytes = self.wide(st, s).bytes;
                 return self.store_bytes(st, &m, &bytes, line);
             }
             Vector::Vpbroadcastb(d, s) => (d, Val::Wide(model::vpbroadcastb(self.bytes(st, s)))),
+            Vector::Vlanes(_, d, ..) if v.zeroing() => (d, Val::Wide([bv(8, 0); 32].into())),
             Vector::Vlanes(op, d, a, b) => (d, Val::Wide(model::vlanes(op, self.wide(st, a), self.wide(st, b)))),
+            Vector::Vwords(op, d, a, n) => (d, Val::Wide(model::vwords(op, self.wide(st, a), n))),
+            Vector::Vhalves(d, a, b, n) => (d, Val::Wide(model::vhalves(self.wide(st, a), self.wide(st, b), n))),
             Vector::Vpmovmskb(d, s) => (d, Val::Int(model::write_reg(b64(0), model::vpmovmskb(self.wide(st, s))))),
             Vector::Vzeroupper => {
                 for v in &mut st.regs {
@@ -542,7 +545,12 @@ impl Exec<'_> {
     fn load_bytes<const N: usize>(&mut self, st: &mut State, m: &Mem, line: usize) -> [T; N] {
         let (r, off) = self.access(st, m, line);
         let from = st.facts.len();
-        let bytes = std::array::from_fn(|k| self.load(st, r, add(off, b64(k as u64)), 1));
+        let bytes = std::array::from_fn(|k| {
+            let at = add(off, b64(k as u64));
+            // A number that the block has just written there itself needs no name.
+            let now = sel(st.mem[r], at);
+            if as_const(now).is_some() { now } else { self.load(st, r, at, 1) }
+        });
         st.facts[from..].iter_mut().for_each(|f| f.vector = true);
         bytes
     }
@@ -812,7 +820,7 @@ impl Exec<'_> {
         }
         for r in &info.regs {
             st.regs[*r as usize] = match junk(*r as usize) {
-                Val::Vec(_) if kinds.regs[*r as usize] == Know::Int(model::YMM) => Val::Wide(std::array::from_fn(|_| var(8))),
+                Val::Vec(_) if kinds.regs[*r as usize] == Know::Int(model::YMM) => Val::Wide(std::array::from_fn(|_| var(8)).into()),
                 v @ Val::Vec(_) => v,
                 _ => forget(kinds.regs[*r as usize], reg_name((*r, 64))),
             };

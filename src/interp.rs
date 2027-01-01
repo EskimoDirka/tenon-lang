@@ -747,14 +747,14 @@ impl Machine {
     fn wide(&self, r: u8) -> model::Wide {
         let V::Wide(a, b) = self.regs[r as usize] else { panic!("the upper half is not known") };
         let bytes = [a.to_le_bytes(), b.to_le_bytes()].concat();
-        std::array::from_fn(|k| bv(8, bytes[k] as u64))
+        model::Wide::from(std::array::from_fn(|k| bv(8, bytes[k] as u64)))
     }
     pub fn vector(&mut self, v: &Vector) -> Result<(), Bad> {
         let join = |b: [u8; 16]| V::Vec(u128::from_le_bytes(b));
         let num = |b: crate::term::T| as_const(b).unwrap();
         let fold = |b: model::Bytes| join(b.map(|b| num(b) as u8));
         let join2 = |b: &[u8]| V::Wide(u128::from_le_bytes(b[..16].try_into().unwrap()), u128::from_le_bytes(b[16..].try_into().unwrap()));
-        let fold2 = |b: model::Wide| join2(&b.map(|b| num(b) as u8));
+        let fold2 = |b: model::Wide| join2(&b.bytes.map(|b| num(b) as u8));
         let (to, val) = match *v {
             Vector::Load(d, m) => {
                 let (r, o) = self.place(&m)?;
@@ -776,12 +776,15 @@ impl Machine {
             }
             Vector::Vstore(m, s) => {
                 let (r, o) = self.place(&m)?;
-                let bytes = self.wide(s).map(|b| num(b) as u8);
+                let bytes = self.wide(s).bytes.map(|b| num(b) as u8);
                 self.mem[r][o..o + 32].copy_from_slice(&bytes);
                 return Ok(());
             }
             Vector::Vpbroadcastb(d, s) => (d, fold2(model::vpbroadcastb(self.vec(s)))),
+            Vector::Vlanes(_, d, ..) if v.zeroing() => (d, V::Wide(0, 0)),
             Vector::Vlanes(op, d, a, b) => (d, fold2(model::vlanes(op, self.wide(a), self.wide(b)))),
+            Vector::Vwords(op, d, a, n) => (d, fold2(model::vwords(op, self.wide(a), n))),
+            Vector::Vhalves(d, a, b, n) => (d, fold2(model::vhalves(self.wide(a), self.wide(b), n))),
             Vector::Vpmovmskb(d, s) => (d, V::Int(num(model::vpmovmskb(self.wide(s))))),
             Vector::Vzeroupper => {
                 for r in model::XMM0..model::ALL_REGS as u8 {

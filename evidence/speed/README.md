@@ -208,6 +208,21 @@ No task asks for a vector. The second haiku runs of `find_header_end` were left 
 
 Tasks without vectors were not run again: agents see the same text byte for byte, and both versions gave the same reports on all older programs.
 
+## Can agents write code with the 32-bit instructions, and do `def` parameters help?
+
+60 agent runs, two per task, model and version (D152; rows in `words-agents.jsonl`, where `tenon` is the version before D151, `tenon-words` the one after it, and `tenon-plain` the one after it without parameters of `def`). `python3 bench/ratio.py tenon-words tenon evidence/speed/words-agents.jsonl`, and the same with `tenon-plain`. All 60 programs are right.
+
+| Model | Tasks | Right at the first attempt, without / with | Tokens, with / without |
+|---|---|---|---|
+| `claude-opus-5-6` | 32-byte registers, before and after D151 | 5 / 5 of 6 | 1.14 (0.87 to 1.49) |
+| `claude-haiku-5-5` | 32-byte registers, before and after D151 | 3 / 3 of 6 | 0.96 (0.64 to 1.42) |
+| `claude-opus-5-6` | the new instructions | 4 of 6 | |
+| `claude-haiku-5-5` | the new instructions | 5 of 6 | |
+| `claude-opus-5-6` | `def` without and with parameters | 6 / 6 of 6 | 0.98 (0.90 to 1.05) |
+| `claude-haiku-5-5` | `def` without and with parameters | 4 / 5 of 6 | 1.04 (0.64 to 1.68) |
+
+Negative numbers in `other_calls` are agents that ran two commands in one call.
+
 ## Time to check an edit
 
 `python3 evidence/speed/scale.py`: one small block in a file of similar blocks.
