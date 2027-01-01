@@ -195,6 +195,9 @@ BUGS = [
     ("src/interp.rs", "(d, join2(&self.mem[r][o..o + 32]))", "(d, join2(&[&self.mem[r][o..o + 16], &self.mem[r][o..o + 16]].concat()))", AVX, "avx2: a run loads the first half twice"),
     ("src/flow.rs", "if let (Some(line), false) = (b.avx2, wide)", "if let (Some(line), false) = (b.avx2, true)", AVX, "avx2: a `cpu` line without need"),
     ("src/symex.rs", "*v = Val::Vec(model::lower(w));\n            }\n        }\n        for r in &info.regs", "let _ = w;\n            }\n        }\n        for r in &info.regs", AVX, "avx2: a loop keeps an upper half that a pass clears"),
+    ("src/model.rs", "words: std::array::from_fn(|k| of(k / 4).words[from(k / 4) % 2 * 4 + k % 4]),", "words: std::array::from_fn(|k| of(k / 4).words[from(k / 4) % 2 * 4 + k % 4].or(a.words[k])),", AVX, "avx2: halves without numbers keep old ones"),
+    ("src/model.rs", "_ => *runs.last_mut().unwrap() = both,", "_ => *runs.first_mut().unwrap() = both,", AVX, "avx2: pieces of a number join at the wrong end"),
+    ("src/symex.rs", "let now = sel(st.mem[r], at);", "let now = { let mut m = st.mem[r]; while let (N::Store(below, i, _), None) = (node(m), as_const(sel(m, at))) { m = if as_const(i).is_none() { below } else { break } } sel(m, at) };", AVX, "avx2: a constant is kept past a write at an unknown place"),
     ("src/interp.rs", "v.mem().into_iter().for_each(one)", "v.mem().into_iter().filter(|m| m.size == 16).for_each(one)", AVX, "avx2: a run does not hold a ymm register to a `live` line"),
 ]
 

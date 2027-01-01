@@ -410,6 +410,27 @@ fn more_accepted_programs() {
             ),
         ),
         (
+            "a byte written, then perhaps again through a register, then loaded",
+            block(
+                "in rdi = d: &mut [u8; 32] / in rsi = e: &mut [u8; 32] / in rcx = i: u64 / clobber xmm0 / stack 0 / cpu avx2 / need i < 32 / give forall k in 0..32: d[k] == (if k == i then 9 else if k == 0 then 7 else old d[k]) / give forall k in 0..32: e[k] == d[k]",
+                "mov byte [rdi], 7 / mov byte [rdi + rcx], 9 / vmovdqu ymm0, ymmword [rdi] / vmovdqu ymmword [rsi], ymm0 / vzeroupper / ret",
+            ),
+        ),
+        (
+            "halves of a register that has no numbers yet, after sums",
+            block(
+                "in rdi = d: &mut [u32; 8] / in rsi = a: &[u32; 8] / in rdx = b: &[u32; 8] / clobber xmm0, xmm1 / stack 0 / cpu avx2 / def low(w) = w & 0xffffffff / give forall i in 0..8: d[i] == low(low(b[i & 3]) * 2)",
+                "vmovdqu ymm0, ymmword [rsi] / vmovdqu ymm1, ymmword [rdx] / vpaddd ymm0, ymm0, ymm0 / vperm2i128 ymm0, ymm0, ymm1, 0x22 / vpslld ymm0, ymm0, 1 / vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret",
+            ),
+        ),
+        (
+            "a rotation by a whole byte, whose pieces join in the middle",
+            block(
+                "in rdi = d: &mut [u32; 8] / in rsi = a: &[u32; 8] / in rdx = b: &[u32; 8] / clobber rax, xmm0, xmm1 / stack 0 / cpu avx2 / def low(w) = w & 0xffffffff / give forall i in 0..8: d[i] == low(low(low(a[i] * 2) * 0x100000001 >> 8) + low(b[i]))",
+                "mov rax, 0x407060500030201 / mov qword [rdi], rax / mov rax, 0xc0f0e0d080b0a09 / mov qword [rdi + 8], rax / mov rax, 0x407060500030201 / mov qword [rdi + 16], rax / mov rax, 0xc0f0e0d080b0a09 / mov qword [rdi + 24], rax / vmovdqu ymm0, ymmword [rsi] / vmovdqu ymm1, ymmword [rdi] / vpaddd ymm0, ymm0, ymm0 / vpshufb ymm0, ymm0, ymm1 / vmovdqu ymm1, ymmword [rdx] / vpaddd ymm0, ymm0, ymm1 / vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret",
+            ),
+        ),
+        (
             "`wipe`: the upper halves go, and the lower ones are cleared",
             block(&(COPY.replace("clobber xmm0", "clobber rax, xmm0, flags") + " / secret s / wipe"), "vmovdqu ymm0, ymmword [rsi] / vmovdqu ymmword [rdi], ymm0 / vzeroupper / xor eax, eax / movq xmm0, rax / ret"),
         ),
