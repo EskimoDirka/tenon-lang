@@ -1,0 +1,35 @@
+block look_up
+  in rdi = d: &mut [u8; n]
+  in rsi = n: u64
+  in rdx = table: &[u8; 32]
+  clobber rax, xmm0, xmm1, xmm2, flags
+  stack 0
+  cpu avx2
+  need n % 32 == 0
+  need forall i in 0..16: table[i] == table[i + 16]
+  give forall i in 0..n: d[i] == table[old d[i] & 15]
+{
+  mov eax, 15
+  movq xmm1, rax
+  vpbroadcastb ymm1, xmm1
+  vmovdqu ymm2, ymmword [rdx]
+  xor eax, eax
+  test rsi, rsi
+  je @none
+loop @next
+  inv rax < rsi
+  inv rax & 31 == 0
+  inv forall i in 0..rax: d[i] == table[old d[i] & 15]
+  inv forall i in rax..n: d[i] == old d[i]
+  dec rsi - rax
+  vmovdqu ymm0, ymmword [rdi + rax]
+  vpand ymm0, ymm0, ymm1
+  vpshufb ymm0, ymm2, ymm0
+  vmovdqu ymmword [rdi + rax], ymm0
+  add rax, 32
+  cmp rax, rsi
+  jb @next
+@none:
+  vzeroupper
+  ret
+}
