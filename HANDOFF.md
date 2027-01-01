@@ -1,11 +1,12 @@
 # Tenon development handoff
 
 Updated 2027-01-01 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision is D156: the checker proves long computations that are done in two
-ways, and sequences that take the same steps at different places. Next is
-`programs/sha256.tn`, SHA-256 for a message of any length, which needs it. It is
-written and proven, and comes as its own change, because a program may not change
-the trusted code that it depends on. [GAPS.md](GAPS.md) lists what is open.
+decision is D157: `programs/sha256.tn`, SHA-256 for a message of any length, as
+fast as plain Rust from 64 bytes on. [Figures and use from C](evidence/sha256/README.md).
+It needed D156, which lets the checker prove long computations that are done in
+two ways. Next are the CPU's SHA instructions and definitions that several blocks
+share. Both go into the language only if an agent test shows that they do no harm.
+[GAPS.md](GAPS.md) lists what is open.
 
 ## Where development stands
 
