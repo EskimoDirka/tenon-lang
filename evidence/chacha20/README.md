@@ -43,4 +43,4 @@ uint32_t scratch[16];
 chacha20_xor(message, length, key, 1, nonce, scratch);
 ```
 
-`key` and `nonce` are the bytes of the standard, aligned to 4. Use a nonce once only with a key. Call `chacha20_xor`, not its two helpers: only it clears registers and stack. ChaCha20 alone does not notice a changed message; that needs a tag such as Poly1305, which is not built yet.
+`key` and `nonce` are the bytes of the standard, aligned to 4. Use a nonce once only with a key. Call `chacha20_xor`, not its two helpers: only it clears registers and stack. ChaCha20 alone does not notice a changed message; for that use `chacha20_poly1305_seal` and `chacha20_poly1305_open` in the same file, see [the other README](../chacha20poly1305/README.md).

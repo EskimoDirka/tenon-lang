@@ -1,10 +1,10 @@
 # Tenon development handoff
 
 Updated 2026-12-31 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision about speed is D146. The next routine is Poly1305: the checker can
-state and prove it since D147 and D148, and `tests/programs/tag_message.tn`
-shows how. Then ChaCha20-Poly1305, seal and open: since D149 a sum can go on
-through several calls, as in `tests/programs/called_sums.tn`.
+decision is D150: the library has ChaCha20-Poly1305, seal and open. The next
+piece is 32-bit vector arithmetic, to close the distance to Rust's AVX2
+version on long messages. It goes in only if a test with fresh agents shows
+that it does not make everyday Tenon harder to write.
 
 ## Where development stands
 
@@ -86,9 +86,11 @@ about 80 s to 25 s, and no single cause is left.
 D146 adds the first cipher, `programs/chacha20.tn`, whose contract states the
 rounds of RFC 8439 (D143, D144). It is as fast as Rust's `chacha20` crate up to
 64 bytes and about 3 times slower on long messages, because Tenon lacks 32-bit
-vector additions, shifts and shuffles. Those need an agent test and a token limit
-first. [Figures and gaps](evidence/chacha20/README.md). Poly1305 is the natural
-next piece.
+vector additions, shifts and shuffles. [Figures and gaps](evidence/chacha20/README.md).
+
+D150 adds Poly1305 and the two combined to the same file: `chacha20_poly1305_seal`
+and `chacha20_poly1305_open`. They take less time than the plain Rust crates and up
+to 2.5 times that of the AVX2 ones. [Figures and use from C](evidence/chacha20poly1305/README.md).
 
 The proposer and independent reviewer enrolled in separate sessions under
 the existing issuer. Only those sessions should use their own identities.
