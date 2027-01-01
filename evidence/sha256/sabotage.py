@@ -26,7 +26,7 @@ WAY = ["--test", "steps", "the_same_way"]
 PIECES = ["--test", "steps", "piece"]
 TABLE = ["--test", "steps", "a_table"]
 HASH = ["--test", "steps", "is_proven"]
-ROUNDS = ["--test", "steps", "in_the_rounds"]
+RARE = ["--test", "steps", "a_rare_mistake"]
 TERMS = ["--test", "terms", "zeros_after"]
 BUGS = [
     ("src/solve.rs", "end <= MOST && (0..end).all(", "end <= MOST && (1..end).all(", TABLE, "table: the first place is not looked at"),
@@ -38,7 +38,7 @@ BUGS = [
     ("src/solve.rs", "(N::Ite(c, a, b), N::Ite(d, p, q)) if c == d => {", "(N::Ite(c, a, b), N::Ite(_, p, q)) => {", PIECES, "pieces: two cases under different conditions count as the same"),
     ("src/solve.rs", "go(disj(when, not(c)), a, p, seen, out);", "go(disj(when, c), a, p, seen, out);", PIECES, "pieces: a case is compared under the other condition"),
     ("src/solve.rs", "pieces.iter().all(|m| closed(QUICK, *m))", "pieces.iter().any(|m| closed(QUICK, *m))", PIECES, "pieces: one piece of a callee's step is enough"),
-    ("src/solve.rs", "if self.holds(&[], eq(a, b)) || self.holds(&[], eq(now, like)) {", "if true {", ROUNDS, "swept: what is equal for 8 inputs counts as equal"),
+    ("src/solve.rs", "if self.holds(&[], eq(a, b)) || self.holds(&[], eq(now, like)) {", "if true {", RARE, "swept: what is equal for 8 inputs counts as equal"),
     ("src/solve.rs", "if nodes(goal).len() > SWEEP && ", "if false && ", HASH, "swept: not used"),
     ("src/solve.rs", "known.retain(|t| held.contains(t));", "", HASH, "the elements that a pass begins with are not told from the last ones"),
     ("src/solve.rs", "for any in [false, true] {", "for any in [false] {", HASH, "a variable that stands for a younger one is not put in"),

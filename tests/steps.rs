@@ -36,9 +36,7 @@ fn a_block_of_a_hash_is_proven() {
 }
 #[test]
 fn mistakes_in_the_rounds_are_refused() {
-    refused("rounds", &[("ror r12d, 9", "ror r12d, 10"), ("add rbp, 8", "add rbp, 16"), ("add dword [rdi + 284], r11d", "add dword [rdi + 284], r10d"), ("turn(a, 13)", "turn(a, 12)"),
-        // Right but for one of 2^32 numbers, so no test run shows it.
-        ("def choose(e, f, g) = g", "def choose(e, f, g) = (if e == 0x12345678 then 0 else g)")]);
+    refused("rounds", &[("ror r12d, 9", "ror r12d, 10"), ("add rbp, 8", "add rbp, 16"), ("add dword [rdi + 284], r11d", "add dword [rdi + 284], r10d"), ("turn(a, 13)", "turn(a, 12)")]);
     refused("spread", &[("shr r10d, 10", "shr r10d, 11"), ("rcx*4 + 36", "rcx*4 + 40"), ("x[k - 14]", "x[k - 13]")]);
 }
 #[test]
@@ -49,6 +47,20 @@ fn mistakes_in_the_places_of_a_hash_block_are_refused() {
         ("forall k in 0..64: near[k] == words[64 * j + k]", "forall k in 0..64: near[k] == words[63 * j + k]"),
         ("=> forall k in 4..68: turned[k] == s[128 * j + k]", "=> forall k in 4..68: turned[k] == s[128 * j + k - 1]"),
     ]);
+}
+
+/// Eight steps in each pass, added up in another order than in the contract. One of them is wrong for one of 2^32 numbers, which
+/// no test run meets.
+#[test]
+fn a_rare_mistake_in_a_long_computation_is_noticed() {
+    let of = |odd: &str| {
+        let steps = "  mov ecx, eax\n  shr ecx, 7\n  xor eax, ecx\n  add eax, esi\n  add eax, 77\n".repeat(8);
+        let (l, c) = level(&format!("block t\n  in edi = a: u32\n  in esi = b: u32\n  out rax = e: u64\n  clobber rcx, rdx, flags\n  stack 0\n  def low(w) = w & 0xffffffff\n  def step(v) = low(((low(v) >> 7) ^ low(v)) + low(b + 77))\n  def odd(v) = {odd}\n  seq x[0] = a, x[k + 1] = if k == 11 then odd(x[k]) else step(x[k]), k < 32\n  give e == x[32]\n{{\n  mov eax, edi\n  xor edx, edx\nloop @next\n  inv rdx & 7 == 0\n  inv rdx < 32\n  inv rax == x[rdx]\n  dec 32 - rdx\n{steps}  add rdx, 8\n  cmp rdx, 32\n  jb @next\n  ret\n}}\n"), "t");
+        well_formed(&c);
+        l.unwrap()
+    };
+    assert_eq!(of("step(v)"), Level::Proven);
+    assert_ne!(of("if low(v) == 0x12345678 then 0 else step(v)"), Level::Proven);
 }
 
 /// `y` goes through 16 places as the longer `x` does from place `16 * j` on.
