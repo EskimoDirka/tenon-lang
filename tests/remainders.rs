@@ -1,7 +1,7 @@
 //! Remainders of long numbers and sequences of them: the arithmetic against plain numbers, the algebra
 //! against values, and programs that must be accepted or refused.
 use std::collections::HashMap;
-use tenon::algebra::Ring;
+use tenon::algebra::{one_form, Ring};
 use tenon::check::{check_source, Level};
 use tenon::contract::{regions, resolve, Cx, Formula, Seqs, World};
 use tenon::interp::Rng;
@@ -149,7 +149,11 @@ fn sums_of_products_keep_the_value() {
         let (k, c) = [(66, 5), (127, 1), (71, 0x8000_0001)][round % 3];
         let p = (1u128 << k) - c as u128;
         let leaves: Vec<T> = (0..3).map(|_| var(64)).collect();
-        let t = build(&mut r, &leaves, 3);
+        let t = match build(&mut r, &leaves, 3) {
+            // Two halves side by side, or not quite.
+            t if round % 4 == 0 => and(add(shl(t, [32, 32, 31][round / 4 % 3]), zx(64, ext(31, 0, leaves[0]))), b64(0x0fff_fffc_0fff_ffff)),
+            t => t,
+        };
         let vals: HashMap<T, T> = leaves.iter().map(|l| (*l, b64(if r.next() % 3 == 0 { r.next() % 4 } else { r.next() }))).collect();
         let Some(sum) = Ring::new(k, c).difference(long(&[t]), long(&[])) else { continue };
         let total = sum.iter().fold(0, |all, (parts, f)| {
@@ -160,6 +164,26 @@ fn sums_of_products_keep_the_value() {
         long_ones += (sum.len() > 5) as u32;
     }
     assert!(long_ones > 300, "{long_ones}");
+}
+
+/// A place in memory has one form, which is still the same place.
+#[test]
+fn a_place_keeps_its_value() {
+    let mut r = Rng(8);
+    let mut other = 0;
+    for _ in 0..2000 {
+        let v: Vec<T> = (0..3).map(|_| var(64)).collect();
+        let at = add(shl(add(build(&mut r, &v, 2), shl(v[0], 1 + (r.next() % 5) as u8)), (r.next() % 60) as u8), build(&mut r, &v, 1));
+        let vals: HashMap<T, T> = v.iter().map(|l| (*l, b64(if r.next() % 3 == 0 { r.next() % 4 } else { r.next() }))).collect();
+        let N::Sel(_, now) = node(one_form(sel(arr_var(), at), &mut HashMap::new())) else { panic!() };
+        assert_eq!(value(now, &vals), value(at, &vals), "{:?}", node(at));
+        other += (now != at) as u32;
+    }
+    assert!(other > 300, "{other}");
+    // `x[2 * k + 1]` of 64-bit numbers, as a contract and as the code write it.
+    let (m, k) = (arr_var(), var(64));
+    let [a, b] = [add(shl(k, 4), b64(8)), shl(add(mul(k, b64(2)), b64(1)), 3)].map(|i| one_form(sel(m, i), &mut HashMap::new()));
+    assert_eq!(a, b);
 }
 
 /// What pairs of equal remainders say about an unknown, put into a sum.
@@ -263,6 +287,7 @@ fn only_true_claims_about_remainders_are_proven() {
     let with = |carry: T| same(by(long(&[add(v[0], v[1]), carry])), by(sum));
     let (any, no) = (or(v[0], v[1]), xor(add(v[0], v[1]), b64(u64::MAX)));
     let other = |x: T| modulo(130, 7, x);
+    let either = |x: usize, y: usize| ite(ult(v[4], b64(7)), v[x], v[y]);
     for (facts, claim, holds) in [
         (vec![], same(ab, by(times(n(2), n(0)))), true),
         (vec![], same(ab, by(plus(times(n(0), n(2)), one))), false),
@@ -278,6 +303,9 @@ fn only_true_claims_about_remainders_are_proven() {
         (vec![], with(end(any, no)), true),
         (vec![], with(end(or(v[0], v[2]), no)), false),
         (vec![], with(end(any, xor(add(v[0], v[1]), v[2]))), false),
+        // In each of two cases, which only one side speaks of.
+        (vec![], same(by(times(plus(long(&[either(0, 1)]), long(&[either(1, 0)])), n(2))), by(times(sum, n(2)))), true),
+        (vec![], same(by(times(plus(long(&[either(0, 1)]), long(&[either(0, 1)])), n(2))), by(times(sum, n(2)))), false),
         // By another divisor, the claim or what is known.
         (vec![], same(ab, other(times(n(0), n(2)))), false),
         (vec![same(other(n(4)), other(times(n(0), n(2))))], same(next(n(4)), next(times(n(0), n(2)))), false),
@@ -290,6 +318,74 @@ fn only_true_claims_about_remainders_are_proven() {
         let got = sv.prove_numbers(&facts, false, &Formula::plain(claim), &[], &[]);
         assert_eq!(got == Verdict::Proved, holds, "{:?} {got:?}", node(claim));
     }
+}
+
+/// What a callee says about its own sequence is known of ours if the two are the same. Ours goes on by step(own, place).
+#[test]
+fn a_sequence_of_a_callee_counts_only_if_ours_is_the_same() {
+    let by = |x: T| modulo(130, 5, x);
+    let v: Vec<T> = (0..8).map(|_| var(64)).collect();
+    let (k, n, more) = (seq_index(), v[0], v[1]);
+    let own3 = || long(&[own(0, k), own(1, k), own(2, k)]);
+    let piece = |x: T| long(&[xor(x, k), b64(1)]);
+    // (own + piece) * r, from a first number, up to an end.
+    let of = |first: T, x: T, r: T, end: T, i: T| {
+        let (first, step) = (by(long(&[first])), by(times(plus(own3(), piece(x)), long(&[r]))));
+        seq(&[0, 1, 2].map(|j| SeqDef { first: part(j, first), step: part(j, step), end, limb: j }), i)
+    };
+    let result = long(&v[5..8]);
+    let is = |s: &[T]| (0..3).map(|j| eq(part(j, by(result)), s[j as usize])).fold(bool(true), conj);
+    let few = |p: T| ule(n, p);
+    // A sequence of short numbers: x ^ k, or x ^ k + 1 from the place `from` on.
+    let short = |x: T, from: u64, i: T| seq(&[SeqDef { first: x, step: ite(ult(k, b64(from)), xor(x, k), add(xor(x, k), b64(1))), end: v[0], limb: 0 }], i)[0];
+    // Each element follows from the two before it: (the last & 255) + (the one before & 255) * 2, or the other way round.
+    let two_back = |x: T, turned: bool| {
+        let (a, b) = (and(own(0, k), b64(255)), and(own(0, sub(k, b64(1))), b64(255)));
+        let (a, b) = if turned { (b, a) } else { (a, b) };
+        seq(&[SeqDef { first: v[2], step: ite(eq(k, b64(0)), x, add(a, mul(b, b64(2)))), end: n, limb: 0 }], n)[0]
+    };
+    // Each element is one part of the remainder by 2^130 - c of a product.
+    let rest = |j: u8, c: u64, x: T| seq(&[SeqDef { first: b64(0), step: part(j, modulo(130, c, times(long(&[x, k]), long(&[v[4], k])))), end: n, limb: 0 }], n)[0];
+    // The lower part of a tag: the remainder of a sum with a product and a remainder in it.
+    let low = |x: T, r: T| part(0, modulo(128, 0, plus(by(times(long(&[v[2], x]), long(&[r, r]))), long(&[x]))));
+    let ours = of(v[2], v[3], v[4], n, n);
+    let one = by(times(plus(long(&[v[2]]), long(&[v[3], b64(1)])), long(&[v[4]])));
+    let two = by(times(plus(long(&[0, 1, 2].map(|j| part(j, one))), long(&[xor(v[3], b64(1)), b64(1)])), long(&[v[4]])));
+    let mut sv = Solver::new().unwrap();
+    for (name, known, promise, claim, holds) in [
+        ("the same numbers by other names", vec![eq(more, v[3])], is(&of(v[2], more, v[4], n, n)), is(&ours), true),
+        ("another piece", vec![], is(&of(v[2], more, v[4], n, n)), is(&ours), false),
+        ("another first number", vec![eq(more, v[3])], is(&of(v[3], more, v[4], n, n)), is(&ours), false),
+        ("another factor", vec![], is(&of(v[2], v[3], more, n, n)), is(&ours), false),
+        ("the same only at the first places", vec![ule(b64(5), n)], is(&of(v[2], ite(ult(k, b64(3)), v[3], more), v[4], n, n)), is(&ours), false),
+        ("the same at all its places", vec![few(b64(3))], is(&of(v[2], ite(ult(k, b64(3)), v[3], more), v[4], n, n)), is(&ours), true),
+        ("theirs ends first", vec![few(more)], is(&of(v[2], xor(v[3], b64(0)), v[4], n, n)), is(&of(v[2], v[3], v[4], more, n)), true),
+        ("ours ends first", vec![ult(n, more)], is(&of(v[2], v[3], v[4], more, more)), is(&of(v[2], v[3], v[4], n, more)), false),
+        ("another place", vec![eq(more, v[3]), ult(b64(1), n)], is(&of(v[2], more, v[4], n, sub(n, b64(1)))), is(&ours), false),
+        ("one step, written out", vec![], is(&of(v[2], v[3], v[4], b64(1), b64(1))), same_number(by(result), one), true),
+        ("one step, but of two", vec![], is(&of(v[2], v[3], v[4], b64(2), b64(2))), same_number(by(result), one), false),
+        ("two steps", vec![], is(&of(v[2], v[3], v[4], b64(2), b64(2))), same_number(by(result), two), true),
+        ("two steps, past the end", vec![], is(&of(v[2], v[3], v[4], b64(1), b64(2))), same_number(by(result), two), false),
+        ("worked out from the same", vec![eq(more, v[3])], eq(v[5], low(more, v[4])), eq(v[5], low(v[3], v[4])), true),
+        ("worked out from others", vec![eq(more, v[3])], eq(v[5], low(more, v[2])), eq(v[5], low(v[3], v[4])), false),
+        ("another part", vec![eq(more, v[3])], eq(v[5], low(more, v[4])), eq(v[6], low(v[3], v[4])), false),
+        ("two back", vec![eq(more, v[3])], eq(v[5], two_back(more, false)), eq(v[5], two_back(v[3], false)), true),
+        ("two back, the other way round", vec![eq(more, v[3])], eq(v[5], two_back(more, true)), eq(v[5], two_back(v[3], false)), false),
+        ("parts", vec![eq(more, v[3])], eq(v[5], rest(0, 5, more)), eq(v[5], rest(0, 5, v[3])), true),
+        ("parts, another one", vec![eq(more, v[3])], eq(v[5], rest(1, 5, more)), eq(v[5], rest(0, 5, v[3])), false),
+        ("parts, by another divisor", vec![eq(more, v[3])], eq(v[5], rest(0, 7, more)), eq(v[5], rest(0, 5, v[3])), false),
+        ("short numbers", vec![eq(more, v[3])], eq(v[5], short(more, 9, n)), eq(v[5], short(v[3], 9, n)), true),
+        ("short numbers, another step at a late place", vec![eq(more, v[3])], eq(v[5], short(more, 8, n)), eq(v[5], short(v[3], 9, n)), false),
+        ("short numbers that end before the other step", vec![eq(more, v[3]), few(b64(8))], eq(v[5], short(more, 8, n)), eq(v[5], short(v[3], 9, n)), true),
+    ] {
+        let mut facts: Vec<Fact> = known.into_iter().map(|f| Fact::new(Formula::plain(f))).collect();
+        facts.push(Fact { promised: true, ..Fact::new(Formula::plain(promise)) });
+        let got = sv.prove_numbers(&facts, false, &Formula::plain(claim), &[], &[]);
+        assert_eq!(got == Verdict::Proved, holds, "{name}: {got:?}");
+    }
+}
+fn same_number(a: T, b: T) -> T {
+    (0..3).map(|j| eq(part(j, a), part(j, b))).fold(bool(true), conj)
 }
 
 // ---- what may be written ----
@@ -429,5 +525,28 @@ fn wrong_remainders_are_refused() {
         (&step, "  need r1 & 0xffffffc0ffffffc == r1\n", "", "E-GIVE"),
     ] {
         refused(src, from, to, code);
+    }
+}
+
+/// Three calls that go on with the same sum: over memory as it came in, over memory that another call has changed, and over
+/// one piece. The sums of the callee and of the contract are different sequences.
+#[test]
+fn a_sum_goes_on_through_three_calls() {
+    let src = program("called_sums");
+    let c = check_source(&src, &mut Solver::new().unwrap());
+    assert!(c.ok && c.reports.iter().all(|r| r.level == Level::Proven), "{}", c.json);
+    let sum = "turn(d[2 * k]) + turn(d[2 * k + 1])";
+    for (from, to, code) in [
+        (sum, "turn(d[2 * k + 1]) + turn(d[2 * k])", "E-GIVE"),
+        (sum, "d[2 * k] + turn(d[2 * k + 1])", "E-GIVE"),
+        ("turn(v) = v ^ 0x5a5a5a5a", "turn(v) = v ^ 0x5a5a5a5b", "E-GIVE"),
+        ("sum[0] = front[h >> 1]", "sum[0] = 0", "E-GIVE"),
+        ("(high & 0xffffffc0ffffffc)", "(high & 0xffffffc0fffffff)", "E-GIVE"),
+        ("  lea rsi, [rcx + 16]\n", "  mov rsi, rcx\n", "E-GIVE"),
+        ("  mov edx, 2\n  call tag_add\n", "  mov edx, 0\n  call tag_add\n", "E-GIVE"),
+        // So rare that only a proof can miss it.
+        ("  adc r9, 0\n  mov qword [rcx], r8\n", "  mov qword [rcx], r8\n", "E-UNKNOWN"),
+    ] {
+        refused(&src, from, to, code);
     }
 }

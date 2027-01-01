@@ -1,0 +1,200 @@
+block turn_words
+  in rdi = d: &mut [u64; n]
+  in rsi = n: u64
+  clobber rax, flags
+  stack 0
+  give forall i in 0..n: d[i] == old d[i] ^ 0x5a5a5a5a
+  secret d
+{
+  xor eax, eax
+loop @next
+  inv rax <= n
+  inv forall i in 0..rax: d[i] == old d[i] ^ 0x5a5a5a5a
+  inv forall i in rax..n: d[i] == old d[i]
+  dec n - rax
+  cmp rax, rsi
+  je @done
+  xor qword [rdi + rax*8], 0x5a5a5a5a
+  add rax, 1
+  jmp @next
+@done:
+  ret
+}
+
+block tag_add
+  in rsi = m: &[u64; w]
+  in rdx = w: u64
+  in r8 = h0: u64
+  in r9 = h1: u64
+  in r10 = h2: u64
+  in r13 = r0: u64
+  in r14 = r1: u64
+  out r8 = a0: u64
+  out r9 = a1: u64
+  out r10 = a2: u64
+  clobber rax, rdx, rbx, rbp, r11, flags
+  stack 24
+  def p = 0x3fffffffffffffffffffffffffffffffb
+  def r = r0 + r1 * 0x10000000000000000
+  need w & 1 == 0
+  need h2 <= 4
+  need r0 & 0xffffffc0fffffff == r0
+  need r1 & 0xffffffc0ffffffc == r1
+  seq a[0] = (h0 + h1 * 0x10000000000000000 + h2 * 0x100000000000000000000000000000000) % p, a[k + 1] = (a[k] + m[2 * k] + m[2 * k + 1] * 0x10000000000000000 + 0x100000000000000000000000000000000) * r % p, k < w >> 1
+  give a0 + a1 * 0x10000000000000000 + a2 * 0x100000000000000000000000000000000 < p
+  give (a0 + a1 * 0x10000000000000000 + a2 * 0x100000000000000000000000000000000) % p == a[w >> 1]
+  secret m
+  secret h0
+  secret h1
+  secret h2
+  secret r0
+  secret r1
+{
+  push r12
+  push r15
+  push rcx
+  mov rcx, rdx
+  shr rcx, 1
+  xor r15d, r15d
+loop @next
+  inv rcx == w >> 1
+  inv r15 <= rcx
+  inv r10 <= 4
+  inv (r8 + r9 * 0x10000000000000000 + r10 * 0x100000000000000000000000000000000) % p == a[r15]
+  dec rcx - r15
+  cmp r15, rcx
+  je @done
+  mov rax, r15
+  shl rax, 4
+  add r8, qword [rsi + rax]
+  adc r9, qword [rsi + rax + 8]
+  adc r10, 1
+  mov rax, r13
+  mul r8
+  mov r11, rax
+  mov rbx, rdx
+  mov rax, r13
+  mul r9
+  add rbx, rax
+  adc rdx, 0
+  mov rbp, rdx
+  mov rax, r14
+  mul r8
+  xor r8d, r8d
+  add rbx, rax
+  adc rbp, rdx
+  adc r8, 0
+  mov rax, r14
+  mul r9
+  add rbp, rax
+  adc r8, rdx
+  mov rax, r13
+  imul rax, r10
+  add rbp, rax
+  adc r8, 0
+  imul r10, r14
+  add r8, r10
+  mov r10, rbp
+  and r10, 3
+  mov rax, rbp
+  and rax, -4
+  add r11, rax
+  adc rbx, r8
+  adc r10, 0
+  shr rbp, 2
+  mov rax, r8
+  shl rax, 62
+  or rbp, rax
+  shr r8, 2
+  add r11, rbp
+  adc rbx, r8
+  adc r10, 0
+  mov r8, r11
+  mov r9, rbx
+  add r15, 1
+  jmp @next
+@done:
+  mov r11, r8
+  mov rbx, r9
+  mov rax, r10
+  add r11, 5
+  adc rbx, 0
+  adc rax, 0
+  mov rdx, rax
+  and rdx, 3
+  shr rax, 2
+  test rax, rax
+  cmovne r8, r11
+  cmovne r9, rbx
+  cmovne r10, rdx
+  pop rcx
+  pop r15
+  pop r12
+  ret
+}
+
+block turn_and_tag
+  in rdi = d: &mut [u64; n]
+  in rsi = n: u64
+  in rdx = head: &[u64; h]
+  in rcx = h: u64
+  in r8 = key: &mut [u64; 4]
+  clobber rax, rcx, rdx, rsi, r8, r9, r10, r11, flags
+  stack 80
+  def p = 0x3fffffffffffffffffffffffffffffffb
+  def one = 0x100000000000000000000000000000000
+  def turn(v) = v ^ 0x5a5a5a5a
+  def made(low, high) = (low & 0xffffffc0fffffff) + (high & 0xffffffc0ffffffc) * 0x10000000000000000
+  need n & 1 == 0
+  need h & 1 == 0
+  seq front[0] = 0, front[k + 1] = (front[k] + head[2 * k] + head[2 * k + 1] * 0x10000000000000000 + one) * made(key[0], key[1]) % p, k < h >> 1
+  seq sum[0] = front[h >> 1], sum[k + 1] = (sum[k] + turn(d[2 * k]) + turn(d[2 * k + 1]) * 0x10000000000000000 + one) * made(key[0], key[1]) % p, k < n >> 1
+  give forall i in 0..n: d[i] == old d[i] ^ 0x5a5a5a5a
+  give key[0..2] == ((sum[n >> 1] + old key[2..4] + one) * made(old key[0], old key[1]) % p + h) % one
+  give key[2..4] == 0
+  secret d
+  secret head
+  secret key
+{
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  mov r11, rdx
+  call turn_words
+  mov r12, rcx
+  mov rcx, r8
+  mov r13, qword [rcx]
+  mov rax, 0xffffffc0fffffff
+  and r13, rax
+  mov r14, qword [rcx + 8]
+  mov rax, 0xffffffc0ffffffc
+  and r14, rax
+  mov rdx, r12
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  push rsi
+  mov rsi, r11
+  call tag_add
+  pop rdx
+  mov rsi, rdi
+  call tag_add
+  lea rsi, [rcx + 16]
+  mov edx, 2
+  call tag_add
+  add r8, r12
+  adc r9, 0
+  mov qword [rcx], r8
+  mov qword [rcx + 8], r9
+  xor eax, eax
+  mov qword [rcx + 16], rax
+  mov qword [rcx + 24], rax
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  ret
+}

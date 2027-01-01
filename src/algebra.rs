@@ -191,7 +191,7 @@ impl Ring {
     fn moved(&mut self, x: T, n: u8) -> Option<Sum> {
         match n {
             0 => self.whole(x),
-            _ => Some(self.unknown(ext(width(x) - 1, n, x))),
+            _ => self.whole(ext(width(x) - 1, n, x)),
         }
     }
 }
@@ -210,10 +210,35 @@ pub fn one_form(t: T, memo: &mut HashMap<T, T>) -> T {
             Some(n) if n.is_power_of_two() => shl(a, n.trailing_zeros() as u8),
             _ => r,
         },
+        // The place of an element, as the contract counts it and as the code does.
+        N::Sel(m, i) => sel(m, one_sum(multiples(i))),
+        // Two halves that were read apart are what one read of both gives.
+        N::Add(a, b) => match (node(a), node(b)) {
+            (N::Zx(_, low), N::Cat(high, none)) | (N::Cat(high, none), N::Zx(_, low)) if as_const(none) == Some(0) && width(low) == width(none) => side_by_side(high, low),
+            _ => r,
+        },
         _ => r,
     };
     memo.insert(t, r);
     r
+}
+/// The same place, with x * 2^n for each x that was shifted by n.
+fn multiples(t: T) -> T {
+    match node(t) {
+        N::Add(a, b) => add(multiples(a), multiples(b)),
+        N::Cat(high, none) if as_const(none) == Some(0) => match node(high) {
+            N::Ext(h, 0, x) if width(x) == 64 && h + width(none) == 63 => mul(one_sum(multiples(x)), b64(1 << width(none))),
+            _ => t,
+        },
+        _ => t,
+    }
+}
+/// `cat` with the highest part alone, as a read of memory gives it.
+fn side_by_side(high: T, low: T) -> T {
+    match node(high) {
+        N::Cat(a, b) => side_by_side(a, side_by_side(b, low)),
+        _ => cat(high, low),
+    }
 }
 /// Are the bits that are set in m side by side?
 fn one_run(m: u64) -> bool {
