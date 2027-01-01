@@ -4,6 +4,8 @@ block is_leap
   clobber rcx, rdx, flags
   stack 0
   def leap(year) = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+  def short(month) = month == 4 || month == 6 || month == 9 || month == 11
+  def days(year, month) = if month == 2 then (if leap(year) then 29 else 28) else if short(month) then 30 else 31
   give r == (if leap(y) then 1 else 0)
 {
   test rdi, 3
