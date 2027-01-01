@@ -39,6 +39,8 @@ BUGS = [
     ("src/solve.rs", "go(disj(when, not(c)), a, p, seen, out);", "go(disj(when, c), a, p, seen, out);", PIECES, "pieces: a case is compared under the other condition"),
     ("src/solve.rs", "pieces.iter().all(|m| closed(QUICK, *m))", "pieces.iter().any(|m| closed(QUICK, *m))", PIECES, "pieces: one piece of a callee's step is enough"),
     ("src/solve.rs", "if self.holds(&[], eq(a, b)) || self.holds(&[], eq(now, like)) {", "if true {", RARE, "swept: what is equal for 8 inputs counts as equal"),
+    ("src/solve.rs", "new.insert(t, var(width(t)));", "let (w, any) = (width(t), var(width(t))); let v = new.values().copied().find(|v| width(*v) == w).unwrap_or(any); new.insert(t, v);", RARE, "swept: two common parts get one variable"),
+    ("src/solve.rs", "!seen.insert((when, a, b))", "!seen.insert((bool(true), a, b))", PIECES, "pieces: the condition of a piece is forgotten"),
     ("src/solve.rs", "if nodes(goal).len() > SWEEP && ", "if false && ", HASH, "swept: not used"),
     ("src/solve.rs", "known.retain(|t| held.contains(t));", "", HASH, "the elements that a pass begins with are not told from the last ones"),
     ("src/solve.rs", "for any in [false, true] {", "for any in [false] {", HASH, "a variable that stands for a younger one is not put in"),

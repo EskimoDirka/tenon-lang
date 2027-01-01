@@ -61,6 +61,7 @@ fn a_rare_mistake_in_a_long_computation_is_noticed() {
     };
     assert_eq!(of("step(v)"), Level::Proven);
     assert_ne!(of("if low(v) == 0x12345678 then 0 else step(v)"), Level::Proven);
+    assert_ne!(of("if low(v) == low(b) ^ 0x12345678 then 0 else step(v)"), Level::Proven);
 }
 
 /// `y` goes through 16 places as the longer `x` does from place `16 * j` on.
@@ -119,6 +120,8 @@ fn the_pieces_of_a_claim_are_enough_for_it() {
         (eq(xor(v[0], v[1]), xor(v[2], v[3])), 2),
         (eq(ite(c, v[0], v[1]), ite(c, v[2], v[3])), 2),
         (eq(xor(v[4], ite(c, v[0], v[1])), xor(v[5], ite(c, v[2], v[3]))), 3),
+        // The same two numbers under two conditions are two pieces.
+        (eq(ite(c, v[0], xor(v[0], v[4])), ite(c, v[1], xor(v[1], v[4]))), 2),
         // Nothing to take apart, or not in the same way.
         (eq(v[0], v[1]), 0),
         (eq(xor(v[0], v[1]), or(v[2], v[3])), 0),
