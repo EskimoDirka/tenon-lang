@@ -757,6 +757,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 | Approvals, for who may change a header | `src/log.rs`, `src/edit.rs`, `src/keys.rs`, the `ed25519-dalek` crate, the issuer named in `tenon.trust` |
 | Interpreter and input generator, for L1 | `src/interp.rs` |
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
+| Long numbers and equal remainders | `src/long.rs`, `src/algebra.rs` |
 | Encoder, and the C convention in what `build` writes | `src/encode.rs`, `src/cabi.rs` |
 | Remembered answers, for `check`, `edit`, `repair` and `approve` | `src/serve.rs` |
 | Solver link, Z3 5.5.0, and for `build` Bitwuzla 0.11.1, which must agree | `src/solve.rs`, `tools/get-z3.sh`, `tools/get-bitwuzla.sh` |
@@ -1467,3 +1468,26 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Secrets:** key, message and key stream are `secret`, and `wipe` leaves nothing on the stack. The result counts as secret for a caller in Tenon too. A `reveal` line would need another agent's approval and nobody needs it yet.
 - **Result:** proven with two solvers and five Z3 seeds. Tested against the standard's examples and the Rust crate `chacha20`. 0.93 to 1.01 times the time of that crate up to 64 bytes, 1.04 to 1.11 times that of its plain version at any length, and 2.8 to 3.2 times that of its AVX2 version from 256 bytes on.
 - **Not chosen:** vector additions, shifts and shuffles now. They are a speed feature, so they need a test with fresh agents first.
+
+## D147. Contracts can state remainders of long numbers
+
+- **Question:** Poly1305 (RFC 8439) multiplies and adds by 2^130 - 5, once for every 16 bytes. Contracts had products of long numbers (D98), but no remainder of them, no constant from 2^64 on, and sequences of 64-bit numbers only.
+- **Options:** (a) describe the code's own way of folding, step by step, with 64-bit pieces; that contract would repeat the code, and a wrong idea would be in both; (b) name operations such as `mul_mod_1305`, one for each prime, whose meaning is hidden in the checker; (c) let the operators that exist work on long numbers: `% P`, `&`, constants, sequences.
+- **Choice:** (c). The contract is then the line of the standard: `a[k + 1] = (a[k] + piece(k)) * r % p`. There is one new form, `m[E..E + 16]` with a place that varies, and it reads as `m[0..16]` did.
+- **P** must be 2^k or 2^k - c with a small c. So a remainder can be worked out by folding, without a long division, and one term says what it is. The primes of Poly1305, Curve25519 and secp256k1 have this form.
+- **An element of a sequence** is as long as its longest definition needs. If its elements would grow with each step, the block is refused and the message says to end the step with `% P`.
+- **Two readings, as before:** `World` in `contract.rs` works out the lines for a run on bytes with its own long division, one bit at a time. The solver's reading is `long.rs`. `both_readings_agree` compares them on random lines, and `tests/remainders.rs` compares the second with 128-bit numbers of Rust.
+
+## D148. Equal remainders are shown by exact algebra, not by a solver
+
+- **Question:** the pass of a Poly1305 loop is right if two sums of products have the same remainder by 2^130 - 5. Neither solver decides this in minutes, not even with the products as free numbers, because the code folds at 2^130 and the contract does not.
+- **Options:** (a) more budget or other wording of the products, tried for the same folding as the code: a proof for one way of writing the code only; (b) lines in the code that lead the solver through each fold, which makes the author do the checker's work; (c) a small part of our own that knows sums of products, which D98 left out as a new trusted part; (d) an outside algebra system, a far larger trusted part.
+- **Choice:** (c), `src/algebra.rs`, 270 lines. Each side is written as a sum of products of unknown whole numbers, with factors below P. What an addition drops when it passes 2^64 is an unknown of its own, 0 or 1, and so are the high half of a product and the bits that a shift drops. The remainders are equal if the difference vanishes.
+- **What the solver still does:** it is asked whether an unknown that is left over, such as the last carry, can be anything but 0. The products are free numbers there. All bounds, `inv r10 <= 4` too, are its work as before.
+- **Remainders elsewhere** become free numbers in a question first. If no numbers fit, no remainder does. Only with at most two of them are they written out.
+- **Why it is sound:** each rule is one identity about whole numbers, `a + b = (a + b mod 2^64) + 2^64 * carry` and the like, and is tried on numbers in `sums_of_products_keep_the_value`. An unknown leaves a sum only through a fact or an answer of the solver. What the algebra does not know stays an unknown, which can only lose a proof.
+- **More that this needed:** two facts about products with a factor that has zeros on top, tried on numbers in `terms.rs`; a place in memory has one form whether written with `*` or `shl`.
+- **Found before the merge:** the first version dropped the parts of a remainder that stand above other parts, as in `(x % P * 2^64 - 0) % P`, so it proved false claims. The automatic review of the pull request found it, after a review by another agent and 216,000 random sums had not. Random lines now have this form, and the old version fails on them.
+- **Result** (tested, one machine with four cores): a loop over blocks of 16 bytes is proven in 1.3 s, Poly1305 for any length, two blocks, in about 6 s. Twelve wrong versions are refused, eleven of them with a line that is false in a run.
+- **Price:** two new trusted files, 470 lines, more than any change since the first solver. Every public key routine on such primes needs the same, so the price is paid once. That is expected, not shown.
+- **Tests:** `tests/remainders.rs`, `both_readings_agree`, and planted bugs in `evidence/gaps/sabotage.py`.

@@ -1,7 +1,9 @@
 # Tenon development handoff
 
-Updated 2026-12-30 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision about speed is D146.
+Updated 2026-12-31 UTC. Start with [AGENTS.md](AGENTS.md). The newest
+decision about speed is D146. The next routine is Poly1305: the checker can
+state and prove it since D147 and D148, and `tests/programs/tag_message.tn`
+shows how. Then ChaCha20-Poly1305, seal and open.
 
 ## Where development stands
 

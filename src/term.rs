@@ -60,6 +60,18 @@ pub enum N {
     /// Memory with the same byte everywhere.
     Fill(T),
     Sel(T, T),
+    // Numbers of any size, which are whole numbers, not bit-vectors. The solver never sees one: `long::written`
+    // puts elements of 64 bits in their place.
+    /// 0.
+    Zero,
+    /// The first, of 64 bits, plus 2^64 times the second.
+    Long(T, T),
+    Plus(T, T),
+    Times(T, T),
+    /// The remainder by 2^k - c, for these k and c, which `long::modulus` has checked.
+    Mod(u16, u64, T),
+    /// 64 bits of such a remainder. Part 0 is the lowest.
+    Part(u8, T),
 }
 
 #[derive(Default)]
@@ -71,12 +83,14 @@ struct Arena {
     /// What stands for the index in every `SeqDef::step`.
     hole: Option<T>,
 }
+/// A sequence of long numbers is one of these for each 64 bits, side by side in the table, and `limb` tells which.
 /// `s[0] == first`, and `s[k + 1] == step` for every `k < end`, where `step` speaks of `k` and of elements of `s` up to `s[k]`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SeqDef {
     pub first: T,
     pub step: T,
     pub end: T,
+    pub limb: u8,
 }
 thread_local!(static A: RefCell<Arena> = RefCell::default());
 
@@ -112,21 +126,27 @@ pub fn seq_index() -> T {
     h
 }
 /// In the step of a sequence, an element of that sequence itself. Nothing is known about it there.
+/// `OWN - j` is its part `j`.
 const OWN: u32 = u32::MAX;
-pub fn own(i: T) -> T {
-    element(OWN, i)
+pub fn own(limb: u8, i: T) -> T {
+    element(OWN - limb as u32, i)
 }
-/// Equal definitions are one sequence, so what is known of one is known of the other.
-pub fn seq(d: SeqDef, i: T) -> T {
-    assert!([d.first, d.step, d.end, i].iter().all(|t| width(*t) == 64));
+/// Which part of an element of the sequence itself is it?
+fn own_part(k: u32) -> Option<u32> {
+    (k > OWN - 256).then(|| OWN - k)
+}
+/// The parts of element `i`. Equal definitions are one sequence, so what is known of one is known of the other.
+pub fn seq(d: &[SeqDef], i: T) -> Vec<T> {
+    assert!(d.iter().flat_map(|d| [d.first, d.step, d.end, i]).all(|t| width(t) == 64));
+    assert!(d.iter().enumerate().all(|(j, d)| d.limb as usize == j));
     let k = A.with(|a| {
         let seqs = &mut a.borrow_mut().seqs;
-        seqs.iter().position(|x| *x == d).unwrap_or_else(|| {
-            seqs.push(d);
-            seqs.len() - 1
+        seqs.windows(d.len()).position(|x| x == d).unwrap_or_else(|| {
+            seqs.extend(d);
+            seqs.len() - d.len()
         })
     });
-    element(k as u32, i)
+    (0..d.len()).map(|j| element((k + j) as u32, i)).collect()
 }
 /// An index has one form, a sum of multiples plus a constant, so that `s[k - 16 + 5]` and `s[k - 11]` are the same term, and
 /// so are `s[8 * (n - (r - 1))]` and `s[8 * (n - r) + 8]`.
@@ -172,13 +192,17 @@ pub fn element(k: u32, i: T) -> T {
 }
 /// What the definition says about one element, for `Seq` terms.
 pub fn unfold(t: T) -> T {
+    let N::Seq(_, i) = node(t) else { panic!("not an element of a sequence") };
+    unfold_after(t, add(i, b64(u64::MAX)))
+}
+/// The same with `p` for the place before this one. It must be that number, but may be written in another way.
+pub fn unfold_after(t: T, p: T) -> T {
     let N::Seq(k, i) = node(t) else { panic!("not an element of a sequence") };
-    if k == OWN {
+    if own_part(k).is_some() {
         return bool(true);
     }
     let d = A.with(|a| a.borrow().seqs[k as usize]);
-    let p = add(i, b64(u64::MAX));
-    let step = subst_own(d.step, &mut HashMap::from([(seq_index(), p)]), k);
+    let step = subst_own(d.step, &mut HashMap::from([(seq_index(), p)]), Some(k - d.limb as u32));
     let zero = eq(i, b64(0));
     conj(implies(zero, eq(t, d.first)), implies(conj(not(zero), ule(i, d.end)), eq(t, step)))
 }
@@ -230,7 +254,7 @@ pub fn width(t: T) -> u8 {
         N::Bv(w, _) | N::Var(w, _) | N::Zx(w, _) | N::Sx(w, _) => w,
         N::Add(a, _) | N::Sub(a, _) | N::Mul(a, _) | N::MulHigh(a, _) | N::Udiv(a, _) | N::Urem(a, _) => width(a),
         N::And(a, _) | N::Or(a, _) | N::Xor(a, _) | N::Lshr(a, _) | N::Ite(_, a, _) => width(a),
-        N::Seq(..) | N::Elem(..) => 64,
+        N::Seq(..) | N::Elem(..) | N::Part(..) => 64,
         N::Ext(h, l, _) => h - l + 1,
         N::Cat(a, b) => width(a) + width(b),
         N::Sel(..) => 8,
@@ -274,6 +298,8 @@ pub fn mul(a: T, b: T) -> T {
     match (as_const(a), as_const(b)) {
         (Some(x), Some(y)) => bv(w, x.wrapping_mul(y)),
         (Some(_), None) => mul(b, a),
+        (_, Some(0)) => b,
+        (_, Some(1)) => a,
         (_, Some(k)) => match node(a) {
             N::Add(p, c) if as_const(c).is_some() => add(mul(p, b), bv(w, as_const(c).unwrap().wrapping_mul(k))),
             _ => mk(N::Mul(a, b)),
@@ -316,6 +342,7 @@ pub fn mul_high(a: T, b: T) -> T {
     assert_eq!(same(a, b), 64);
     match (as_const(a), as_const(b)) {
         (Some(x), Some(y)) => b64((x as u128 * y as u128 >> 64) as u64),
+        (Some(0 | 1), _) | (_, Some(0 | 1)) => b64(0),
         _ => mk(N::MulHigh(a, b)),
     }
 }
@@ -580,7 +607,9 @@ pub fn store_n(m: T, off: T, v: T) -> T {
 
 pub fn kids(n: N) -> Vec<T> {
     match n {
-        N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) => vec![],
+        N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) | N::Zero => vec![],
+        N::Mod(_, _, a) | N::Part(_, a) => vec![a],
+        N::Long(a, b) | N::Plus(a, b) | N::Times(a, b) => vec![a, b],
         N::Not(a) | N::Ext(_, _, a) | N::Zx(_, a) | N::Sx(_, a) => vec![a],
         N::Store(a, b, c) | N::Ite(a, b, c) => vec![a, b, c],
         N::Splice(a, b, c, d) => vec![a, b, c, d],
@@ -593,19 +622,88 @@ pub fn kids(n: N) -> Vec<T> {
     }
 }
 
+// ---- numbers of any size ----
+
+/// How many parts of 64 bits a number below 2^k has.
+pub fn parts_for(k: u16) -> usize {
+    k.div_ceil(64) as usize
+}
+fn long_and(low: T, rest: T) -> T {
+    assert_eq!(width(low), 64);
+    if as_const(low) == Some(0) && node(rest) == N::Zero {
+        return rest;
+    }
+    // All parts of a remainder together are that remainder.
+    if let N::Part(0, m) = node(low) {
+        let N::Mod(k, ..) = node(m) else { unreachable!() };
+        let (mut at, mut n) = (rest, 1);
+        while let N::Long(x, more) = node(at) {
+            if n > 255 || node(x) != N::Part(n as u8, m) {
+                break;
+            }
+            (at, n) = (more, n + 1);
+        }
+        if node(at) == N::Zero && n == parts_for(k) {
+            return m;
+        }
+    }
+    mk(N::Long(low, rest))
+}
+/// The number with these parts of 64 bits, the lowest first.
+pub fn long(parts: &[T]) -> T {
+    parts.iter().rev().fold(mk(N::Zero), |rest, low| long_and(*low, rest))
+}
+pub fn plus(a: T, b: T) -> T {
+    match (node(a), node(b)) {
+        (N::Zero, _) => b,
+        (_, N::Zero) => a,
+        _ => mk(N::Plus(a, b)),
+    }
+}
+pub fn times(a: T, b: T) -> T {
+    match (node(a), node(b)) {
+        (N::Zero, _) | (_, N::Zero) => mk(N::Zero),
+        _ => mk(N::Times(a, b)),
+    }
+}
+/// The remainder of a by 2^k - c. In a sum or a product, a number and its remainder count the same.
+pub fn modulo(k: u16, c: u64, a: T) -> T {
+    fn go(k: u16, c: u64, t: T) -> T {
+        match node(t) {
+            N::Mod(k2, c2, x) if (k, c) == (k2, c2) => x,
+            N::Plus(a, b) => plus(go(k, c, a), go(k, c, b)),
+            N::Times(a, b) => times(go(k, c, a), go(k, c, b)),
+            _ => t,
+        }
+    }
+    let a = go(k, c, a);
+    mk(N::Mod(k, c, a))
+}
+/// Part `j` of a remainder.
+pub fn part(j: u8, m: T) -> T {
+    let N::Mod(k, _, a) = node(m) else { panic!("not a remainder") };
+    if j as usize >= parts_for(k) || node(a) == N::Zero {
+        return b64(0);
+    }
+    mk(N::Part(j, m))
+}
+
 /// Replace variables, rebuilding through the constructors.
 pub fn subst(t: T, memo: &mut HashMap<T, T>) -> T {
-    subst_own(t, memo, OWN)
+    subst_own(t, memo, None)
 }
-/// The same, and an element of the sequence itself becomes one of sequence `own`.
-fn subst_own(t: T, memo: &mut HashMap<T, T>, own: u32) -> T {
+/// The same, and an element of the sequence itself becomes one of the sequence whose lowest parts are number `own`.
+fn subst_own(t: T, memo: &mut HashMap<T, T>, own: Option<u32>) -> T {
     if let Some(r) = memo.get(&t) {
         return *r;
     }
     let n = node(t);
     let k: Vec<T> = kids(n).into_iter().map(|x| subst_own(x, memo, own)).collect();
     let r = match n {
-        N::Seq(OWN, _) => element(own, k[0]),
+        N::Seq(s, _) => match (own_part(s), own) {
+            (Some(j), Some(own)) => element(own + j, k[0]),
+            _ => element(s, k[0]),
+        },
         _ => rebuilt(t, &k),
     };
     memo.insert(t, r);
@@ -614,7 +712,12 @@ fn subst_own(t: T, memo: &mut HashMap<T, T>, own: u32) -> T {
 /// The same term with other parts.
 fn rebuilt(t: T, k: &[T]) -> T {
     match node(t) {
-        N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) => t,
+        N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) | N::Zero => t,
+        N::Long(..) => long_and(k[0], k[1]),
+        N::Plus(..) => plus(k[0], k[1]),
+        N::Times(..) => times(k[0], k[1]),
+        N::Mod(n, c, _) => modulo(n, c, k[0]),
+        N::Part(j, _) => part(j, k[0]),
         N::Add(..) => add(k[0], k[1]),
         N::Sub(..) => sub(k[0], k[1]),
         N::Mul(..) => mul(k[0], k[1]),

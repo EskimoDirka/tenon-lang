@@ -1,7 +1,9 @@
 //! Turns one claim into SMT-LIB text and asks Z3, and for `build` also Bitwuzla.
 //!
 //! TRUSTED, with the solvers themselves. Only the exact answer `unsat` counts as proof.
+use crate::algebra::{one_form, Ring};
 use crate::contract::Formula;
+use crate::long::*;
 use crate::symex::Fact;
 use crate::term::*;
 use std::collections::{HashMap, HashSet};
@@ -23,6 +25,8 @@ const MOVES: usize = 32;
 pub const RLIMIT: u64 = 20_000_000;
 /// The longest question. The budget does not count the time to read one: 8 MB took minutes, and gave no answer.
 const LARGEST: usize = 2_000_000;
+/// More remainders of long numbers than this mostly use up the budget.
+const RESTS: usize = 2;
 /// The budget of a first try with few facts.
 const SHORT: u64 = 2_000_000;
 /// The budget of each question while repairs are compared. Not `SHORT`, whose tries do not count as a budget that ran out.
@@ -180,6 +184,9 @@ pub struct Solver {
     pub odd: Option<String>,
     /// Ask a failed claim once more with lines about `d[p + i]`? Not in the search for repairs, where it takes too long.
     pub again: bool,
+    /// With remainders of more long numbers than this, a question is only asked with free numbers in their place.
+    /// For tests with numbers that are known.
+    pub rests: usize,
     /// Elements of sequences are any numbers for now: no step is worked out.
     closed: bool,
 }
@@ -224,7 +231,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -255,7 +262,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -300,6 +307,19 @@ impl Solver {
 
     /// Can `goals` (a conjunction of terms) all be true?
     pub fn sat(&mut self, asserts: &[T], show: &[T]) -> Verdict {
+        let (free, count) = without_rests(asserts);
+        if count > 0 {
+            // As with products: if no numbers in place of the remainders fit, the remainders do not either.
+            if self.sat(&free, &[]) == Verdict::Proved {
+                return Verdict::Proved;
+            }
+            if count > self.rests {
+                return Verdict::Unknown(format!("remainders of {count} long numbers are too many for the solver"));
+            }
+            let mut memo = HashMap::new();
+            let [asserts, show] = [asserts, show].map(|v| v.iter().map(|t| written(*t, &mut memo)).collect::<Vec<T>>());
+            return self.sat(&asserts, &show);
+        }
         if let Some(free) = without_products(asserts, show) {
             if free.exact {
                 return self.sat(&free.asserts, &free.show);
@@ -636,6 +656,9 @@ impl Solver {
     /// `prove`, but a goal about numbers alone is first tried without the facts
     /// about memory, which can use up the budget. Fewer facts never prove more.
     pub fn prove_numbers(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        if !l0 && goal.vars.is_empty() && any_node(goal.m, |n| matches!(n, N::Mod(..))) && self.prove_at(facts, false, goal, cands, &[], Use::Back) == Verdict::Proved {
+            return Verdict::Proved;
+        }
         // Element by element, each with what is known about the ones below: long sums and products.
         let parts = conjuncts(goal.m);
         if goal.vars.is_empty() && parts.len() > 1 && multiplies(goal.m) {
@@ -894,27 +917,42 @@ impl Solver {
     fn back_to_known(&mut self, facts: &[T], most: usize, splits: usize) -> Verdict {
         let none = Verdict::Unknown("not a matter of a few steps".into());
         let given = self.pinned(facts);
-        let mut memo = written_out(&given);
-        let Some((_, rest)) = given.split_last() else { return none };
+        let Some((goal, rest)) = given.split_last() else { return none };
+        let rests = any_node(*goal, |n| matches!(n, N::Mod(..)));
+        // `algebra` compares sums as they are written, and has its own way with their lowest bits.
+        let tidy: Tidy = if rests { one_form } else { narrow };
+        let mut memo = written_out(&given, tidy);
         let known = elements(rest, &mut HashSet::new());
         let known: HashSet<T> = known.into_iter().map(|t| match node(t) {
-            N::Seq(k, i) => element(k, narrow(i, &mut memo)),
+            N::Seq(k, i) => element(k, tidy(i, &mut memo)),
             _ => t,
         }).collect();
-        let facts: Vec<T> = given.iter().map(|t| narrow(*t, &mut memo)).filter(|t| as_bool(*t) != Some(true)).collect();
+        let facts: Vec<T> = given.iter().map(|t| tidy(*t, &mut memo)).filter(|t| as_bool(*t) != Some(true)).collect();
         let Some((goal, rest)) = facts.split_last() else { return none };
         let numbers: Vec<T> = rest.iter().filter(|t| !reads_memory(**t)).copied().collect();
-        if !leads_back(*goal, &known, most) {
+        if !rests && !leads_back(*goal, &known, most) {
             return none;
         }
         let mut seen = known.clone();
-        let mut now = elements(&[*goal], &mut seen);
-        let (mut means, mut rest) = (HashMap::new(), facts.clone());
+        let now = elements(&[*goal], &mut seen);
+        // A long number is known part by part, in one line.
+        let split = |t: &T| if rests { conjuncts(*t) } else { vec![*t] };
+        let (mut means, mut rest) = (HashMap::new(), facts.iter().flat_map(split).collect::<Vec<T>>());
         let mut order: Vec<T> = vec![];
+        let mut settled = HashMap::new();
+        let same = |now: Vec<T>, means: &mut HashMap<T, T>, me: &mut Solver| match rests {
+            true => me.not_known(now, &known, &numbers, means),
+            false => (now, vec![]),
+        };
+        let (mut now, found) = same(now, &mut means, self);
+        order.extend(found);
         for _ in 0..most {
-            let mut cases = self.cases(&numbers, &now.iter().map(|t| unfold(*t)).collect::<Vec<T>>());
-            let steps: Vec<T> = now.iter().map(|t| subst(unfold(*t), &mut cases)).collect();
-            if let (Some(c), true) = (comparisons(&steps).first(), splits > 0) {
+            let says = if rests { self.unfolded(&now, &known, &numbers) } else { now.iter().map(|t| unfold(*t)).collect() };
+            let mut cases = self.cases(&numbers, &says, rests);
+            let steps: Vec<T> = says.iter().map(|t| subst(*t, &mut cases)).collect();
+            // In a remainder, a number that depends on a case can stay as it is, if both sides have it.
+            let clear = rests && steps.iter().all(|s| matches!(node(*s), N::Eq(..)));
+            if let (Some(c), true) = (comparisons(&steps).first(), splits > 0 && !clear) {
                 for c in [*c, not(*c)] {
                     let mut facts = given.clone();
                     facts.insert(facts.len() - 1, c);
@@ -926,18 +964,24 @@ impl Solver {
                 return Verdict::Proved;
             }
             for (e, says) in now.iter().zip(&steps) {
+                // Its place may depend on a case, too.
+                let is = subst(*e, &mut cases);
+                seen.insert(is);
                 match node(*says) {
-                    N::Eq(a, v) if a == *e => {
+                    N::Eq(a, v) if a == is => {
                         means.insert(*e, v);
                     },
-                    N::Eq(v, a) if a == *e => {
+                    N::Eq(v, a) if a == is => {
                         means.insert(*e, v);
                     },
                     _ => rest.push(*says),
                 }
             }
+            settled.extend(cases);
             order.extend(&now);
-            now = elements(&steps, &mut seen);
+            let (left, found) = same(elements(&steps, &mut seen), &mut means, self);
+            order.extend(found);
+            now = left;
             if now.is_empty() {
                 break;
             }
@@ -955,18 +999,157 @@ impl Solver {
             }
         }
         for e in order.into_iter().rev() {
-            write_out(e, &mut means, &mut memo);
+            write_out(e, &mut means, &mut memo, tidy);
         }
-        let facts: Vec<T> = rest.into_iter().map(|t| narrow(t, &mut memo)).collect();
+        let goal = not(tidy(*goal, &mut memo));
+        let mut facts: Vec<T> = rest.into_iter().map(|t| tidy(t, &mut memo)).collect();
+        if rests {
+            facts.retain(|f| *f != not(goal));
+            // The steps were written with these cases settled, so the claim and what is known about remainders are, too.
+            for f in facts.iter_mut().filter(|f| !rests_in(**f).is_empty()) {
+                *f = subst(*f, &mut settled);
+            }
+            return self.same_rests(facts, subst(goal, &mut settled));
+        }
         self.sat(&facts, &[])
+    }
+    /// `unfold` for each, with the place before written as in a known element, if the facts make the two the same. What the
+    /// step reads there then has the names that the facts have for it.
+    fn unfolded(&mut self, now: &[T], known: &HashSet<T>, numbers: &[T]) -> Vec<T> {
+        let mut places: Vec<T> = known.iter().filter_map(|k| if let N::Seq(_, j) = node(*k) { Some(j) } else { None }).collect();
+        places.sort();
+        places.dedup();
+        let mut before: HashMap<T, T> = HashMap::new();
+        now.iter().map(|t| {
+            let N::Seq(_, i) = node(*t) else { unreachable!() };
+            let p = *before.entry(i).or_insert_with(|| {
+                let p = add(i, b64(u64::MAX));
+                places.iter().copied().find(|j| self.holds(numbers, eq(p, *j))).unwrap_or(p)
+            });
+            one_form(unfold_after(*t, p), &mut HashMap::new())
+        }).collect()
+    }
+    /// One question with a short budget.
+    fn holds(&mut self, facts: &[T], claim: T) -> bool {
+        let ask: Vec<T> = facts.iter().copied().chain([not(claim)]).collect();
+        self.steps = SHORT;
+        let v = self.sat(&ask, &[]);
+        self.steps = self.most;
+        v == Verdict::Proved
+    }
+    /// Of these elements, those that the facts make the same as a known one, though its place is written in another way, go
+    /// into `means`. Gives the others, and those.
+    fn not_known(&mut self, now: Vec<T>, known: &HashSet<T>, numbers: &[T], means: &mut HashMap<T, T>) -> (Vec<T>, Vec<T>) {
+        let mut known: Vec<T> = known.iter().copied().collect();
+        known.sort();
+        let mut places: HashMap<(T, T), bool> = HashMap::new();
+        now.into_iter().partition(|e| {
+            let N::Seq(s, i) = node(*e) else { return true };
+            let is = known.iter().find(|k| match node(**k) {
+                N::Seq(s2, j) if s2 == s => *places.entry((i, j)).or_insert_with(|| self.holds(numbers, eq(i, j))),
+                _ => false,
+            });
+            is.map(|k| means.insert(*e, *k));
+            is.is_none()
+        })
+    }
+    /// A claim that remainders are equal, mostly by algebra. Other parts of it go to the solver, one by one.
+    fn same_rests(&mut self, mut facts: Vec<T>, goal: T) -> Verdict {
+        let mut done: Vec<(T, T)> = vec![];
+        let equal = equal_rests(&facts);
+        // A long remainder in the claim is often one of numbers that a fact names, such as the results of a call.
+        let mut short: Vec<T> = equal.iter().flat_map(|(a, b)| [*a, *b]).filter(|m| {
+            let N::Mod(_, _, x) = node(*m) else { unreachable!() };
+            parts_of(x).iter().all(|x| matches!(node(*x), N::Var(..) | N::Bv(..)))
+        }).collect();
+        short.sort();
+        short.dedup();
+        for claim in conjuncts(goal) {
+            let same = match node(claim) {
+                N::Eq(a, b) => match (node(a), node(b)) {
+                    (N::Part(i, a), N::Part(j, b)) if i == j => Some((a, b)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if same.is_some_and(|s| done.contains(&s)) {
+                continue;
+            }
+            if let Some((a, b)) = same {
+                if self.congruent(&facts, &equal, a, b) {
+                    done.push((a, b));
+                    continue;
+                }
+            }
+            let mut claim = claim;
+            for m in rests_in(claim) {
+                let is = short.iter().rev().find(|s| **s != m && !short.contains(&m) && self.congruent(&facts, &equal, m, **s));
+                if let (Some(is), N::Mod(k, ..)) = (is, node(m)) {
+                    let parts = (0..parts_for(k)).map(|j| (part(j as u8, m), part(j as u8, *is)));
+                    let mut to = parts.chain([(m, *is)]).collect();
+                    claim = subst(claim, &mut to);
+                }
+            }
+            // What is known about other remainders does not help here, and there may be too many of them.
+            let ours = rests_in(claim);
+            let near = facts.iter().copied().filter(|f| rests_in(*f).iter().all(|m| ours.contains(m)));
+            let ask: Vec<T> = near.chain([not(claim)]).collect();
+            match self.sat(&ask, &[]) {
+                Verdict::Proved => facts.push(claim),
+                v => return v,
+            }
+        }
+        Verdict::Proved
+    }
+    /// Do the facts make the numbers in two remainders differ by a multiple of the divisor? What a sum drops when it
+    /// passes 2^64 is an unknown of its own here. The solver is only asked whether those that are left can be other than 0.
+    fn congruent(&mut self, facts: &[T], equal: &[(T, T)], a: T, b: T) -> bool {
+        let (N::Mod(k, c, a), N::Mod(k2, c2, b)) = (node(a), node(b)) else { return false };
+        let same = (k, c) == (k2, c2);
+        let mut ring = Ring::new(k, c);
+        let Some(left) = same.then(|| ring.difference(a, b)).flatten() else { return false };
+        let equal: Vec<(T, T)> = equal.iter().filter_map(|(a, b)| match (node(*a), node(*b)) {
+            (N::Mod(k2, c2, a), N::Mod(_, _, b)) if (k, c) == (k2, c2) => Some((a, b)),
+            _ => None,
+        }).collect();
+        let Some(mut left) = ring.settled(left, &equal) else { return false };
+        let mut open: Vec<T> = left.keys().flatten().copied().collect();
+        open.sort();
+        open.dedup();
+        let may = |t: &T| matches!(node(*t), N::Ite(..) | N::MulHigh(..) | N::Ext(..));
+        if !left.keys().all(|p| p.iter().any(may)) {
+            return false;
+        }
+        for t in open.into_iter().filter(may) {
+            if left.keys().any(|p| p.contains(&t)) && self.is_zero(facts, t) {
+                left.retain(|p, _| !p.contains(&t));
+            }
+        }
+        left.is_empty()
+    }
+    fn is_zero(&mut self, facts: &[T], t: T) -> bool {
+        let mut memo = HashMap::new();
+        let ask: Vec<T> = facts.iter().copied().chain([not(eq(t, bv(width(t), 0)))]).map(|t| written(t, &mut memo)).collect();
+        self.steps = SHORT;
+        // With any numbers in place of products, as in `sat`. The products themselves would only use up the budget.
+        let v = match without_products(&ask, &[]) {
+            Some(free) => self.sat_with(&free.asserts, &[], false),
+            None => self.sat(&ask, &[]),
+        };
+        self.steps = self.most;
+        v == Verdict::Proved
     }
     /// The same facts, with the numbers in places of elements that can have one value only written as that value: after the
     /// last pass of a loop, `k < 10` and `k + 1 >= 10` make `k` 9.
     fn pinned(&mut self, facts: &[T]) -> Vec<T> {
-        let numbers: Vec<T> = facts.iter().filter(|t| !reads_memory(**t)).copied().collect();
+        // A product would only make the question hard: places are found without them.
+        let numbers: Vec<T> = facts.iter().filter(|t| !reads_memory(**t) && !multiplies(**t)).copied().collect();
         let places = elements(facts, &mut HashSet::new()).into_iter().flat_map(|e| kids(node(e)));
         let vars: HashSet<T> = places.flat_map(|i| variables(i, |n| matches!(n, N::Var(64, _)))).collect();
         let mut vars: Vec<T> = vars.into_iter().collect();
+        if vars.is_empty() {
+            return facts.to_vec();
+        }
         vars.sort();
         let Verdict::Refuted(guess) = self.sat(&numbers, &vars) else { return facts.to_vec() };
         let mut memo = HashMap::new();
@@ -979,9 +1162,13 @@ impl Solver {
         }
         facts.iter().map(|t| subst(*t, &mut memo)).filter(|t| as_bool(*t) != Some(true)).collect()
     }
-    /// The comparisons of numbers in these terms whose answer the facts settle, with the answer.
-    fn cases(&mut self, facts: &[T], terms: &[T]) -> HashMap<T, T> {
+    /// The comparisons of numbers in these terms whose answer the facts settle, with the answer. If all together are too
+    /// much for the solver, then one by one, but only if `each`.
+    fn cases(&mut self, facts: &[T], terms: &[T], each: bool) -> HashMap<T, T> {
         let open = comparisons(terms);
+        if open.is_empty() {
+            return HashMap::new();
+        }
         // What holds in one case that fits the facts is the guess, for all at once.
         let show: Vec<T> = open.iter().map(|c| ite(*c, b64(1), b64(0))).collect();
         let Verdict::Refuted(guess) = self.sat(facts, &show) else { return HashMap::new() };
@@ -997,6 +1184,10 @@ impl Solver {
                 Verdict::Refuted(now) => {
                     let mut now = now.into_iter();
                     says.retain(|(_, yes)| now.next() == Some(*yes as u64));
+                }
+                _ if each => {
+                    says.retain(|(c, yes)| self.holds(facts, if *yes { *c } else { not(*c) }));
+                    break;
                 }
                 _ => return HashMap::new(),
             }
@@ -1164,7 +1355,7 @@ fn variables(t: T, include: impl Fn(N) -> bool) -> HashSet<T> {
 }
 
 /// The parts of `a && b && c`, in this order.
-fn conjuncts(t: T) -> Vec<T> {
+pub fn conjuncts(t: T) -> Vec<T> {
     let (mut todo, mut out) = (vec![t], vec![]);
     while let Some(t) = todo.pop() {
         match node(t) {
@@ -1199,6 +1390,39 @@ pub fn of_product(low: Option<T>, high: T) -> Vec<T> {
     all.extend(low.map(|low| implies(eq(high, most), ule(low, b64(1)))));
     all
 }
+/// How many of the highest bits are 0, by the way it is written or by a fact about it.
+pub fn high_zeros(t: T, facts: &[T]) -> u8 {
+    let above = |m: T| as_const(m).map_or(0, |m| m.leading_zeros() as u8);
+    let written = match node(t) {
+        N::And(a, m) => above(m).max(above(a)),
+        N::Zx(_, x) => 64 - width(x),
+        _ => 0,
+    };
+    let said = facts.iter().map(|f| match node(*f) {
+        // `t & m == t`
+        N::Eq(a, b) => [(a, b), (b, a)].into_iter().map(|(a, b)| match node(a) {
+            N::And(x, m) if b == t && x == t => above(m),
+            _ => 0,
+        }).max().unwrap(),
+        N::Ult(a, m) if a == t => above(m),
+        N::Not(f) => match node(f) {
+            N::Ult(m, a) if a == t => above(m),
+            _ => 0,
+        },
+        _ => 0,
+    });
+    said.fold(written, u8::max)
+}
+/// What is true of a product if the highest `k` bits of `b` are 0. It then is no more than `a` moved up.
+pub fn of_small(a: T, b: T, k: u8, low: Option<T>, high: Option<T>) -> Vec<T> {
+    assert!(width(a) == 64 && width(b) == 64);
+    if !(1..64).contains(&k) {
+        return vec![];
+    }
+    let small = eq(shr(a, k), b64(0));
+    let low = low.map(|low| implies(small, ule(low, shl(a, 64 - k))));
+    high.map(|high| ule(high, shr(a, k))).into_iter().chain(low).collect()
+}
 /// What is true of the quotient and the remainder of a by b.
 /// By a constant, nothing else is.
 pub fn of_division(a: T, b: T, quot: T, rem: T) -> Vec<T> {
@@ -1216,6 +1440,64 @@ pub fn of_division(a: T, b: T, quot: T, rem: T) -> Vec<T> {
     ]
 }
 
+/// The remainders in a term, and those in them after them.
+fn rests_in(t: T) -> Vec<T> {
+    let (mut todo, mut seen, mut out) = (vec![t], HashSet::new(), vec![]);
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            if let N::Mod(..) = node(t) {
+                out.push(t);
+            }
+            todo.extend(kids(node(t)));
+        }
+    }
+    out
+}
+/// The remainders that the facts call equal, in all their parts.
+fn equal_rests(facts: &[T]) -> Vec<(T, T)> {
+    let mut parts: Vec<(T, T, Vec<u8>)> = vec![];
+    for f in facts.iter().flat_map(|f| conjuncts(*f)) {
+        let N::Eq(a, b) = node(f) else { continue };
+        let (N::Part(i, a), N::Part(j, b)) = (node(a), node(b)) else { continue };
+        if i == j {
+            match parts.iter_mut().find(|p| (p.0, p.1) == (a, b)) {
+                Some(p) => p.2.push(i),
+                None => parts.push((a, b, vec![i])),
+            }
+        }
+    }
+    let all = |m: T, m2: T, found: &[u8]| match (node(m), node(m2)) {
+        (N::Mod(k, c, _), N::Mod(k2, c2, _)) => (k, c) == (k2, c2) && (0..parts_for(k)).all(|j| found.contains(&(j as u8))),
+        _ => false,
+    };
+    parts.into_iter().filter(|(a, b, found)| all(*a, *b, found)).map(|(a, b, _)| (a, b)).collect()
+}
+/// The question with a free number for each part of the remainder of a long number, and how many such remainders there are.
+/// Of the highest part it knows how many bits it has.
+fn without_rests(asserts: &[T]) -> (Vec<T>, usize) {
+    let (mut todo, mut seen) = (asserts.to_vec(), HashSet::new());
+    let (mut rests, mut memo, mut out) = (HashSet::new(), HashMap::new(), vec![]);
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match node(t) {
+            // What the remainder is of, with other remainders in it, is no matter here.
+            N::Part(j, m) => {
+                let N::Mod(k, ..) = node(m) else { unreachable!() };
+                let v = var(64);
+                if j as u16 == k / 64 {
+                    out.push(ule(v, b64(mask((k % 64) as u8))));
+                }
+                rests.insert(m);
+                memo.insert(t, v);
+            }
+            n => todo.extend(kids(n)),
+        }
+    }
+    out.extend(asserts.iter().map(|t| subst(*t, &mut memo)));
+    (out, rests.len())
+}
 /// A question without products. If it is `exact`, its answer is that of the first one.
 struct Free {
     asserts: Vec<T>,
@@ -1286,8 +1568,11 @@ fn without_products(asserts: &[T], show: &[T]) -> Option<Free> {
                 out.push(implies(conj(eq(*a, *a2), eq(*b, *b2)), conj(eq(quot, *quot2), eq(rem, *rem2))));
             }
             divided.push([*a, *b, quot, rem]);
-        } else if let Some(high) = second {
-            out.extend(of_product(*first, *high));
+        } else {
+            out.extend(second.iter().flat_map(|high| of_product(*first, *high)));
+            for (a, b) in [(*a, *b), (*b, *a)] {
+                out.extend(of_small(a, b, high_zeros(b, &asserts), *first, *second));
+            }
         }
     }
     let exact = pairs.iter().all(|p| p.0 && as_const(p.2).is_some_and(|c| c > 0));
@@ -1424,13 +1709,15 @@ fn with_steps(facts: &[T], steps: usize, wanted: Option<&HashSet<u32>>) -> (Vec<
     let more = !elements(&out[from..], &mut seen).is_empty();
     (out, more)
 }
+/// `one_form`, or `narrow`, which works with as few bits as it can.
+type Tidy = fn(T, &mut HashMap<T, T>) -> T;
 /// Puts in place of an element what its step says it is, after the elements that the step speaks of.
-fn write_out(e: T, means: &mut HashMap<T, T>, memo: &mut HashMap<T, T>) {
+fn write_out(e: T, means: &mut HashMap<T, T>, memo: &mut HashMap<T, T>, tidy: Tidy) {
     if let Some(v) = means.remove(&e) {
         for before in elements(&[v], &mut HashSet::new()) {
-            write_out(before, means, memo);
+            write_out(before, means, memo, tidy);
         }
-        let v = narrow(v, memo);
+        let v = tidy(v, memo);
         memo.insert(e, v);
     }
 }
@@ -1468,7 +1755,7 @@ fn leads_back(goal: T, known: &HashSet<T>, most: usize) -> bool {
 }
 /// What to put in place of each variable that one of the facts gives a value. It speaks only of variables
 /// that are older, so this comes to an end.
-fn written_out(facts: &[T]) -> HashMap<T, T> {
+fn written_out(facts: &[T], tidy: Tidy) -> HashMap<T, T> {
     let older = |v: T, t: T| variables(t, |n| matches!(n, N::Var(..))).iter().all(|x| *x < v);
     let mut is: Vec<(T, T)> = vec![];
     for f in facts {
@@ -1484,7 +1771,7 @@ fn written_out(facts: &[T]) -> HashMap<T, T> {
     is.sort();
     let mut memo = HashMap::new();
     for (v, t) in is {
-        let t = narrow(t, &mut memo);
+        let t = tidy(t, &mut memo);
         memo.insert(v, t);
     }
     memo

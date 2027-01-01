@@ -1,0 +1,250 @@
+block tag_step
+  in r8 = h0: u64
+  in r9 = h1: u64
+  in r10 = h2: u64
+  in r13 = r0: u64
+  in r14 = r1: u64
+  in rax = w0: u64
+  in rdx = w1: u64
+  in r11 = top: u64
+  out r8 = a0: u64
+  out r9 = a1: u64
+  out r10 = a2: u64
+  clobber rax, rdx, rbx, rbp, r11, flags
+  stack 0
+  def p = 0x3fffffffffffffffffffffffffffffffb
+  need h2 <= 4
+  need top <= 1
+  need r0 & 0xffffffc0fffffff == r0
+  need r1 & 0xffffffc0ffffffc == r1
+  give (a0 + a1 * 0x10000000000000000 + a2 * 0x100000000000000000000000000000000) % p == (h0 + h1 * 0x10000000000000000 + h2 * 0x100000000000000000000000000000000 + (w0 + w1 * 0x10000000000000000 + top * 0x100000000000000000000000000000000)) * (r0 + r1 * 0x10000000000000000) % p
+  give a2 <= 4
+  loose a0
+  loose a1
+  loose a2
+{
+  add r8, rax
+  adc r9, rdx
+  adc r10, r11
+  mov rax, r13
+  mul r8
+  mov r11, rax
+  mov rbx, rdx
+  mov rax, r13
+  mul r9
+  add rbx, rax
+  adc rdx, 0
+  mov rbp, rdx
+  mov rax, r14
+  mul r8
+  xor r8d, r8d
+  add rbx, rax
+  adc rbp, rdx
+  adc r8, 0
+  mov rax, r14
+  mul r9
+  add rbp, rax
+  adc r8, rdx
+  mov rax, r13
+  imul rax, r10
+  add rbp, rax
+  adc r8, 0
+  imul r10, r14
+  add r8, r10
+  mov r10, rbp
+  and r10, 3
+  mov rax, rbp
+  and rax, -4
+  add r11, rax
+  adc rbx, r8
+  adc r10, 0
+  shr rbp, 2
+  mov rax, r8
+  shl rax, 62
+  or rbp, rax
+  shr r8, 2
+  add r11, rbp
+  adc rbx, r8
+  adc r10, 0
+  mov r8, r11
+  mov r9, rbx
+  ret
+}
+
+block tag_word
+  in rsi = m: &[u8; len]
+  in rdx = len: u64
+  in rax = at: u64
+  out rax = w: u64
+  clobber rdx, rbp, r11, flags
+  stack 0
+  def octet(i) = if i < len then m[i] else if i == len then 1 else 0
+  need at <= 0xfffffffffffffff0
+  give w == octet(at) + octet(at + 1) * 256 + octet(at + 2) * 0x10000 + octet(at + 3) * 0x1000000 + octet(at + 4) * 0x100000000 + octet(at + 5) * 0x10000000000 + octet(at + 6) * 0x1000000000000 + octet(at + 7) * 0x100000000000000
+{
+  mov r11, rdx
+  sub r11, rax
+  jb @past
+  cmp r11, 8
+  jae @full
+  mov eax, 1
+  test r11, 1
+  je @two
+  sub rdx, 1
+  shl rax, 8
+  movzx ebp, byte [rsi + rdx]
+  or rax, rbp
+@two:
+  test r11, 2
+  je @four
+  sub rdx, 2
+  shl rax, 16
+  movzx ebp, word [rsi + rdx]
+  or rax, rbp
+@four:
+  test r11, 4
+  je @done
+  sub rdx, 4
+  shl rax, 32
+  mov ebp, dword [rsi + rdx]
+  or rax, rbp
+@done:
+  ret
+@full:
+  mov rax, qword [rsi + rax]
+  ret
+@past:
+  xor eax, eax
+  ret
+}
+
+block tag_message
+  in rdi = tag: &mut [u8; 16]
+  in rsi = m: &[u8; len]
+  in rdx = len: u64
+  in rcx = key: &[u8; 32]
+  clobber rax, rdx, r8, r9, r10, r11, flags
+  stack 64
+  def p = 0x3fffffffffffffffffffffffffffffffb
+  def r = key[0..16] & 0xffffffc0ffffffc0ffffffc0fffffff
+  def octet(i) = if i < len then m[i] else if i == len then 1 else 0
+  def part(at) = octet(at) + octet(at + 1) * 256 + octet(at + 2) * 0x10000 + octet(at + 3) * 0x1000000 + octet(at + 4) * 0x100000000 + octet(at + 5) * 0x10000000000 + octet(at + 6) * 0x1000000000000 + octet(at + 7) * 0x100000000000000
+  def piece(k) = if k < len >> 4 then m[16 * k..16 * k + 16] + 0x100000000000000000000000000000000 else part(16 * k) + part(16 * k + 8) * 0x10000000000000000
+  def n = (len >> 4) + (if len & 15 == 0 then 0 else 1)
+  need len <= 0x7fffffffffffffff
+  seq a[0] = 0, a[k + 1] = (a[k] + piece(k)) * r % p, k < n
+  give tag[0..16] == (a[n] + key[16..32]) % 0x100000000000000000000000000000000
+{
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  push r15
+  mov r13, qword [rcx]
+  mov rax, 0xffffffc0fffffff
+  and r13, rax
+  mov r14, qword [rcx + 8]
+  mov rax, 0xffffffc0ffffffc
+  and r14, rax
+  mov r12, rdx
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  xor r15d, r15d
+loop @next
+  inv r15 <= n
+  inv r10 <= 4
+  inv (r8 + r9 * 0x10000000000000000 + r10 * 0x100000000000000000000000000000000) % p == a[r15]
+  dec n - r15
+  mov rbx, r15
+  shl rbx, 4
+  mov rax, r12
+  sub rax, rbx
+  jbe @done
+  cmp rax, 16
+  jae @whole
+  mov rax, rbx
+  mov rdx, r12
+  call tag_word
+  push rax
+  lea rax, [rbx + 8]
+  mov rdx, r12
+  call tag_word
+  pop rdx
+  add r8, rdx
+  adc r9, rax
+  adc r10, 0
+  mov rax, r13
+  mul r8
+  mov r11, rax
+  mov rbx, rdx
+  mov rax, r13
+  mul r9
+  add rbx, rax
+  adc rdx, 0
+  mov rbp, rdx
+  mov rax, r14
+  mul r8
+  xor r8d, r8d
+  add rbx, rax
+  adc rbp, rdx
+  adc r8, 0
+  mov rax, r14
+  mul r9
+  add rbp, rax
+  adc r8, rdx
+  mov rax, r13
+  imul rax, r10
+  add rbp, rax
+  adc r8, 0
+  imul r10, r14
+  add r8, r10
+  mov r10, rbp
+  and r10, 3
+  mov rax, rbp
+  and rax, -4
+  add r11, rax
+  adc rbx, r8
+  adc r10, 0
+  shr rbp, 2
+  mov rax, r8
+  shl rax, 62
+  or rbp, rax
+  shr r8, 2
+  add r11, rbp
+  adc rbx, r8
+  adc r10, 0
+  mov r8, r11
+  mov r9, rbx
+  add r15, 1
+  jmp @next
+@whole:
+  mov rax, qword [rsi + rbx]
+  mov rdx, qword [rsi + rbx + 8]
+  mov r11d, 1
+  call tag_step
+  add r15, 1
+  jmp @next
+@done:
+  mov r11, r8
+  mov rbx, r9
+  add r11, 5
+  adc rbx, 0
+  adc r10, 0
+  shr r10, 2
+  test r10, r10
+  cmovne r8, r11
+  cmovne r9, rbx
+  add r8, qword [rcx + 16]
+  adc r9, qword [rcx + 24]
+  mov qword [rdi], r8
+  mov qword [rdi + 8], r9
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  ret
+}

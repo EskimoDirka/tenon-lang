@@ -31,7 +31,11 @@ fn number(r: &mut Rng, wide: bool, depth: u32) -> String {
     let small = |r: &mut Rng| ["0", "1", "2", "3", "n", "(m & 3)", "(b[1] & 3)"][r.next() as usize % 7].to_string();
     if depth == 0 {
         return match r.next() % 8 {
-            _ if wide => ["w[0..2]", "w[1..4]", "w[0..4]", "both"][r.next() as usize % 4].into(),
+            _ if wide => {
+                let some = ["w[0..2]", "w[1..4]", "w[0..4]", "both", "w[(m & 1)..(m & 1) + 3]", "t[(m & 15)..(m & 15) + 16]",
+                    "0x3fffffffffffffffffffffffffffffffb", "0x8000000000000000000000000000000000000000"];
+                some[r.next() as usize % some.len()].into()
+            }
             0 => format!("{:#x}", r.next()),
             1 => "MAX".into(),
             2 => format!("b[{}]", small(r)),
@@ -50,7 +54,14 @@ fn number(r: &mut Rng, wide: bool, depth: u32) -> String {
             return format!("wed({}, {})", one(r), one(r));
         }
         let (a, b) = (number(r, x || !y, d), number(r, y, d));
-        return match r.next() % 4 {
+        let by = ["pole", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "0x100000000000000000000000000000000", "0x1fffffffffffffffd"];
+        let mut by = || by[r.next() as usize % 4];
+        let (p, p2) = (by(), by());
+        return match r.next() % 7 {
+            4 => format!("({} % {p})", number(r, y, d)),
+            // All parts of a remainder, side by side, but not at the lowest place.
+            6 => format!("((({b} % {p}) * 0x{:x} - {}) % {p2})", 1u128 << (r.next() % 2 * 64), r.next() % 2),
+            5 => format!("({} & {})", number(r, true, d), number(r, true, d)),
             0 => format!("({a} + {b})"),
             1 => format!("({a} - {b})"),
             2 => format!("({a} * {b})"),
@@ -58,7 +69,12 @@ fn number(r: &mut Rng, wide: bool, depth: u32) -> String {
         };
     }
     let (a, b) = (one(r), one(r));
-    match r.next() % 12 {
+    match r.next() % 14 {
+        12 => format!("({} & {a})", number(r, true, d)),
+        13 => {
+            let long = r.next() % 2 == 0;
+            format!("({} % 0x10000000000000000)", number(r, long, d))
+        }
         11 => format!("pick({a}, {b})"),
         9 => format!("({a} ÷ {b})"),
         10 => format!("({a} % {b})"),
@@ -96,12 +112,13 @@ fn truth(r: &mut Rng, depth: u32) -> String {
 
 #[test]
 fn both_readings_agree() {
-    let head = "in rdi = b: &[u8; n] / in rsi = n: u64 / in rdx = m: u64 / in rcx = w: &[u64; 4] / clobber none / stack 0 / def both = w[0..2] + w[2..4] / \
+    let head = "in rdi = b: &[u8; n] / in rsi = n: u64 / in rdx = m: u64 / in rcx = w: &[u64; 4] / in r8 = t: &[u8; 32] / clobber none / stack 0 / def both = w[0..2] + w[2..4] / \
          def fits(x) = !(x > 3 || b[x] < 100) / def pick(x, y) = if fits(y) then b[y] + x else y - x / def wed(x, y) = if x > 9 then w[1..3] * pick(y, x & 3) else both + y / \
-         need n == 4 / seq q[0] = m >> 3, q[k + 1] = (q[k] >> 1) ^ (if (q[k] & 1) == (b[k] & 1) then MAX else k), k < n / \
+         def pole = 0x3fffffffffffffffffffffffffffffffb / need n == 4 / seq q[0] = m >> 3, q[k + 1] = (q[k] >> 1) ^ (if (q[k] & 1) == (b[k] & 1) then MAX else k), k < n / \
          seq p[0] = 1, p[k + 1] = if p[k] < 1000 then p[k] * (q[k] & 15) + q[k + 1] % 1 else k, k < 3";
     let head = head.replace(" + q[k + 1] % 1", " + (q[k + 1] >> 40)");
     let mut sv = Solver::new().unwrap();
+    sv.rests = 100;
     let mut r = Rng(11);
     let mut met = [0; 3];
     let mut some = [0; 3];
@@ -121,7 +138,8 @@ fn both_readings_agree() {
         let ints = [("n", 4u64), ("m", few(&mut r))];
         let bytes: Vec<u8> = (0..4).map(|_| r.next() as u8).collect();
         let words: Vec<u8> = (0..4).flat_map(|_| few(&mut r).to_le_bytes()).collect();
-        let mem = [bytes, words];
+        let text: Vec<u8> = (0..32).map(|_| r.next() as u8).collect();
+        let mem = [bytes, words, text];
         let w = World {
             b,
             regions: &rs,
@@ -233,7 +251,7 @@ fn rejected_lines() {
         ("wide up to a name", s("give s[0..n] == 0"), "E-PARSE"),
         ("wide product past the end", w("give d[0..2] == a[0..3] * 2"), "C-UNDEF"),
         ("wide product of truth", w("give d[0..2] == a[0..2] * (a[0] == 1)"), "E-PARSE"),
-        ("wide product as a number", w("give d[0] == a[0..2] * 2 & 1"), "E-PARSE"),
+        ("wide product as a number", w("give d[0] == a[0..2] * 2 | 1"), "E-PARSE"),
         ("exists beside something", s("give n == 0 || exists i in 0..n: s[i] == 0"), "E-PARSE"),
         ("exists before =>", s("give (exists i in 0..n: s[i] == 0) => n > 0"), "E-PARSE"),
         ("not exists", s("give !(exists i in 0..n: s[i] == 0)"), "E-PARSE"),
@@ -243,7 +261,7 @@ fn rejected_lines() {
         ("exists of a number", s("give exists i in 0..n: s[i]"), "E-PARSE"),
         ("exists past the end", s("give exists i in 0..n + 1: s[i] == 0"), "C-UNDEF"),
         ("exists in nothing", s("need exists i in n..n: s[i] == 0"), "C-VACUOUS"),
-        ("wide bits", w("give d[0..2] == a[0..2] & 1"), "E-PARSE"),
+        ("wide bits", w("give d[0..2] == a[0..2] | 1"), "E-PARSE"),
         ("wide as an index", w("give d[a[0..2]] == 0"), "E-PARSE"),
         ("wide against truth", w("give a[0..2] == (d[0] == 1)"), "E-PARSE"),
         ("wide of what cannot change", w("give d[0..2] == old a[0..2]"), "E-PARSE"),

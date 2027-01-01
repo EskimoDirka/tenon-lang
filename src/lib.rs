@@ -1,4 +1,5 @@
 //! Tenon milestone 5. The trusted parts are listed in DECISIONS.md.
+pub mod algebra;
 pub mod cabi;
 pub mod calls;
 pub mod challenge;
@@ -14,6 +15,7 @@ pub mod json;
 pub mod keys;
 pub mod known;
 pub mod log;
+pub mod long;
 pub mod model;
 pub mod mutate;
 pub mod native;

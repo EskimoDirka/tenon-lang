@@ -36,12 +36,14 @@ impl BinOp {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Expr {
     Num(u64),
+    /// A number from 2^64 on, in elements of 64 bits, the lowest first. The last one is not 0.
+    Big(Vec<u64>),
     Max,
     Name(String),
     Reg(Reg),
     Elem { old: bool, region: String, ix: Box<Expr> },
-    /// Elements `lo` to `hi - 1` of a `u64` region as one number, the first element lowest.
-    Wide { old: bool, region: String, lo: u64, hi: u64 },
+    /// `n` elements of a region from `at` on as one number, the first element lowest.
+    Wide { old: bool, region: String, at: Box<Expr>, n: u64 },
     Bin(BinOp, Box<Expr>, Box<Expr>),
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
@@ -118,6 +120,8 @@ pub struct Seq {
     pub first: Expr,
     pub step: Expr,
     pub end: Expr,
+    /// How many elements of 64 bits each of its numbers has.
+    pub size: u64,
     pub line: usize,
 }
 
@@ -256,6 +260,8 @@ pub struct Block {
     pub wipe: Option<usize>,
     /// Line of `cpu avx2`: only a CPU that has AVX2 can run it.
     pub avx2: Option<usize>,
+    /// Is there a number longer than 64 bits in a contract line?
+    pub long: bool,
     pub body: Vec<Item>,
 }
 
@@ -357,6 +363,7 @@ pub fn reg_name((r, w): Reg) -> String {
 enum Tok {
     Word(String),
     Num(u64),
+    Big(Vec<u64>),
     Sym(&'static str),
 }
 const SYMS: [&str; 31] = [
@@ -387,9 +394,10 @@ fn lex(no: usize, s: &str) -> R<Line> {
                     Some(h) if !h.starts_with('+') => u64::from_str_radix(h, 16),
                     _ => w.parse(),
                 };
-                match v {
-                    Ok(v) => toks.push(Tok::Num(v)),
-                    Err(_) => return err(no, format!("`{w}` is not a number below 2^64")),
+                match (v, big(w)) {
+                    (Ok(v), _) => toks.push(Tok::Num(v)),
+                    (_, Some(v)) => toks.push(Tok::Big(v)),
+                    _ => return err(no, format!("`{w}` is not a number; from 2^64 on, write it as `0x..`, with 512 digits at most")),
                 }
             } else {
                 toks.push(Tok::Word(w.into()));
@@ -406,6 +414,13 @@ fn lex(no: usize, s: &str) -> R<Line> {
     Ok(Line { no, toks, at: 0 })
 }
 
+/// A long number in hexadecimal.
+fn big(w: &str) -> Option<Vec<u64>> {
+    let h = w.strip_prefix("0x")?.trim_start_matches('0').as_bytes();
+    let part = |p: &[u8]| std::str::from_utf8(p).ok().filter(|p| !p.starts_with('+')).and_then(|p| u64::from_str_radix(p, 16).ok());
+    (17..=512).contains(&h.len()).then(|| h.rchunks(16).map(part).collect())?
+}
+
 impl Line {
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.at)
@@ -415,6 +430,7 @@ impl Line {
             None => "end of line".into(),
             Some(Tok::Word(w)) => format!("`{w}`"),
             Some(Tok::Num(n)) => format!("`{n}`"),
+            Some(Tok::Big(_)) => "a number from 2^64 on".into(),
             Some(Tok::Sym(s)) => format!("`{s}`"),
         }
     }
@@ -592,6 +608,10 @@ impl Line {
         if let Some(Tok::Num(_)) = self.peek() {
             return Ok(Expr::Num(self.num("")?));
         }
+        if let Some(Tok::Big(n)) = self.peek().cloned() {
+            self.at += 1;
+            return Ok(Expr::Big(n));
+        }
         if self.eat("MAX") {
             return Ok(Expr::Max);
         }
@@ -618,10 +638,20 @@ impl Line {
             self.want("[")?;
             let ix = self.bits()?;
             if self.eat("..") {
-                let hi = self.num("a number; the ends of a range of elements are written out")?;
+                let hi = self.bits()?;
                 self.want("]")?;
-                let Expr::Num(lo) = ix else { return err(self.no, "the ends of a range of elements must be numbers") };
-                return Ok(Expr::Wide { old, region: n, lo, hi });
+                let count = match (&ix, &hi) {
+                    (Expr::Num(lo), Expr::Num(hi)) => hi.saturating_sub(*lo),
+                    (_, Expr::Bin(BinOp::Add, a, k)) if **a == ix && matches!(**k, Expr::Num(_)) => {
+                        let Expr::Num(k) = **k else { unreachable!() };
+                        k
+                    }
+                    _ => {
+                        let at = at_level(&ix, 5);
+                        return err(self.no, format!("the length of a range of elements is written out: `{n}[{at}..{at} + 2]`"));
+                    }
+                };
+                return Ok(Expr::Wide { old, region: n, at: Box::new(ix), n: count });
             }
             self.want("]")?;
             return Ok(Expr::Elem { old, region: n, ix: Box::new(ix) });
@@ -688,7 +718,7 @@ impl Line {
         }
         self.want("<")?;
         let end = self.bits()?;
-        Ok(Seq { name, var, first, step, end, line })
+        Ok(Seq { name, var, first, step, end, size: 1, line })
     }
     fn bind(&mut self) -> R<Bind> {
         let reg = self.reg()?;
@@ -1012,6 +1042,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         secret: vec![],
         reveal: vec![],
         wipe: None,
+        long: false,
         avx2: None,
         body: vec![],
     };
@@ -1187,6 +1218,29 @@ fn write_out(b: &mut Block) -> R<()> {
         fill(&mut c.e, &defs, c.line)?;
     }
     b.defs = defs.into_iter().map(|d| d.0).collect();
+    let loops = b.body.iter_mut().filter_map(|i| match &mut i.kind {
+        Kind::Loop { inv, dec, .. } => Some(inv.iter_mut().chain([dec])),
+        _ => None,
+    });
+    let mut others: Vec<&mut Expr> = b.seqs.iter_mut().flat_map(|q| [&mut q.first, &mut q.step, &mut q.end]).collect();
+    others.extend(b.live.iter_mut().map(|l| &mut l.rule));
+    others.extend(b.loose.iter_mut().filter_map(|l| l.range.as_mut()).flat_map(|(from, to)| [from, to]));
+    let lines = b.defs.iter_mut().map(|d| &mut d.1).chain(&mut b.need).chain(&mut b.give).chain(loops.flatten());
+    b.long = lines.map(|c| &mut c.e).chain(others).any(has_long);
+    // An element is as long as the longest of its two definitions, and the second may speak of elements themselves.
+    for k in 0..b.seqs.len() {
+        for last in [false, false, true] {
+            let q = &b.seqs[k];
+            let n = [&q.first, &q.step].map(|e| crate::contract::length(b, e)).into_iter().max().unwrap();
+            if n == q.size {
+                break;
+            }
+            if last {
+                return err(q.line, format!("each element of `{0}` would be longer than the one before; end the step with `% P`", q.name));
+            }
+            b.seqs[k].size = n;
+        }
+    }
     Ok(())
 }
 fn fill(e: &mut Expr, defs: &[(Def, usize)], line: usize) -> R<usize> {
@@ -1229,7 +1283,8 @@ fn meaning(e: &Expr, with: &[(&String, Expr)], left: &mut usize) -> Option<Expr>
     *left = left.checked_sub(1)?;
     let mut m = |x: &Expr| meaning(x, with, left).map(Box::new);
     Some(match e {
-        Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) | Expr::Wide { .. } | Expr::Call { .. } => e.clone(),
+        Expr::Num(_) | Expr::Big(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) | Expr::Call { .. } => e.clone(),
+        Expr::Wide { old, region, at, n } => Expr::Wide { old: *old, region: region.clone(), at: m(at)?, n: *n },
         Expr::Elem { old, region, ix } => Expr::Elem { old: *old, region: region.clone(), ix: m(ix)? },
         Expr::Not(x) => Expr::Not(m(x)?),
         Expr::Bin(o, x, y) => Expr::Bin(*o, m(x)?, m(y)?),
@@ -1246,10 +1301,13 @@ fn size(e: &mut Expr, defs: &[(Def, usize)]) -> usize {
         _ => parts(e).into_iter().fold(1, |n, x| n.saturating_add(size(x, defs))),
     }
 }
+fn has_long(e: &mut Expr) -> bool {
+    matches!(e, Expr::Big(_) | Expr::Wide { .. }) || parts(e).into_iter().any(has_long)
+}
 fn parts(e: &mut Expr) -> Vec<&mut Expr> {
     match e {
-        Expr::Num(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) | Expr::Wide { .. } => vec![],
-        Expr::Elem { ix: x, .. } | Expr::Not(x) => vec![x],
+        Expr::Num(_) | Expr::Big(_) | Expr::Max | Expr::Name(_) | Expr::Reg(_) => vec![],
+        Expr::Elem { ix: x, .. } | Expr::Wide { at: x, .. } | Expr::Not(x) => vec![x],
         Expr::Bin(_, x, y) | Expr::Implies(x, y) => vec![x, y],
         Expr::If(x, y, z) => vec![x, y, z],
         Expr::Forall { lo, hi, body, .. } => vec![lo, hi, body],
@@ -1292,6 +1350,10 @@ fn at_level(e: &Expr, min: u8) -> String {
 pub fn print_expr(e: &Expr) -> String {
     match e {
         Expr::Num(n) => num(*n),
+        Expr::Big(n) => {
+            let (last, rest) = n.split_last().unwrap();
+            rest.iter().rev().fold(format!("{last:#x}"), |s, d| s + &format!("{d:016x}"))
+        }
         Expr::Max => "MAX".into(),
         Expr::Name(n) => n.clone(),
         Expr::Reg(r) => reg_name(*r),
@@ -1301,7 +1363,13 @@ pub fn print_expr(e: &Expr) -> String {
         Expr::Elem { old, region, ix } => {
             format!("{}{region}[{}]", if *old { "old " } else { "" }, at_level(ix, 4))
         }
-        Expr::Wide { old, region, lo, hi } => format!("{}{region}[{}..{}]", if *old { "old " } else { "" }, num(*lo), num(*hi)),
+        Expr::Wide { old, region, at, n } => {
+            let end = match **at {
+                Expr::Num(lo) => num(lo.saturating_add(*n)),
+                _ => format!("{} + {}", at_level(at, 5), num(*n)),
+            };
+            format!("{}{region}[{}..{end}]", if *old { "old " } else { "" }, at_level(at, 4))
+        }
         Expr::If(c, a, b) => format!("if {} then {} else {}", at_level(c, 1), at_level(a, 1), print_expr(b)),
         Expr::Not(a) => format!("!{}", at_level(a, 3)),
         Expr::Implies(a, b) => format!("{} => {}", at_level(a, 1), print_expr(b)),

@@ -166,7 +166,7 @@ impl Values<'_> {
             Expr::If(c, a, b) => format!("({} ? {} : {})", x(c)?, x(a)?, x(b)?),
             Expr::Not(a) => format!("!({})", x(a)?),
             Expr::Implies(a, b) => format!("(!({}) || {})", x(a)?, x(b)?),
-            Expr::Reg(_) | Expr::Wide { .. } | Expr::Forall { .. } => return None,
+            Expr::Reg(_) | Expr::Big(_) | Expr::Wide { .. } | Expr::Forall { .. } => return None,
         })
     }
     /// Statements that run `bad` if the line does not hold.
