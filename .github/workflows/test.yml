@@ -21,11 +21,14 @@ jobs:
       - run: tools/get-bitwuzla.sh
       # The hardware tests hold for the CPU they ran on.
       - run: grep -m1 "model name" /proc/cpuinfo
-      # The largest file alone, the others in turn. Listed by `ls`, so that no new file is forgotten.
+      # About 15 minutes each. Part 2 takes every file that no other part names, so that no new file is forgotten.
       - run: |
+          first="programs chacha20 library calls"
+          second="walk broken_library http"
           case $PART in
-            0) set -- --lib --bins --test programs ;;
-            *) set -- $(ls tests/*.rs | grep -v /programs.rs | awk "NR % 2 == $PART - 1" | sed 's|tests/\(.*\).rs|--test \1|') ;;
+            0) set -- --lib --bins $(printf -- '--test %s ' $first) ;;
+            1) set -- $(printf -- '--test %s ' $second) ;;
+            2) set -- $(ls tests/*.rs | sed 's|tests/\(.*\)\.rs|\1|' | grep -vxF "$(printf '%s\n' $first $second)" | sed 's|^|--test |') ;;
           esac
           echo "$@"
           cargo test --locked --no-fail-fast "$@"
