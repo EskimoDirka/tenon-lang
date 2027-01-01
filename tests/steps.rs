@@ -85,7 +85,7 @@ fn two_sequences_go_the_same_way() {
         // Wrong only for one `z`, so no test run shows it: a step, a limit between the cases, what they start from, the end.
         (x, "if k < 3 then b[16 * j + k + 1] else if z == 0x123456789ab && k == 9 then 1 else mix(y[k], y[k - 3])", "", all),
         (x, "if k < (if z == 0x123456789ab then 4 else 3) then b[16 * j + k + 1] else mix(y[k], y[k - 3])", "", all),
-        (x, "if k < 3 then b[16 * j + k + 1] else if z == 0x123456789ab then (((y[k] & 255) * 5) | y[k - 3]) & 255 else mix(y[k], y[k - 3])", "", all),
+        (x, "if k < 3 then b[16 * j + k + 1] else if z == 0x123456789ab then ((y[k] & 255) * 5 + (y[k - 3] & 255)) & 255 else mix(y[k], y[k - 3])", "", all),
         (x1, y1, "  need j == 0 || z == 0x123456789ab\n", all),
         (x, y, "", "forall k in 0..16: y[k] == x[16 * j + k] && (z == 0x123456789ab => y[k] == x[15 * j + k])"),
         // And for one place.
