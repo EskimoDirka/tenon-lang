@@ -6,7 +6,7 @@
 
 - **Proven** (L2, Z3 and Bitwuzla, and Z3 with four other seeds): the 32 bytes are those that the contract defines, for every length a region can have (up to 2^56 bytes), with the padding, the schedule and the rounds written as sequences over the whole message.
 - **Is that definition SHA-256?** It is tested, not proven, that the contract means what the standard means: the standard's examples and random messages against a plain version in C (`tests/sha256.c`), and 100,000 random messages against the Rust crate `sha2`, each for both versions.
-- **Challenged:** another agent, without seeing the code, worked out the contract itself in Python and compared it with Python's `hashlib`: 541 messages of 0 to 2499 bytes, and the padding alone for lengths around 2^29, 2^32, 2^53 and 2^56. It found no input for which the contract demands or allows a wrong result.
+- **Challenged:** another agent, without seeing the code, worked out the contract itself in Python and compared it with Python's `hashlib`: 541 messages of 0 to 2499 bytes, and the padding alone for lengths around 2^29, 2^32, 2^53 and 2^56. It found no input for which the contract demands or allows a wrong result. With D161 another agent worked out both contracts again with an evaluator of its own, for 12 lengths up to 200 bytes, and the constants from the roots of the primes: all match.
 - **Refused:** 28 mistakes planted in the code (`tests/sha256.rs`), one of them right for every message below 512 MB.
 - **Assumed:** a CPU whose `add`, `xor`, `and`, `ror`, `shr`, `bswap` and `mov`, and the instructions of SPEC section 17, take the same time for all values, which Intel and AMD state.
 
