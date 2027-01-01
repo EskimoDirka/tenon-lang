@@ -302,7 +302,7 @@ fn a_broken_callee_body_does_not_spoil_the_caller() {
     let t = block("t", &head(8), "call h / ret");
     for body in ["mov rax, rbx / ret", "xor eax, eax / loop @l / inv 0 == 0 / dec 0 / jmp @l", "add rax, 1 / pop rcx / ret"] {
         let src = format!("{t}\n{}", block("h", &head(0), body));
-        let scope = Scope { only: Some(&["t"]), rest: &[] };
+        let scope = Scope { only: Some(&["t"]), ..Default::default() };
         let c = check_part(&src, &scope, None, &Opts::default(), &mut Solver::new().unwrap());
         assert!(c.ok && c.json.to_string().contains(r#""assumes":["h"]"#), "{body}: {}", c.json);
         let c = check(&src);
@@ -315,7 +315,7 @@ fn a_broken_callee_body_does_not_spoil_the_caller() {
 fn a_partial_check_says_so() {
     let src = program(("in rax = x: u64 / out rax = r: u64 / clobber flags / stack 8 / need x < 9 / give r == x + 1", "call inc / ret"), &["inc", "put"]);
     let only = |names: &[&str]| {
-        let scope = Scope { only: Some(names), rest: &[] };
+        let scope = Scope { only: Some(names), ..Default::default() };
         check_part(&src, &scope, None, &Opts::default(), &mut Solver::new().unwrap())
     };
     let c = only(&["t"]);

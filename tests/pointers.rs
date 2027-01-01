@@ -393,7 +393,7 @@ fn accepted_mutants_never_misbehave() {
             if print(&blocks) != src {
                 continue;
             }
-            let scope = Scope { only: Some(&[&blocks[0].name]), rest: &[] };
+            let scope = Scope { only: Some(&[&blocks[0].name]), ..Default::default() };
             let c = check_part(&src, &scope, None, &Opts::default(), &mut Solver::new().unwrap());
             assert!(!c.json.to_string().contains("E-INTERNAL"), "{src}\n{}", c.json);
             if c.reports[0].level == Level::None {

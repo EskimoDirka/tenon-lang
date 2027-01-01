@@ -315,6 +315,19 @@ pub struct Item {
     pub line: usize,
     pub kind: Kind,
 }
+/// `defs NAME`: definitions that several blocks use. They speak of nothing but their parameters and each other.
+#[derive(Clone, Debug)]
+pub struct Defs {
+    pub name: String,
+    pub line: usize,
+    pub defs: Vec<Def>,
+}
+/// A whole file.
+#[derive(Clone, Debug, Default)]
+pub struct Source {
+    pub sets: Vec<Defs>,
+    pub blocks: Vec<Block>,
+}
 #[derive(Clone, PartialEq, Debug)]
 pub struct Block {
     pub name: String,
@@ -326,7 +339,12 @@ pub struct Block {
     pub clobber_line: usize,
     pub stack: u64,
     pub stack_line: usize,
+    /// The sets that its `use` lines name.
+    pub uses: Vec<String>,
+    /// What the contract needs from these sets, and then its own.
     pub defs: Vec<Def>,
+    /// How many of `defs` come from sets.
+    pub shared: usize,
     pub live: Vec<Live>,
     pub need: Vec<Clause>,
     pub seqs: Vec<Seq>,
@@ -805,6 +823,15 @@ impl Line {
         let end = self.bits()?;
         Ok(Seq { name, var, first, step, end, size: 1, line })
     }
+    fn def(&mut self) -> R<Def> {
+        let n = self.name()?;
+        let mut params = vec![];
+        if self.eat("(") {
+            params = self.list(Line::name)?;
+        }
+        self.want("=")?;
+        Ok((n, Clause { e: self.expr()?, line: self.no }, params))
+    }
     fn bind(&mut self) -> R<Bind> {
         let reg = self.reg()?;
         self.want("=")?;
@@ -1112,8 +1139,15 @@ const RELS: [(BinOp, &str); 6] = [
 
 const BITS: [(BinOp, &str); 4] = [(BinOp::BitAnd, "&"), (BinOp::BitOr, "|"), (BinOp::BitXor, "^"), (BinOp::Shr, ">>")];
 
-/// Parse a whole file. Stops at the first error.
+/// The blocks of a file, each with its full meaning. Stops at the first error.
 pub fn parse(src: &str) -> R<Vec<Block>> {
+    match read(src, &[])?.blocks {
+        b if b.is_empty() => err(1, "no blocks"),
+        b => Ok(b),
+    }
+}
+/// Read a file, or a part of one. `others` are the sets in the rest of the file.
+pub fn read(src: &str, others: &[Defs]) -> R<Source> {
     let mut lines = vec![];
     for (i, l) in src.lines().enumerate() {
         let l = lex(i + 1, l)?;
@@ -1121,52 +1155,88 @@ pub fn parse(src: &str) -> R<Vec<Block>> {
             lines.push(l);
         }
     }
+    // The sets first, wherever they stand.
+    let (mut sets, mut rest): (Vec<Defs>, Vec<Line>) = (vec![], vec![]);
     let mut it = lines.into_iter().peekable();
-    let mut out: Vec<Block> = vec![];
-    while it.peek().is_some() {
-        let b = block(&mut it)?;
-        if out.iter().any(|o| o.name == b.name) {
-            return err(b.line, format!("block `{}` is defined twice", b.name));
+    while let Some(mut l) = it.next() {
+        if !l.eat("defs") {
+            rest.push(l);
+            continue;
         }
-        out.push(b);
+        let mut set = Defs { name: l.name()?, line: l.no, defs: vec![] };
+        l.end()?;
+        while let Some(mut l) = it.next_if(|l| l.is("def")) {
+            l.eat("def");
+            set.defs.push(l.def()?);
+            l.end()?;
+        }
+        if set.defs.is_empty() {
+            return err(set.line, "a set needs at least one `def` line");
+        }
+        if sets.iter().any(|s| s.name == set.name) {
+            return err(set.line, format!("`{}` is defined twice", set.name));
+        }
+        // A block that has nothing else shows whether they can stand alone.
+        let mut alone = Block { defs: set.defs.clone(), ..Block::empty(set.name.clone(), set.line) };
+        write_out(&mut alone)?;
+        crate::contract::resolve(&alone)?;
+        sets.push(set);
     }
-    if out.is_empty() {
+    let known: Vec<&Defs> = sets.iter().chain(others.iter().filter(|o| !sets.iter().any(|s| s.name == o.name))).collect();
+    let mut it = rest.into_iter().peekable();
+    let mut blocks: Vec<Block> = vec![];
+    while it.peek().is_some() {
+        let b = block(&mut it, &known)?;
+        if blocks.iter().any(|o| o.name == b.name) || known.iter().any(|s| s.name == b.name) {
+            return err(b.line, format!("`{}` is defined twice", b.name));
+        }
+        blocks.push(b);
+    }
+    if sets.is_empty() && blocks.is_empty() {
         return err(1, "no blocks");
     }
-    Ok(out)
+    Ok(Source { sets, blocks })
 }
 
-fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
+impl Block {
+    fn empty(name: String, line: usize) -> Block {
+        Block {
+            name,
+            line,
+            ins: vec![],
+            outs: vec![],
+            clobber: vec![],
+            clobber_flags: false,
+            clobber_line: 0,
+            stack: 0,
+            stack_line: 0,
+            uses: vec![],
+            defs: vec![],
+            shared: 0,
+            live: vec![],
+            need: vec![],
+            seqs: vec![],
+            give: vec![],
+            loose: vec![],
+            secret: vec![],
+            reveal: vec![],
+            wipe: None,
+            long: false,
+            cpu: None,
+            body: vec![],
+        }
+    }
+}
+
+fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>, sets: &[&Defs]) -> R<Block> {
     let mut l = it.next().unwrap();
     if l.is("trusted") {
         return Err(Diag::new("E-TRUSTED", l.no, "trusted blocks are not in v0.1"));
     }
     l.want("block")?;
-    let mut b = Block {
-        name: l.name()?,
-        line: l.no,
-        ins: vec![],
-        outs: vec![],
-        clobber: vec![],
-        clobber_flags: false,
-        clobber_line: 0,
-        stack: 0,
-        stack_line: 0,
-        defs: vec![],
-        live: vec![],
-        need: vec![],
-        seqs: vec![],
-        give: vec![],
-        loose: vec![],
-        secret: vec![],
-        reveal: vec![],
-        wipe: None,
-        long: false,
-        cpu: None,
-        body: vec![],
-    };
+    let mut b = Block::empty(l.name()?, l.no);
     l.end()?;
-    let mut last = l.no;
+    let (mut last, mut uses) = (l.no, vec![]);
     let eof = |last| Diag::new("E-PARSE", last, format!("block `{}` is not finished", b.name.clone()));
     let eof_err = eof(last);
     loop {
@@ -1222,14 +1292,17 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
                 };
                 b.cpu = Some((c, l.no));
             }
-            "def" => {
+            "def" => b.defs.push(l.def()?),
+            "use" => {
                 let n = l.name()?;
-                let mut params = vec![];
-                if l.eat("(") {
-                    params = l.list(Line::name)?;
+                if !sets.iter().any(|s| s.name == n) {
+                    return err(l.no, format!("there is no `defs {n}` in this file"));
                 }
-                l.want("=")?;
-                b.defs.push((n, Clause { e: l.expr()?, line: l.no }, params));
+                if b.uses.contains(&n) {
+                    return err(l.no, format!("second `use {n}`"));
+                }
+                b.uses.push(n);
+                uses.push(l.no);
             }
             "live" => {
                 let region = l.name()?;
@@ -1268,6 +1341,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         let line = l.no;
         if l.eat("}") {
             l.end()?;
+            share(&mut b, sets, &uses)?;
             write_out(&mut b)?;
             return Ok(b);
         }
@@ -1302,11 +1376,84 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
     }
 }
 
+// ---- `use` ----
+
+/// Put before the block's own `def`s what its lines need from the sets, in the order of the sets. What they do not need
+/// stays out, so that a set can grow without a change to any contract. `lines` are those of the `use` lines.
+fn share(b: &mut Block, sets: &[&Defs], lines: &[usize]) -> R<()> {
+    let mut needed: Vec<String> = vec![];
+    b.defs.iter_mut().for_each(|d| names(&mut d.1.e, &mut needed));
+    contract_lines(b).into_iter().for_each(|l| names(l.0, &mut needed));
+    let used: Vec<(&&Defs, usize)> = sets.iter().filter_map(|s| Some((s, lines[b.uses.iter().position(|u| *u == s.name)?]))).collect();
+    b.uses = used.iter().map(|s| s.0.name.clone()).collect();
+    let own: Vec<String> = b.ins.iter().chain(&b.outs).map(|x| &x.name).chain(b.defs.iter().map(|d| &d.0)).chain(b.seqs.iter().map(|q| &q.name)).cloned().collect();
+    let mut found: Vec<Def> = vec![];
+    for (set, line) in used.into_iter().rev() {
+        let before = found.len();
+        // Each can need the ones above it.
+        for (n, c, params) in set.defs.iter().rev() {
+            if own.contains(n) || found.iter().any(|d| d.0 == *n) {
+                return err(line, format!("`{n}` of `{}` is also defined elsewhere in what this block sees", set.name));
+            }
+            if needed.contains(n) {
+                let mut e = c.e.clone();
+                names(&mut e, &mut needed);
+                found.push((n.clone(), Clause { e, line }, params.clone()));
+            }
+        }
+        if found.len() == before {
+            return err(line, format!("no line here needs `{}`; leave this line out", set.name));
+        }
+    }
+    found.reverse();
+    let taken: Vec<String> = found.iter().map(|d| d.0.clone()).chain(own).collect();
+    found.iter_mut().for_each(|d| aside(&mut d.1.e, &mut d.2, &taken));
+    b.shared = found.len();
+    b.defs.splice(0..0, found);
+    Ok(())
+}
+/// All names that the line speaks of.
+fn names(e: &mut Expr, out: &mut Vec<String>) {
+    if let Expr::Name(n) | Expr::Call { name: n, .. } = e {
+        out.push(n.clone());
+    }
+    parts(e).into_iter().for_each(|x| names(x, out));
+}
+/// Give parameters another name where the block has one that is the same.
+fn aside(e: &mut Expr, params: &mut [String], own: &[String]) {
+    let mut seen = params.to_vec();
+    names(e, &mut seen);
+    for p in params.iter_mut().filter(|p| own.contains(p)) {
+        let new = (2..).map(|k| format!("{p}{k}")).find(|n| !own.contains(n) && !seen.contains(n) && reg(n).is_none()).unwrap();
+        seen.push(new.clone());
+        rename(e, p, &new);
+        *p = new;
+    }
+}
+fn rename(e: &mut Expr, old: &str, new: &str) {
+    match e {
+        Expr::Name(n) if n == old => *n = new.into(),
+        _ => parts(e).into_iter().for_each(|x| rename(x, old, new)),
+    }
+}
+
 // ---- `def` with parameters ----
 
 /// The most pieces that one line may have once every `def` in it is written out.
 const PIECES: usize = 4000;
 
+/// Every contract line but the `def`s.
+fn contract_lines(b: &mut Block) -> Vec<(&mut Expr, usize)> {
+    let mut all: Vec<(&mut Expr, usize)> = b.live.iter_mut().map(|l| (&mut l.rule, l.line)).collect();
+    all.extend(b.seqs.iter_mut().flat_map(|q| [(&mut q.first, q.line), (&mut q.step, q.line), (&mut q.end, q.line)]));
+    all.extend(b.loose.iter_mut().flat_map(|l| l.range.iter_mut().flat_map(|(lo, hi)| [lo, hi]).map(|e| (e, l.line))));
+    let loops = b.body.iter_mut().filter_map(|i| match &mut i.kind {
+        Kind::Loop { inv, dec, .. } => Some(inv.iter_mut().chain([dec])),
+        _ => None,
+    });
+    all.extend(b.need.iter_mut().chain(&mut b.give).chain(loops.flatten()).map(|c| (&mut c.e, c.line)));
+    all
+}
 /// Write out each use of a `def` with parameters. After this, no line is read without its meaning.
 fn write_out(b: &mut Block) -> R<()> {
     // Each with its size.
@@ -1315,37 +1462,11 @@ fn write_out(b: &mut Block) -> R<()> {
         let size = fill(&mut c.e, &defs, c.line)?;
         defs.push(((n, c, params), size));
     }
-    for l in &mut b.live {
-        fill(&mut l.rule, &defs, l.line)?;
-    }
-    for q in &mut b.seqs {
-        for e in [&mut q.first, &mut q.step, &mut q.end] {
-            fill(e, &defs, q.line)?;
-        }
-    }
-    for l in &mut b.loose {
-        if let Some((lo, hi)) = &mut l.range {
-            fill(lo, &defs, l.line)?;
-            fill(hi, &defs, l.line)?;
-        }
-    }
-    let loops = b.body.iter_mut().filter_map(|i| match &mut i.kind {
-        Kind::Loop { inv, dec, .. } => Some(inv.iter_mut().chain([dec])),
-        _ => None,
-    });
-    for c in b.need.iter_mut().chain(&mut b.give).chain(loops.flatten()) {
-        fill(&mut c.e, &defs, c.line)?;
+    for (e, line) in contract_lines(b) {
+        fill(e, &defs, line)?;
     }
     b.defs = defs.into_iter().map(|d| d.0).collect();
-    let loops = b.body.iter_mut().filter_map(|i| match &mut i.kind {
-        Kind::Loop { inv, dec, .. } => Some(inv.iter_mut().chain([dec])),
-        _ => None,
-    });
-    let mut others: Vec<&mut Expr> = b.seqs.iter_mut().flat_map(|q| [&mut q.first, &mut q.step, &mut q.end]).collect();
-    others.extend(b.live.iter_mut().map(|l| &mut l.rule));
-    others.extend(b.loose.iter_mut().filter_map(|l| l.range.as_mut()).flat_map(|(from, to)| [from, to]));
-    let lines = b.defs.iter_mut().map(|d| &mut d.1).chain(&mut b.need).chain(&mut b.give).chain(loops.flatten());
-    b.long = lines.map(|c| &mut c.e).chain(others).any(has_long);
+    b.long = b.defs.iter_mut().any(|d| has_long(&mut d.1.e)) || contract_lines(b).into_iter().any(|l| has_long(l.0));
     // An element is as long as the longest of its two definitions, and the second may speak of elements themselves.
     for k in 0..b.seqs.len() {
         for last in [false, false, true] {
@@ -1631,12 +1752,20 @@ pub fn print_seq(q: &Seq) -> String {
     let e = |e: &Expr| if let Expr::If(..) = e { print_expr(e) } else { at_level(e, 1) };
     format!("seq {n}[0] = {}, {n}[{v} + 1] = {}, {v} < {}", e(&q.first), e(&q.step), at_level(&q.end, 4), n = q.name, v = q.var)
 }
+pub fn print_def((n, c, params): &Def) -> String {
+    let params = if params.is_empty() { String::new() } else { format!("({})", params.join(", ")) };
+    format!("  def {n}{params} = {}\n", print_expr(&c.e))
+}
 /// Registers in the order the spec lists them.
 pub const LISTED: [u8; 31] = [
     0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
 ];
 
+/// With all that the contract means, also what comes from sets: what callers rely on, and what gets approved.
 pub fn print_header(b: &Block) -> String {
+    header(b, true)
+}
+fn header(b: &Block, full: bool) -> String {
     let mut s = format!("block {}\n", b.name);
     b.ins.iter().for_each(|x| s += &print_bind("in", x));
     b.outs.iter().for_each(|x| s += &print_bind("out", x));
@@ -1651,10 +1780,10 @@ pub fn print_header(b: &Block) -> String {
     if let Some((c, _)) = b.cpu {
         s += &format!("  cpu {}\n", c.word());
     }
-    for (n, c, params) in &b.defs {
-        let params = if params.is_empty() { String::new() } else { format!("({})", params.join(", ")) };
-        s += &format!("  def {n}{params} = {}\n", print_expr(&c.e));
+    if !full {
+        b.uses.iter().for_each(|n| s += &format!("  use {n}\n"));
     }
+    b.defs[if full { 0 } else { b.shared }..].iter().for_each(|d| s += &print_def(d));
     b.live.iter().for_each(|l| s += &format!("  {}\n", print_live(l)));
     b.need.iter().for_each(|c| s += &format!("  need {}\n", print_expr(&c.e)));
     b.seqs.iter().for_each(|q| s += &format!("  {}\n", print_seq(q)));
@@ -1672,8 +1801,16 @@ pub fn gives_up(b: &Block) -> Option<(usize, &'static str)> {
     let loose = b.loose.first().map(|l| (l.line, "loose"));
     loose.or(b.reveal.first().map(|x| (x.1, "reveal")))
 }
+/// The block with all that it means, which can be read without the rest of the file.
 pub fn print_block(b: &Block) -> String {
-    let mut s = print_header(b) + "{\n";
+    print_header(b) + &body(b)
+}
+/// The block as the file has it, with its `use` lines.
+pub fn print_short(b: &Block) -> String {
+    header(b, false) + &body(b)
+}
+fn body(b: &Block) -> String {
+    let mut s = String::from("{\n");
     for i in &b.body {
         s += match i.kind {
             Kind::Label(_) | Kind::Loop { .. } => "",
@@ -1688,7 +1825,14 @@ pub fn print_block(b: &Block) -> String {
     }
     s + "}\n"
 }
-/// Blocks separated by one empty line.
+/// Blocks with all that they mean, separated by one empty line.
 pub fn print(bs: &[Block]) -> String {
     bs.iter().map(print_block).collect::<Vec<_>>().join("\n")
+}
+pub fn print_set(s: &Defs) -> String {
+    format!("defs {}\n{}", s.name, s.defs.iter().map(print_def).collect::<String>())
+}
+/// The text of a file: first the sets, then the blocks, separated by one empty line.
+pub fn print_source(s: &Source) -> String {
+    s.sets.iter().map(print_set).chain(s.blocks.iter().map(print_short)).collect::<Vec<_>>().join("\n")
 }

@@ -225,7 +225,10 @@ fn load(file: &str) -> (String, Option<State>) {
     edit::snapshot(Path::new(file)).unwrap_or_else(|r| refuse(r))
 }
 fn parsed(src: &str) -> Vec<Block> {
-    parse(src).unwrap_or_else(|d| refuse(d.into()))
+    source(src).blocks
+}
+fn source(src: &str) -> Source {
+    tenon::syntax::read(src, &[]).unwrap_or_else(|d| refuse(d.into()))
 }
 fn pick<'a>(blocks: &'a [Block], name: &str) -> &'a Block {
     blocks.iter().find(|b| b.name == name).unwrap_or_else(|| die(&format!("no block `{name}`")))
@@ -240,14 +243,14 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
     let Some(text) = d.text else { answer(!waits, kv) };
     // Each block's own text, so that line numbers count from its first line.
     let mut texts = vec![text];
-    let id = parsed(&texts[0])[0].name.clone();
+    let id = tenon::syntax::read(&texts[0], &d.sets).unwrap_or_else(|d| refuse(d.into())).blocks[0].name.clone();
     if d.new_header {
         // A caller was checked against the old header.
-        texts.extend(callers(&id, &d.all).into_iter().map(print_block));
+        texts.extend(callers(&id, &d.all).into_iter().map(print_short));
     }
     let served = AtomicBool::new(false);
     let done = in_parallel(texts.len(), |i| {
-        let scope = Scope { only: None, rest: &d.all };
+        let scope = Scope { only: None, rest: &d.all, sets: &d.sets };
         let logged = Logged { log: &d.log, whole: false };
         let mut sv = solver();
         let c = check_part(&texts[i], &scope, Some(&logged), &Opts::default(), &mut sv);
@@ -270,29 +273,33 @@ fn finish(r: Result<edit::Done, Refusal>) -> ! {
 /// that nothing but a repair that Tenon has just tested can be applied.
 fn repair(file: &str, block: &str, n: &str, base: &str, by: Who, why: &str) -> ! {
     let (src, log) = load(file);
-    let blocks = parsed(&src);
+    let Source { sets, blocks } = source(&src);
     let b = pick(&blocks, block);
     if edit::rev(b) != base {
         refuse(edit::stale(b));
     }
-    let scope = Scope { only: None, rest: &blocks };
+    let scope = Scope { only: None, rest: &blocks, sets: &sets };
     let log = log.unwrap_or_default();
     let logged = Logged { log: &log, whole: false };
-    let c = check_part(&print_block(b), &scope, Some(&logged), &Opts::default(), &mut solver());
+    let c = check_part(&print_short(b), &scope, Some(&logged), &Opts::default(), &mut solver());
     let tested = c.reports.iter().flat_map(|r| &r.problems).map(|p| &p.repairs).find(|r| !r.is_empty());
     let count = tested.map_or(0, |r| r.len());
     let Some(edits) = tested.and_then(|r| r.get(n.parse::<usize>().ok()?.checked_sub(1)?)) else {
         die(&format!("there is no repair `{n}`; the report of `{block}` offers {count}, numbered from 1"))
     };
-    let Some(text) = edit::repaired(b, edits) else { die("this repair does not fit the block; please report it") };
+    let Some(text) = edit::repaired(b, &sets, edits) else { die("this repair does not fit the block; please report it") };
     // Storing it checks `base` again, now under the lock.
     finish(edit::edit(Path::new(file), block, base, "", by, why, &text))
 }
 
 fn show(file: &str, block: Option<&str>, header: bool) {
     let (src, log) = load(file);
-    let blocks = parsed(&src);
+    let Source { sets, blocks } = source(&src);
+    let set = |d: &Defs| obj(vec![("id", s(&d.name)), ("rev", s(edit::set_rev(d))), ("text", s(print_set(d)))]);
     if let Some(n) = block {
+        if let Some(d) = sets.iter().find(|d| d.name == n) {
+            answer(true, vec![("sets", J::Arr(vec![set(d)]))]);
+        }
         pick(&blocks, n);
     }
     let one = |b: &Block| {
@@ -312,12 +319,20 @@ fn show(file: &str, block: Option<&str>, header: bool) {
             kv.push(("called_by", J::Arr(who)));
         }
         if block.is_some() {
-            kv.push(("text", s(if header { print_header(b) } else { print_block(b) })));
+            kv.push(("text", s(if header { print_header(b) } else { print_short(b) })));
+        }
+        if !b.uses.is_empty() && !header {
+            let used = sets.iter().filter(|d| b.uses.contains(&d.name));
+            kv.push(("uses", J::Arr(if block.is_some() { used.map(&set).collect() } else { used.map(|d| s(&d.name)).collect() })));
         }
         obj(kv)
     };
     let list = blocks.iter().filter(|b| block.is_none_or(|n| n == b.name)).map(one).collect();
-    answer(true, vec![("blocks", J::Arr(list)), ("logged", J::Bool(log.is_some()))])
+    let mut kv = vec![("blocks", J::Arr(list)), ("logged", J::Bool(log.is_some()))];
+    if block.is_none() && !sets.is_empty() {
+        kv.insert(0, ("sets", J::Arr(sets.iter().map(|d| obj(vec![("id", s(&d.name)), ("rev", s(edit::set_rev(d)))])).collect())));
+    }
+    answer(true, kv)
 }
 
 fn review(file: &str) {
@@ -370,7 +385,7 @@ fn solver() -> Solver {
 
 fn check_file(src: &str, log: &Option<State>, only: Option<&[&str]>, opts: &Opts, sv: &mut Solver) -> Checked {
     let logged = log.as_ref().map(|log| Logged { log, whole: true });
-    check_part(src, &Scope { only, rest: &[] }, logged.as_ref(), opts, sv)
+    check_part(src, &Scope { only, ..Default::default() }, logged.as_ref(), opts, sv)
 }
 
 fn serve(how: &str) -> ! {
@@ -476,7 +491,7 @@ fn accepted(file: &str, block: &str) -> (Block, Flow) {
     let names: Vec<&str> = only.iter().map(|n| n.as_str()).collect();
     let c = check_file(&src, &log, Some(&names), &Opts::default(), &mut own_solver());
     let level = c.reports.iter().find(|r| r.id == block).map_or(Level::None, |r| r.level);
-    if level == Level::None || print(&c.blocks) != src {
+    if level == Level::None || !c.canonical {
         println!("{}", c.json);
         exit(1)
     }

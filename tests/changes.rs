@@ -313,12 +313,12 @@ fn a_tested_repair_is_applied_by_number() {
 fn a_repair_never_changes_a_header() {
     let b = &parse(&sample("copy_over")).unwrap()[0];
     let e = |l: usize, a: &str, b: &str| (l, a.to_string(), b.to_string());
-    assert!(edit::repaired(b, &[e(13, "inv rcx <= n", "inv rcx < n")]).is_some());
+    assert!(edit::repaired(b, &[], &[e(13, "inv rcx <= n", "inv rcx < n")]).is_some());
     let give = "give forall i in 0..n: dst[i] == src[i]";
     let at = sample("copy_over").lines().position(|l| l.trim() == give).unwrap() + 1;
-    assert!(edit::repaired(b, &[e(at, give, "give n == n")]).is_none(), "a contract line");
-    assert!(edit::repaired(b, &[e(12, "inv rcx <= n", "inv rcx < n")]).is_none(), "another line than named");
-    assert!(edit::repaired(b, &[e(0, "", "")]).is_none() && edit::repaired(b, &[e(99, "", "")]).is_none());
+    assert!(edit::repaired(b, &[], &[e(at, give, "give n == n")]).is_none(), "a contract line");
+    assert!(edit::repaired(b, &[], &[e(12, "inv rcx <= n", "inv rcx < n")]).is_none(), "another line than named");
+    assert!(edit::repaired(b, &[], &[e(0, "", "")]).is_none() && edit::repaired(b, &[], &[e(99, "", "")]).is_none());
 }
 
 #[test]

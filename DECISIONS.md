@@ -1614,3 +1614,20 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Tests:** `tests/sha.rs`, with the CPU, the decoders, programs to accept and to refuse, a schedule in a loop and 64 rounds without one, 6 wrong versions of these, and 3 programs that are wrong for one of 2^32 numbers. 17 planted bugs in `evidence/sha256/sabotage.py`, beside the 18 of D156. Three of them were missed at first and led to three new tests.
 - **What stays:** a wrong round for one of 2^32 numbers in the unrolled block is refused, but can take more than 9 minutes (GAPS.md).
 - It is merged only after an agent test, as the speed rule asks.
+
+## D159. Definitions that several blocks share
+
+- **Question:** the headers of `programs/chacha20.tn` hold 174 `def` lines, and only 33 of them differ. An agent that writes the next block of a cipher writes them again, and one wrong digit in them is a wrong contract. How can blocks share them, when a block has to be readable from its own text and the contracts that it names, and an approval has to cover all that a contract means?
+- **Options:** (a) `def` lines above all blocks that every block sees: shortest, but each new line changes what every block can mean, and a name there is taken everywhere; (b) `use BLOCK`, the lines of another block: no new kind of thing, but these lines speak of that block's inputs, and a change to its header would reach into others; (c) named sets, `defs NAME`, and a line `use NAME` in each block that wants one.
+- **Choice:** (c).
+  - A set speaks only of its parameters and of its own earlier lines. So it can be read, and checked, alone.
+  - The parser puts the lines that a block needs before the block's own `def`s. Everything after the parser works on that full block: proofs, tests, mutants, `rev`, `crev`, the log, proposals, `calls` and the C header. So an approval covers the meaning, and nothing in the checker had to learn about sets.
+  - Only the lines that are needed, so a set can grow without a change to any contract.
+  - `tenon edit` changes a set as a whole. If a contract would change through that, it refuses and names the blocks. So no edit needs an approval for several blocks at once: a new meaning gets a new name, and the blocks follow one by one.
+  - A proposal holds the full text, so the reviewer sees what it means, and a later change of the set cannot give it another meaning. On approval the file gets the short form where that is the same block.
+  - The names of parameters in a set may be names of the block too. They are then written with a number behind them (`a2`) in the full text, which stays readable by itself.
+- **Measured:** with two sets `programs/chacha20.tn` has 51 KB in place of 59. Nine of its 15 blocks keep their `rev`; the others have their own lines before the shared ones, so they get another `crev` if they are changed.
+- **Soundness:** a mistake here could only give a block another meaning than its text says. `a_block_means_the_same_with_its_own_lines` compares the two, and what is stored in the log is the text that was proven.
+- **Tests:** `tests/sets.rs`, 7 tests, among them 19 wrong files, all commands that change a file, and an approval after the set has changed. 13 planted bugs in `evidence/sets/sabotage.py`.
+- It is merged only after an agent test: it adds a sentence to the short reference, which every agent reads.
+- **With it:** the reviewer of D158 planted two mistakes in the checker that no test noticed. Both have a test now, in `tests/steps.rs` and in `src/solve.rs`, and a planted bug in `evidence/sha256/sabotage.py`.

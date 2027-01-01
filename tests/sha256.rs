@@ -71,7 +71,7 @@ fn refused(mistakes: &[(&str, &str, &str, &str)]) {
         let b = blocks.iter_mut().find(|b| b.starts_with(&format!("block {name}\n"))).unwrap();
         assert!(b.contains(from), "{name}: {from}");
         *b = b.replacen(from, to, 1);
-        let scope = Scope { rest: &[], only: Some(&[name]) };
+        let scope = Scope { only: Some(&[name]), ..Default::default() };
         let c = check_part(&(blocks.join("\n\n") + "\n"), &scope, None, &Opts::default(), &mut Solver::new().unwrap());
         let codes: Vec<&str> = c.reports.iter().flat_map(|r| r.problems.iter().map(|p| p.d.code)).collect();
         if !codes.contains(&code) {

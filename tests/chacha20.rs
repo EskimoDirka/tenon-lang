@@ -110,7 +110,7 @@ fn claims_beside_a_shown_mistake_are_left_open() {
     let (from, to) = ("  mov qword [r15 + 8], rax\n  ", "  ");
     let at = src.find("block chacha20_poly1305_seal\n").unwrap();
     let wrong = src[..at].to_owned() + &src[at..].replacen(from, to, 1);
-    let scope = Scope { rest: &[], only: Some(&["chacha20_poly1305_seal"]) };
+    let scope = Scope { only: Some(&["chacha20_poly1305_seal"]), ..Default::default() };
     let c = check_part(&wrong, &scope, None, &Opts::default(), &mut Solver::new().unwrap());
     let r = &c.reports[0];
     assert!(!c.ok && r.level < tenon::check::Level::Proven, "{}", c.json);
@@ -154,7 +154,7 @@ fn refused(mistakes: &[(&str, &str, &str, &str)]) {
         let b = blocks.iter_mut().find(|b| b.starts_with(&format!("block {name}\n"))).unwrap();
         assert!(b.contains(from), "{name}: {from}");
         *b = b.replacen(from, to, 1);
-        let scope = Scope { rest: &[], only: Some(&[name]) };
+        let scope = Scope { only: Some(&[name]), ..Default::default() };
         let c = check_part(&(blocks.join("\n\n") + "\n"), &scope, None, &Opts::default(), &mut Solver::new().unwrap());
         let codes: Vec<&str> = c.reports.iter().flat_map(|r| r.problems.iter().map(|p| p.d.code)).collect();
         if !codes.contains(&code) {

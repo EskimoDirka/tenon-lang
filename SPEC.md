@@ -68,7 +68,7 @@ loop @next
 }
 ```
 
-Header lines come in this order. `in`, `out`, `cpu`, `def`, `live`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `cpu` and `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
+Header lines come in this order. `in`, `out`, `cpu`, `use`, `def`, `live`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `cpu` and `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
 
 | Line | Meaning |
 |---|---|
@@ -77,6 +77,7 @@ Header lines come in this order. `in`, `out`, `cpu`, `def`, `live`, `need`, `seq
 | `clobber REGS, flags` | Exactly the registers whose final value may differ from entry and which are not `out`. Comma-separated, 64-bit names even if only `eax` or `al` is written: `clobber rax, rcx, flags`. An input register you leave unchanged is not listed. `clobber none` if empty. Order: rax, rcx, rdx, rbx, rbp, rsi, rdi, r8 to r15, flags. |
 | `stack N` | Exactly the most bytes used below the entry `rsp`: 8 for each value pushed, and for each call 8 plus the callee's `stack`. |
 | `cpu avx2` | Only a CPU with AVX2 can run this block (section 16). `cpu sha`: only one with the SHA instructions (section 17). |
+| `use NAME` | This block may use the definitions of the set `defs NAME` of this file (section 6). |
 | `def name = EXPR` | Shorthand usable in contract lines. Memory inside a `def` means memory on entry. It may use `in` names and earlier `def` names. |
 | `def name(a, b) = EXPR` | The same with parameters: `name(x, y)` means EXPR with `x` and `y` in place of `a` and `b`, in brackets. Section 6. |
 | `live NAME[i]: EXPR` | Element `i` of this region may be touched only while the line is true (section 15). |
@@ -199,6 +200,30 @@ ATOM  = number | MAX | name | register | REGION[BITS] | old REGION[BITS] | REGIO
 - **Remainders of wide numbers.** `x % P` for a P from 2^64 on that is written out, or a `def` of such a number: a power of two, or 2^k - c with c below 2^64 for k >= 128 and below 2^32 for a smaller k. That covers 2^130 - 5, 2^255 - 19 and `% 0x100000000000000000000000000000000` for "the low 128 bits". There is no `/` for wide numbers. The checker compares two remainders by the same P with exact algebra: each side is written as a sum of products, whatever the order of the code. Say what a loop holds as a remainder, `inv (r8 + r9 * 0x10000000000000000) % p == a[r15]`, and bound its highest register in another line. A claim that needs more than two different remainders of other kinds is mostly `E-UNKNOWN`.
 - **Sequences** say what a loop computes. `seq crc[0] = 0xffffffff, crc[k + 1] = STEP, k < 8 * n` defines `crc[0]` to `crc[8 * n]`; any other index is `C-UNDEF`. FIRST and END use entry values, `def`s and earlier sequences. STEP may also use `k` and its own elements up to `crc[k]`: `crc[E]` there needs `E <= k`, so guard the first ones, `if k == 0 then 1 else f[k] ^ f[k - 1]`. So one sequence can hold a state of several words, `s[4 * round + word]`. Elements can be wide numbers: `seq a[0] = 0, a[k + 1] = (a[k] + m[16 * k..16 * k + 16]) * r % p, k < n`. Such a step ends with `% P`, so that its elements do not grow. Memory in them means memory on entry. STEP must be defined for every `k < END` **whatever numbers its own elements are**, so bound a sum in the step itself: `(s[k] & 0xffffffff) + d[k]`. Use a sequence in `give`, `inv` and `dec`: `inv rax == crc[8 * rcx]`. The solver looks at an element and up to 8 steps before it, so one pass of a loop may take 8 steps, or 8 rounds of a state where each word follows from words of the round before. For a longer way, say what holds all along it: `forall k in i..e + 1: x[k] == 2` is proven by induction, each element from the ones before, if every step follows from what is known about its place, such as a callee's `forall k in i..e: b[k] == 32`. The same way goes `forall k in 0..64: near[k] == words[64 * j + k]`, if both take the same steps there: a routine for one part of a message counts from 0, and its caller says with this line which part it was. As everywhere, what comes before the first place has to be known: if the steps look back further than the range, say first that those elements are equal. A callee's promise about a sequence of its own counts for yours, if yours begins with the same number, reaches as far and takes the same step: write STEP as the callee does, with the arguments in place of its inputs, as in `tests/programs/called_sums.tn`. So a sum goes on through several calls: `seq rest[0] = first[h], rest[k + 1] = ...`.
 
+**Definitions for several blocks.** A set stands above the blocks. It is a line `defs NAME`, then its `def` lines, then an empty line; a block that says `use NAME` may use them like its own:
+
+```tenon
+defs words
+  def low(w) = w & 0xffffffff
+  def plus(v, w) = low(low(v) + low(w))
+
+block add_words
+  in edi = a: u32
+  in esi = b: u32
+  out eax = r: u32
+  clobber flags
+  stack 0
+  use words
+  give r == plus(a, b)
+{
+  mov eax, edi
+  add eax, esi
+  ret
+}
+```
+
+Lines in a set use only their parameters and earlier lines of the same set, no names or registers of a block; what depends on a block's inputs goes in as an argument, or stays a `def` of the block. Names of parameters are free: they may be the same as names of the block. All other names must differ, in the block and in all sets that it uses. A block gets only the lines that it needs, and a `use` line that brings none is an error. A message about a shared line shows the block's `use` line.
+
 ## 7. What gets checked
 
 Every block gets a level. A level is granted only when every obligation below it is proved.
@@ -308,6 +333,7 @@ C code is not checked. But with `#define TENON_CHECK` before the header, each ca
 - `tenon check FILE BLOCK...` checks only the named blocks. `ok` then speaks for those alone, and `unchecked` lists the rest. If one of them calls a block that was not checked, `assumes` names it, and the level holds only if that block is L2. A changed header, proposed or approved, is also checked against its direct callers, whose reports are in `callers`. Check the whole file before relying on it.
 - **Any header change, any `loose` or `reveal` line and any removal needs approval** by an agent who has not written any version of the block. Give `--why`; the change is then stored as a numbered proposal and the file stays as it was. `tenon review` shows it, `tenon approve FILE N` applies it, `reject` closes it. If the block changed in the meantime, approval fails with `E-STALE`; propose again. A new block without these two lines needs no approval, unless a block of that name was removed before.
 - A block that is still called cannot be removed (`E-CALL`).
+- **Sets of definitions** have names and `rev`s like blocks. `read FILE BLOCK` shows those that the block uses in `uses`, `read FILE NAME` one set. `edit FILE NAME WHO --base REV`, or `--base new`, takes the whole set, and `remove` takes one out. Neither needs approval, because neither may change a contract: if a block that uses the set would then mean something else, the edit fails with `E-APPROVAL` and names it. So add lines as you like; for another meaning add another name and let one block after the other use it, each with its own approval. `rev`, `crev`, `calls`, the log, proposals and the C header hold what a block means, with the lines it needs from sets written out.
 - To rename, add the new block, change its callers and remove the old one.
 - Everything is recorded in `FILE.log`, one JSON object per line, each with the hash of the line before. Never edit it. A log that breaks a rule is `E-LOG`. Once it exists, every header in the file must be the approved one, else `E-APPROVAL`. Without a log, the report lists `headers-unlogged` under `assumed`: nobody has vouched for the headers. With an unsigned one, it lists `agent-names`; with a signed one, `key-issuer`, and `issuer` holds the issuer's public key.
 - **Approving, rejecting and dismissing need a signed log.** It starts when the program's folder, or one above it, holds `tenon.trust`: one line with the public key of an issuer. Every agent then has one key, certified by the issuer under one name, and signs each line it writes. A line without a certified signature is `E-LOG`. Without `tenon.trust`, `--as NAME` is only a claim: you can edit, propose and challenge, but nobody can approve.

@@ -1,11 +1,11 @@
 # Tenon in short
 
-x86-64 assembly with contracts. The tool checks every instruction and adds none. SPEC.md has every rule: `tenon help 7` prints its section 7, `tenon help E-INV` explains a code.
+x86-64 assembly with contracts. SPEC.md has every rule: `tenon help 7` prints its section 7, `tenon help E-INV` a code.
 
 ```text
 tenon fmt FILE                          fix the spelling, before check
-tenon check FILE                        done when it prints "ok":true, with every block at L2
-tenon serve                             run it once: proofs are remembered, so checks after an edit are faster
+tenon check FILE                        done when it prints "ok":true, all blocks at L2
+tenon serve                             run it once: checks after an edit get faster
 tenon build FILE OUT                    once it is ok: prove it with two solvers, write OUT.s and OUT.h for C
 tenon run FILE BLOCK --trace n=2 buf=0x0102   step through a block
 tenon known FILE LINE                   what is known before a line
@@ -48,7 +48,7 @@ loop @next
 | `out REG = name: TYPE` | the value at `ret` |
 | `clobber REGS, flags` | exactly what may differ from entry and is not `out`, by 64-bit name; order rax, rcx, rdx, rbx, rbp, rsi, rdi, r8 to r15, flags; or `none` |
 | `stack N` | bytes used: 8 for each `push`, and 8 plus the callee's `stack` for a `call` |
-| `def x = EXPR`, `def f(c) = EXPR` | shorthand in contracts: `def low(c) = c < 32`, then `!low(b[r])`. It reads memory as on entry |
+| `def x = EXPR`, `def f(c) = EXPR` | shorthand in contracts: `def low(c) = c < 32`, then `!low(b[r])`. It reads memory as on entry. Blocks can share them: `defs words` and its `def` lines above the blocks, `use words` before a block's own `def`s |
 | `need EXPR` | true on entry; the caller proves it |
 | `seq s[0] = FIRST, s[k + 1] = STEP, k < END` | a sequence for `inv` and `give`: what a loop computes. STEP may use `k`, `s[k]` or earlier ones, memory on entry; it is defined whatever they are |
 | `give EXPR` | true at every `ret`; you prove it. At least one |
@@ -109,7 +109,7 @@ loop @next
 
 ## When check says no
 
-`example` is an input that breaks the rule: kind `run` really fails, kind `step` is a loop state that your `inv` lines allow, so one is missing. `repairs` are edits that were checked to work; `tenon help 9` tells how to apply one by number.
+`example` is an input that breaks the rule: kind `run` really fails, kind `step` is a loop state that your `inv` lines allow, so one is missing. `repairs` are edits that were checked to work (`tenon help 9`).
 
 | Code | Usual fix |
 |---|---|
