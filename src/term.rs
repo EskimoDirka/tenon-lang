@@ -472,6 +472,11 @@ pub fn cat(a: T, b: T) -> T {
         (N::Bv(_, x), N::Bv(_, y)) => bv(wa + wb, x << wb | y),
         (N::Bv(_, 0), _) => zx(wa + wb, b),
         (N::Ext(h, m, x), N::Ext(n, l, y)) if x == y && m == n + 1 => ext(h, l, x),
+        // `(p + c) * 2^k` is `p * 2^k + c * 2^k`: one spelling for the place of element `i + 72`.
+        (N::Ext(h, 0, x), N::Bv(_, 0)) if h + 1 + wb == 64 => match base_plus(x) {
+            (Some(p), c) if c != 0 => add(cat(ext(h, 0, p), b), b64(c << wb)),
+            _ => mk(N::Cat(a, b)),
+        },
         _ => mk(N::Cat(a, b)),
     }
 }
@@ -728,7 +733,7 @@ fn subst_own(t: T, memo: &mut HashMap<T, T>, own: Option<u32>) -> T {
     r
 }
 /// The same term with other parts.
-fn rebuilt(t: T, k: &[T]) -> T {
+pub fn rebuilt(t: T, k: &[T]) -> T {
     match node(t) {
         N::Bool(_) | N::Bv(..) | N::Var(..) | N::ArrVar(_) | N::Zero => t,
         N::Long(..) => long_and(k[0], k[1]),

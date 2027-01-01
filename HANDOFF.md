@@ -1,9 +1,11 @@
 # Tenon development handoff
 
 Updated 2027-01-01 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decisions are D153 to D155: ChaCha20-Poly1305 with AVX2 in the library, online
-tests in three parts of the same length, and quicker refusals once a run has
-shown a mistake. No next piece is chosen; [GAPS.md](GAPS.md) lists what is open.
+decision is D156: the checker proves long computations that are done in two
+ways, and sequences that take the same steps at different places. Next is
+`programs/sha256.tn`, SHA-256 for a message of any length, which needs it. It is
+written and proven, and comes as its own change, because a program may not change
+the trusted code that it depends on. [GAPS.md](GAPS.md) lists what is open.
 
 ## Where development stands
 

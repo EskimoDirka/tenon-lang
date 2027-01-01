@@ -164,6 +164,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | A step of a sequence could use only the element just before, so the rounds of a cipher could not be specified | D143, D144. Tests: `a_step_may_use_its_own_earlier_elements`, `steps_back_miss_no_case` |
 | A run stopped at the first false line of a loop, so the report did not say which other lines and results one mistake makes wrong | D145. Test: `a_run_shows_every_false_line` |
 | A state could not be followed through a sequence over a stretch that a called block describes, only over 8 steps | D138, by induction. Test: `a_state_is_followed_over_a_stretch` |
+| Two sequences that take the same steps at different places, as the words of one block and those of the whole message, could not be shown equal, and eight rounds of SHA-256 in one pass of a loop were too much for the solver | D156. Tests: `two_sequences_go_the_same_way`, `a_block_of_a_hash_is_proven` |
 | A weak contract about a short region was refused without an example of two results | D137. Test: `two_results_are_shown_for_any_short_region` |
 | A chain of `def`s that each multiply the wide number before by itself took over 40 s to check | D136. Test: `a_wide_number_has_a_largest_length` |
 | Beside other builds the proof of `reverse_bytes` could end with `E-UNKNOWN` | D135, tried beside 28 busy programs (D137) |
