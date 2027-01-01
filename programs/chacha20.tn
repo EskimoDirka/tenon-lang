@@ -27,6 +27,7 @@ block chacha20_block
   give forall i in 0..16: o[i] == key_word[1024 * j + i]
   secret o
   secret key
+  secret nonce
 {
   push rbx
   push rbp
@@ -300,7 +301,9 @@ block chacha20_xor
   give forall i in 0..n: data[i] == old data[i] ^ stream(key_word[at(i)], i)
   give forall i in 0..16: ks[i] == 0
   secret key
+  secret nonce
   secret data
+  secret ks
   wipe
 {
   push rbx
@@ -389,5 +392,654 @@ loop @blocks
   pop rax
   pop rax
   pop rax
+  ret
+}
+
+block poly1305_word
+  in rsi = m: &[u8; len]
+  in rdx = len: u64
+  in rax = at: u64
+  in rbp = end: u64
+  out rax = w: u64
+  clobber rdx, rbp, r11, flags
+  stack 0
+  def octet(i) = if i < len then m[i] else if i == len then end else 0
+  need at <= 0xfffffffffffffff0
+  need end <= 1
+  give w == octet(at) + octet(at + 1) * 256 + octet(at + 2) * 0x10000 + octet(at + 3) * 0x1000000 + octet(at + 4) * 0x100000000 + octet(at + 5) * 0x10000000000 + octet(at + 6) * 0x1000000000000 + octet(at + 7) * 0x100000000000000
+  secret m
+{
+  mov r11, rdx
+  sub r11, rax
+  jb @past
+  cmp r11, 8
+  jae @full
+  mov rax, rbp
+  test r11, 1
+  je @two
+  sub rdx, 1
+  shl rax, 8
+  movzx ebp, byte [rsi + rdx]
+  or rax, rbp
+@two:
+  test r11, 2
+  je @four
+  sub rdx, 2
+  shl rax, 16
+  movzx ebp, word [rsi + rdx]
+  or rax, rbp
+@four:
+  test r11, 4
+  je @done
+  sub rdx, 4
+  shl rax, 32
+  mov ebp, dword [rsi + rdx]
+  or rax, rbp
+@done:
+  ret
+@full:
+  mov rax, qword [rsi + rax]
+  ret
+@past:
+  xor eax, eax
+  ret
+}
+
+block poly1305_add
+  in rsi = m: &[u8; len]
+  in rdx = len: u64
+  in rbp = end: u64
+  in r8 = h0: u64
+  in r9 = h1: u64
+  in r10 = h2: u64
+  in r13 = r0: u64
+  in r14 = r1: u64
+  out r8 = a0: u64
+  out r9 = a1: u64
+  out r10 = a2: u64
+  clobber rax, rdx, rbx, rbp, r11, flags
+  stack 40
+  def p = 0x3fffffffffffffffffffffffffffffffb
+  def r = r0 + r1 * 0x10000000000000000
+  def octet(i) = if i < len then m[i] else if i == len then end else 0
+  def part(at) = octet(at) + octet(at + 1) * 256 + octet(at + 2) * 0x10000 + octet(at + 3) * 0x1000000 + octet(at + 4) * 0x100000000 + octet(at + 5) * 0x10000000000 + octet(at + 6) * 0x1000000000000 + octet(at + 7) * 0x100000000000000
+  def piece(k) = if k < len >> 4 then m[16 * k..16 * k + 16] + 0x100000000000000000000000000000000 else part(16 * k) + part(16 * k + 8) * 0x10000000000000000 + (1 - end) * 0x100000000000000000000000000000000
+  def n = (len >> 4) + (if len & 15 == 0 then 0 else 1)
+  need h2 <= 4
+  need end <= 1
+  need r0 & 0xffffffc0fffffff == r0
+  need r1 & 0xffffffc0ffffffc == r1
+  seq a[0] = (h0 + h1 * 0x10000000000000000 + h2 * 0x100000000000000000000000000000000) % p, a[k + 1] = (a[k] + piece(k)) * r % p, k < n
+  give a0 + a1 * 0x10000000000000000 + a2 * 0x100000000000000000000000000000000 < p
+  give (a0 + a1 * 0x10000000000000000 + a2 * 0x100000000000000000000000000000000) % p == a[n]
+  secret m
+  secret h0
+  secret h1
+  secret h2
+  secret r0
+  secret r1
+{
+  push r12
+  push r15
+  push rcx
+  mov rcx, rbp
+  mov r12, rdx
+  xor r15d, r15d
+loop @next
+  inv r15 <= n
+  inv r10 <= 4
+  inv (r8 + r9 * 0x10000000000000000 + r10 * 0x100000000000000000000000000000000) % p == a[r15]
+  dec n - r15
+  mov rbx, r15
+  shl rbx, 4
+  mov rax, r12
+  sub rax, rbx
+  jbe @done
+  cmp rax, 16
+  jae @whole
+  mov rax, rbx
+  mov rdx, r12
+  mov rbp, rcx
+  call poly1305_word
+  push rax
+  lea rax, [rbx + 8]
+  mov rdx, r12
+  mov rbp, rcx
+  call poly1305_word
+  pop rdx
+  add r8, rdx
+  adc r9, rax
+  adc r10, 1
+  sub r10, rcx
+  jmp @mix
+@whole:
+  add r8, qword [rsi + rbx]
+  adc r9, qword [rsi + rbx + 8]
+  adc r10, 1
+@mix:
+  mov rax, r13
+  mul r8
+  mov r11, rax
+  mov rbx, rdx
+  mov rax, r13
+  mul r9
+  add rbx, rax
+  adc rdx, 0
+  mov rbp, rdx
+  mov rax, r14
+  mul r8
+  xor r8d, r8d
+  add rbx, rax
+  adc rbp, rdx
+  adc r8, 0
+  mov rax, r14
+  mul r9
+  add rbp, rax
+  adc r8, rdx
+  mov rax, r13
+  imul rax, r10
+  add rbp, rax
+  adc r8, 0
+  imul r10, r14
+  add r8, r10
+  mov r10, rbp
+  and r10, 3
+  mov rax, rbp
+  and rax, -4
+  add r11, rax
+  adc rbx, r8
+  adc r10, 0
+  shr rbp, 2
+  mov rax, r8
+  shl rax, 62
+  or rbp, rax
+  shr r8, 2
+  add r11, rbp
+  adc rbx, r8
+  adc r10, 0
+  mov r8, r11
+  mov r9, rbx
+  add r15, 1
+  jmp @next
+@done:
+  mov r11, r8
+  mov rbx, r9
+  mov rax, r10
+  add r11, 5
+  adc rbx, 0
+  adc rax, 0
+  mov rdx, rax
+  and rdx, 3
+  shr rax, 2
+  test rax, rax
+  cmovne r8, r11
+  cmovne r9, rbx
+  cmovne r10, rdx
+  pop rcx
+  pop r15
+  pop r12
+  ret
+}
+
+block poly1305
+  in rdi = tag: &mut [u8; 16]
+  in rsi = m: &[u8; len]
+  in rdx = len: u64
+  in rcx = key: &[u8; 32]
+  clobber rax, rdx, r8, r9, r10, r11, flags
+  stack 80
+  def p = 0x3fffffffffffffffffffffffffffffffb
+  def r = key[0..16] & 0xffffffc0ffffffc0ffffffc0fffffff
+  def octet(i) = if i < len then m[i] else if i == len then 1 else 0
+  def part(at) = octet(at) + octet(at + 1) * 256 + octet(at + 2) * 0x10000 + octet(at + 3) * 0x1000000 + octet(at + 4) * 0x100000000 + octet(at + 5) * 0x10000000000 + octet(at + 6) * 0x1000000000000 + octet(at + 7) * 0x100000000000000
+  def piece(k) = if k < len >> 4 then m[16 * k..16 * k + 16] + 0x100000000000000000000000000000000 else part(16 * k) + part(16 * k + 8) * 0x10000000000000000
+  def n = (len >> 4) + (if len & 15 == 0 then 0 else 1)
+  seq a[0] = 0, a[k + 1] = (a[k] + piece(k)) * r % p, k < n
+  give tag[0..16] == (a[n] + key[16..32]) % 0x100000000000000000000000000000000
+  secret m
+  secret key
+  wipe
+{
+  push rbx
+  push rbp
+  push r13
+  push r14
+  mov r13, qword [rcx]
+  mov rax, 0xffffffc0fffffff
+  and r13, rax
+  mov r14, qword [rcx + 8]
+  mov rax, 0xffffffc0ffffffc
+  and r14, rax
+  mov ebp, 1
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  call poly1305_add
+  add r8, qword [rcx + 16]
+  adc r9, qword [rcx + 24]
+  mov qword [rdi], r8
+  mov qword [rdi + 8], r9
+  pop r14
+  pop r13
+  pop rbp
+  pop rbx
+  xor eax, eax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  xor eax, eax
+  xor edx, edx
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  xor r11d, r11d
+  ret
+}
+
+block aead_tag
+  in rsi = aad: &[u8; alen]
+  in rdx = alen: u64
+  in rdi = data: &[u8; n]
+  in r12 = n: u64
+  in rcx = work: &mut [u32; 16]
+  clobber rax, rdx, rbx, rsi, r8, r9, r10, r11, flags
+  stack 72
+  def prime = 0x3fffffffffffffffffffffffffffffffb
+  def one = 0x100000000000000000000000000000000
+  def four(v0, v1, v2, v3) = v0 + v1 * 0x100000000 + v2 * 0x10000000000000000 + v3 * 0x1000000000000000000000000
+  def clamp(v0, v1, v2, v3) = four(v0, v1, v2, v3) & 0xffffffc0ffffffc0ffffffc0fffffff
+  def pieces(len) = (len >> 4) + (if len & 15 == 0 then 0 else 1)
+  seq extra[0] = 0, extra[k + 1] = if k < alen then aad[k] else 0, k < alen + 15
+  seq head[0] = 0, head[k + 1] = (head[k] + extra[16 * k + 1] + extra[16 * k + 2] * 256 + extra[16 * k + 3] * 0x10000 + extra[16 * k + 4] * 0x1000000 + extra[16 * k + 5] * 0x100000000 + extra[16 * k + 6] * 0x10000000000 + extra[16 * k + 7] * 0x1000000000000 + extra[16 * k + 8] * 0x100000000000000 + extra[16 * k + 9] * 0x10000000000000000 + extra[16 * k + 10] * 0x1000000000000000000 + extra[16 * k + 11] * 0x100000000000000000000 + extra[16 * k + 12] * 0x10000000000000000000000 + extra[16 * k + 13] * 0x1000000000000000000000000 + extra[16 * k + 14] * 0x100000000000000000000000000 + extra[16 * k + 15] * 0x10000000000000000000000000000 + extra[16 * k + 16] * 0x1000000000000000000000000000000 + one) * clamp(work[0], work[1], work[2], work[3]) % prime, k < pieces(alen)
+  seq text[0] = 0, text[k + 1] = if k < n then data[k] else 0, k < n + 15
+  seq sum[0] = head[pieces(alen)], sum[k + 1] = (sum[k] + text[16 * k + 1] + text[16 * k + 2] * 256 + text[16 * k + 3] * 0x10000 + text[16 * k + 4] * 0x1000000 + text[16 * k + 5] * 0x100000000 + text[16 * k + 6] * 0x10000000000 + text[16 * k + 7] * 0x1000000000000 + text[16 * k + 8] * 0x100000000000000 + text[16 * k + 9] * 0x10000000000000000 + text[16 * k + 10] * 0x1000000000000000000 + text[16 * k + 11] * 0x100000000000000000000 + text[16 * k + 12] * 0x10000000000000000000000 + text[16 * k + 13] * 0x1000000000000000000000000 + text[16 * k + 14] * 0x100000000000000000000000000 + text[16 * k + 15] * 0x10000000000000000000000000000 + text[16 * k + 16] * 0x1000000000000000000000000000000 + one) * clamp(work[0], work[1], work[2], work[3]) % prime, k < pieces(n)
+  give work[0..4] == ((sum[pieces(n)] + alen + n * 0x10000000000000000 + one) * clamp(old work[0], old work[1], old work[2], old work[3]) % prime + four(old work[4], old work[5], old work[6], old work[7])) % one
+  give forall i in 4..16: work[i] == 0
+  secret aad
+  secret data
+  secret work
+{
+  push rbp
+  push r13
+  push r14
+  mov r13, qword [rcx]
+  mov rax, 0xffffffc0fffffff
+  and r13, rax
+  mov r14, qword [rcx + 8]
+  mov rax, 0xffffffc0ffffffc
+  and r14, rax
+  mov qword [rcx], rdx
+  mov qword [rcx + 8], r12
+  xor ebp, ebp
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  call poly1305_add
+  xor ebp, ebp
+  mov rsi, rdi
+  mov rdx, r12
+  call poly1305_add
+  xor ebp, ebp
+  mov rsi, rcx
+  mov edx, 16
+  call poly1305_add
+  add r8, qword [rcx + 16]
+  adc r9, qword [rcx + 24]
+  mov qword [rcx], r8
+  mov qword [rcx + 8], r9
+  xor eax, eax
+  mov qword [rcx + 16], rax
+  mov qword [rcx + 24], rax
+  mov qword [rcx + 32], rax
+  mov qword [rcx + 40], rax
+  mov qword [rcx + 48], rax
+  mov qword [rcx + 56], rax
+  pop r14
+  pop r13
+  pop rbp
+  ret
+}
+
+block same_tag
+  in rdi = tag: &[u32; 16]
+  in rsi = given: &[u8; 16]
+  out rax = same: u64
+  clobber rcx, rdx, flags
+  stack 0
+  give same == (if given[0..16] == tag[0..4] then 1 else 0)
+  secret tag
+  secret given
+  reveal same
+{
+  mov rax, qword [rdi]
+  xor rax, qword [rsi]
+  mov rdx, qword [rdi + 8]
+  xor rdx, qword [rsi + 8]
+  or rax, rdx
+  mov ecx, 1
+  mov edx, 0
+  test rax, rax
+  mov rax, rdx
+  cmove rax, rcx
+  ret
+}
+
+block chacha20_poly1305_seal
+  in rdi = data: &mut [u8; size]
+  in rsi = size: u64
+  in rdx = aad: &[u8; alen]
+  in rcx = alen: u64
+  in r8 = key: &[u32; 11]
+  in r9 = work: &mut [u32; 16]
+  clobber rax, rcx, rdx, rsi, r8, r9, r10, r11, flags
+  stack 168
+  def low(w) = w & 0xffffffff
+  def plus(v, w) = low(low(v) + low(w))
+  def turn(w, m) = low(low(w) * 0x100000001 >> 32 - m)
+  def a1(a, b) = plus(a, b)
+  def d1(a, b, d, l) = turn(d ^ a1(a, b), l)
+  def c1(a, b, c, d, l) = plus(c, d1(a, b, d, l))
+  def b1(a, b, c, d, l, m) = turn(b ^ c1(a, b, c, d, l), m)
+  def half(row, a, b, c, d, l, m) = if row == 0 then a1(a, b) else if row == 1 then b1(a, b, c, d, l, m) else if row == 2 then c1(a, b, c, d, l) else d1(a, b, d, l)
+  def start(e) = e - 16 - (e & 15)
+  def first(e) = e & 16 == 16
+  def slant(e) = if start(e) & 32 == 0 then 0 else 1
+  def lane(e) = e + 3 * ((e & 15) >> 2) * slant(e) & 3
+  def from(e, row) = start(e) + 4 * row + (lane(e) + row * slant(e) & 3)
+  def fixed(p) = if p == 0 then 0x61707865 else if p == 1 then 0x3320646e else if p == 2 then 0x79622d32 else 0x6b206574
+  def given(c, e) = if e & 15 < 4 then fixed(e & 15) else if e & 15 < 12 then key[(e & 15) - 4] else if e & 15 == 12 then low(c + (e >> 10)) else key[(e & 15) - 5]
+  def at(i) = 1024 * (i >> 6) + ((i >> 2) & 15)
+  def stream(v, i) = (v >> 8 * (i & 3)) & 255
+  def n = size - 16
+  def prime = 0x3fffffffffffffffffffffffffffffffb
+  def one = 0x100000000000000000000000000000000
+  def four(v0, v1, v2, v3) = v0 + v1 * 0x100000000 + v2 * 0x10000000000000000 + v3 * 0x1000000000000000000000000
+  def clamp(v0, v1, v2, v3) = four(v0, v1, v2, v3) & 0xffffffc0ffffffc0ffffffc0fffffff
+  def pieces(len) = (len >> 4) + (if len & 15 == 0 then 0 else 1)
+  need size >= 16
+  need size - 16 <= 0x3fffffffc0
+  seq x[0] = given(0, 0), x[k + 1] = if k + 1 & 1023 < 16 then given(0, k + 1) else half((k + 1 & 15) >> 2, x[from(k + 1, 0)], x[from(k + 1, 1)], x[from(k + 1, 2)], x[from(k + 1, 3)], (if first(k + 1) then 16 else 8), (if first(k + 1) then 12 else 7)), k < 0x3ffffffffff
+  seq pad[0] = plus(x[640], given(0, 0)), pad[k + 1] = plus(x[k + 641], given(0, k + 1)), k < 0x3fffffffc0f
+  seq y[0] = given(1, 0), y[k + 1] = if k + 1 & 1023 < 16 then given(1, k + 1) else half((k + 1 & 15) >> 2, y[from(k + 1, 0)], y[from(k + 1, 1)], y[from(k + 1, 2)], y[from(k + 1, 3)], (if first(k + 1) then 16 else 8), (if first(k + 1) then 12 else 7)), k < 0x3ffffffffff
+  seq key_word[0] = plus(y[640], given(1, 0)), key_word[k + 1] = plus(y[k + 641], given(1, k + 1)), k < 0x3fffffffc0f
+  seq extra[0] = 0, extra[k + 1] = if k < alen then aad[k] else 0, k < alen + 15
+  seq head[0] = 0, head[k + 1] = (head[k] + extra[16 * k + 1] + extra[16 * k + 2] * 256 + extra[16 * k + 3] * 0x10000 + extra[16 * k + 4] * 0x1000000 + extra[16 * k + 5] * 0x100000000 + extra[16 * k + 6] * 0x10000000000 + extra[16 * k + 7] * 0x1000000000000 + extra[16 * k + 8] * 0x100000000000000 + extra[16 * k + 9] * 0x10000000000000000 + extra[16 * k + 10] * 0x1000000000000000000 + extra[16 * k + 11] * 0x100000000000000000000 + extra[16 * k + 12] * 0x10000000000000000000000 + extra[16 * k + 13] * 0x1000000000000000000000000 + extra[16 * k + 14] * 0x100000000000000000000000000 + extra[16 * k + 15] * 0x10000000000000000000000000000 + extra[16 * k + 16] * 0x1000000000000000000000000000000 + one) * clamp(pad[0], pad[1], pad[2], pad[3]) % prime, k < pieces(alen)
+  seq text[0] = 0, text[k + 1] = if k < n then data[k] ^ stream(key_word[at(k)], k) else 0, k < n + 15
+  seq sum[0] = head[pieces(alen)], sum[k + 1] = (sum[k] + text[16 * k + 1] + text[16 * k + 2] * 256 + text[16 * k + 3] * 0x10000 + text[16 * k + 4] * 0x1000000 + text[16 * k + 5] * 0x100000000 + text[16 * k + 6] * 0x10000000000 + text[16 * k + 7] * 0x1000000000000 + text[16 * k + 8] * 0x100000000000000 + text[16 * k + 9] * 0x10000000000000000 + text[16 * k + 10] * 0x1000000000000000000 + text[16 * k + 11] * 0x100000000000000000000 + text[16 * k + 12] * 0x10000000000000000000000 + text[16 * k + 13] * 0x1000000000000000000000000 + text[16 * k + 14] * 0x100000000000000000000000000 + text[16 * k + 15] * 0x10000000000000000000000000000 + text[16 * k + 16] * 0x1000000000000000000000000000000 + one) * clamp(pad[0], pad[1], pad[2], pad[3]) % prime, k < pieces(n)
+  give forall i in 0..size - 16: data[i] == old data[i] ^ stream(key_word[at(i)], i)
+  give data[size - 16..size - 16 + 16] == ((sum[pieces(n)] + alen + n * 0x10000000000000000 + one) * clamp(pad[0], pad[1], pad[2], pad[3]) % prime + four(pad[4], pad[5], pad[6], pad[7])) % one
+  give forall i in 0..16: work[i] == 0
+  secret data
+  secret aad
+  secret key
+  wipe
+{
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  push r15
+  mov rbx, rdi
+  mov r12, rsi
+  sub r12, 16
+  mov rbp, rdx
+  mov r13, rcx
+  mov r14, r8
+  mov r15, r9
+  mov rsi, r12
+  mov rdx, r14
+  mov ecx, 1
+  lea r8, [r14 + 32]
+  call chacha20_xor
+  mov rdi, r15
+  mov rsi, r14
+  lea rdx, [r14 + 32]
+  xor ecx, ecx
+  xor r8d, r8d
+  call chacha20_block
+  mov rsi, rbp
+  mov rdx, r13
+  mov rdi, rbx
+  mov rcx, r15
+  push rbx
+  call aead_tag
+  pop rbx
+  mov rax, qword [r15]
+  mov qword [rbx + r12], rax
+  mov rax, qword [r15 + 8]
+  mov qword [rbx + r12 + 8], rax
+  xor eax, eax
+  mov qword [r15], rax
+  mov qword [r15 + 8], rax
+  xor ecx, ecx
+  xor edx, edx
+  xor esi, esi
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  xor r11d, r11d
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  push rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  pop rax
+  ret
+}
+
+block chacha20_poly1305_open
+  in rdi = data: &mut [u8; size]
+  in rsi = size: u64
+  in rdx = aad: &[u8; alen]
+  in rcx = alen: u64
+  in r8 = key: &[u32; 11]
+  in r9 = work: &mut [u32; 16]
+  out rax = ok: u64
+  clobber rcx, rdx, rsi, rdi, r8, r9, r10, r11, flags
+  stack 168
+  def low(w) = w & 0xffffffff
+  def plus(v, w) = low(low(v) + low(w))
+  def turn(w, m) = low(low(w) * 0x100000001 >> 32 - m)
+  def a1(a, b) = plus(a, b)
+  def d1(a, b, d, l) = turn(d ^ a1(a, b), l)
+  def c1(a, b, c, d, l) = plus(c, d1(a, b, d, l))
+  def b1(a, b, c, d, l, m) = turn(b ^ c1(a, b, c, d, l), m)
+  def half(row, a, b, c, d, l, m) = if row == 0 then a1(a, b) else if row == 1 then b1(a, b, c, d, l, m) else if row == 2 then c1(a, b, c, d, l) else d1(a, b, d, l)
+  def start(e) = e - 16 - (e & 15)
+  def first(e) = e & 16 == 16
+  def slant(e) = if start(e) & 32 == 0 then 0 else 1
+  def lane(e) = e + 3 * ((e & 15) >> 2) * slant(e) & 3
+  def from(e, row) = start(e) + 4 * row + (lane(e) + row * slant(e) & 3)
+  def fixed(p) = if p == 0 then 0x61707865 else if p == 1 then 0x3320646e else if p == 2 then 0x79622d32 else 0x6b206574
+  def given(c, e) = if e & 15 < 4 then fixed(e & 15) else if e & 15 < 12 then key[(e & 15) - 4] else if e & 15 == 12 then low(c + (e >> 10)) else key[(e & 15) - 5]
+  def at(i) = 1024 * (i >> 6) + ((i >> 2) & 15)
+  def stream(v, i) = (v >> 8 * (i & 3)) & 255
+  def n = size - 16
+  def prime = 0x3fffffffffffffffffffffffffffffffb
+  def one = 0x100000000000000000000000000000000
+  def four(v0, v1, v2, v3) = v0 + v1 * 0x100000000 + v2 * 0x10000000000000000 + v3 * 0x1000000000000000000000000
+  def clamp(v0, v1, v2, v3) = four(v0, v1, v2, v3) & 0xffffffc0ffffffc0ffffffc0fffffff
+  def pieces(len) = (len >> 4) + (if len & 15 == 0 then 0 else 1)
+  need size >= 16
+  need size - 16 <= 0x3fffffffc0
+  seq x[0] = given(0, 0), x[k + 1] = if k + 1 & 1023 < 16 then given(0, k + 1) else half((k + 1 & 15) >> 2, x[from(k + 1, 0)], x[from(k + 1, 1)], x[from(k + 1, 2)], x[from(k + 1, 3)], (if first(k + 1) then 16 else 8), (if first(k + 1) then 12 else 7)), k < 0x3ffffffffff
+  seq pad[0] = plus(x[640], given(0, 0)), pad[k + 1] = plus(x[k + 641], given(0, k + 1)), k < 0x3fffffffc0f
+  seq y[0] = given(1, 0), y[k + 1] = if k + 1 & 1023 < 16 then given(1, k + 1) else half((k + 1 & 15) >> 2, y[from(k + 1, 0)], y[from(k + 1, 1)], y[from(k + 1, 2)], y[from(k + 1, 3)], (if first(k + 1) then 16 else 8), (if first(k + 1) then 12 else 7)), k < 0x3ffffffffff
+  seq key_word[0] = plus(y[640], given(1, 0)), key_word[k + 1] = plus(y[k + 641], given(1, k + 1)), k < 0x3fffffffc0f
+  seq extra[0] = 0, extra[k + 1] = if k < alen then aad[k] else 0, k < alen + 15
+  seq head[0] = 0, head[k + 1] = (head[k] + extra[16 * k + 1] + extra[16 * k + 2] * 256 + extra[16 * k + 3] * 0x10000 + extra[16 * k + 4] * 0x1000000 + extra[16 * k + 5] * 0x100000000 + extra[16 * k + 6] * 0x10000000000 + extra[16 * k + 7] * 0x1000000000000 + extra[16 * k + 8] * 0x100000000000000 + extra[16 * k + 9] * 0x10000000000000000 + extra[16 * k + 10] * 0x1000000000000000000 + extra[16 * k + 11] * 0x100000000000000000000 + extra[16 * k + 12] * 0x10000000000000000000000 + extra[16 * k + 13] * 0x1000000000000000000000000 + extra[16 * k + 14] * 0x100000000000000000000000000 + extra[16 * k + 15] * 0x10000000000000000000000000000 + extra[16 * k + 16] * 0x1000000000000000000000000000000 + one) * clamp(pad[0], pad[1], pad[2], pad[3]) % prime, k < pieces(alen)
+  seq text[0] = 0, text[k + 1] = if k < n then data[k] else 0, k < n + 15
+  seq sum[0] = head[pieces(alen)], sum[k + 1] = (sum[k] + text[16 * k + 1] + text[16 * k + 2] * 256 + text[16 * k + 3] * 0x10000 + text[16 * k + 4] * 0x1000000 + text[16 * k + 5] * 0x100000000 + text[16 * k + 6] * 0x10000000000 + text[16 * k + 7] * 0x1000000000000 + text[16 * k + 8] * 0x100000000000000 + text[16 * k + 9] * 0x10000000000000000 + text[16 * k + 10] * 0x1000000000000000000 + text[16 * k + 11] * 0x100000000000000000000 + text[16 * k + 12] * 0x10000000000000000000000 + text[16 * k + 13] * 0x1000000000000000000000000 + text[16 * k + 14] * 0x100000000000000000000000000 + text[16 * k + 15] * 0x10000000000000000000000000000 + text[16 * k + 16] * 0x1000000000000000000000000000000 + one) * clamp(pad[0], pad[1], pad[2], pad[3]) % prime, k < pieces(n)
+  give ok == (if old data[size - 16..size - 16 + 16] == ((sum[pieces(n)] + alen + n * 0x10000000000000000 + one) * clamp(pad[0], pad[1], pad[2], pad[3]) % prime + four(pad[4], pad[5], pad[6], pad[7])) % one then 1 else 0)
+  give ok == 1 => forall i in 0..size - 16: data[i] == old data[i] ^ stream(key_word[at(i)], i)
+  give ok == 0 => forall i in 0..size - 16: data[i] == old data[i]
+  give forall i in size - 16..size: data[i] == old data[i]
+  give forall i in 0..16: work[i] == 0
+  secret data
+  secret aad
+  secret key
+  reveal ok
+  wipe
+{
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  push r15
+  mov rbx, rdi
+  mov r12, rsi
+  sub r12, 16
+  mov rbp, rdx
+  mov r13, rcx
+  mov r14, r8
+  mov r15, r9
+  mov rdi, r15
+  mov rsi, r14
+  lea rdx, [r14 + 32]
+  xor ecx, ecx
+  xor r8d, r8d
+  call chacha20_block
+  mov rsi, rbp
+  mov rdx, r13
+  mov rdi, rbx
+  mov rcx, r15
+  push rbx
+  call aead_tag
+  pop rbx
+  mov rdi, r15
+  lea rsi, [rbx + r12]
+  call same_tag
+  mov r13, rax
+  xor eax, eax
+  mov qword [r15], rax
+  mov qword [r15 + 8], rax
+  mov rdi, rbx
+  test r13, r13
+  je @done
+  mov rsi, r12
+  mov rdx, r14
+  mov ecx, 1
+  lea r8, [r14 + 32]
+  mov r9, r15
+  call chacha20_xor
+@done:
+  mov rax, r13
+  xor ecx, ecx
+  xor edx, edx
+  xor esi, esi
+  xor edi, edi
+  xor r8d, r8d
+  xor r9d, r9d
+  xor r10d, r10d
+  xor r11d, r11d
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  push rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
+  pop rcx
   ret
 }
