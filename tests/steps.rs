@@ -1,6 +1,7 @@
 //! Long computations that are done in two ways, and sequences that go the same way at different places.
 use tenon::check::{check_part, check_source, Checked, Level, Opts, Scope};
-use tenon::solve::Solver;
+use tenon::solve::{piece_by_piece, Solver, Verdict};
+use tenon::term::{all, eq, ite, not, or, ult, var, xor, T};
 
 fn level(src: &str, block: &str) -> (Option<Level>, Checked) {
     let scope = Scope { only: Some(&[block]), rest: &[] };
@@ -95,6 +96,44 @@ fn two_sequences_go_the_same_way() {
     ] {
         assert_ne!(of(x, y, need, give), Level::Proven, "{x} {y} {give}");
     }
+}
+
+/// What is taken apart is enough for the whole: the same operations under the same conditions.
+#[test]
+fn the_pieces_of_a_claim_are_enough_for_it() {
+    let v: Vec<T> = (0..8).map(|_| var(64)).collect();
+    let (c, d) = (ult(v[6], v[7]), ult(v[7], v[5]));
+    let claims = [
+        (eq(xor(v[0], v[1]), xor(v[2], v[3])), 2),
+        (eq(ite(c, v[0], v[1]), ite(c, v[2], v[3])), 2),
+        (eq(xor(v[4], ite(c, v[0], v[1])), xor(v[5], ite(c, v[2], v[3]))), 3),
+        // Nothing to take apart, or not in the same way.
+        (eq(v[0], v[1]), 0),
+        (eq(xor(v[0], v[1]), or(v[2], v[3])), 0),
+        (eq(ite(c, v[0], v[1]), ite(d, v[2], v[3])), 0),
+        (eq(xor(v[4], ite(c, v[0], v[1])), xor(v[5], ite(d, v[2], v[3]))), 2),
+    ];
+    let mut s = Solver::new().unwrap();
+    for (i, (m, n)) in claims.into_iter().enumerate() {
+        let pieces = piece_by_piece(m);
+        assert_eq!(pieces.len(), n, "{i}");
+        assert!(n == 0 || matches!(s.sat(&[all(&pieces), not(m)], &[]), Verdict::Proved), "{i}");
+    }
+}
+
+/// A callee's sequence is the caller's only if every number in its step is. One of them is written in another way here.
+#[test]
+fn every_piece_of_a_callees_step_counts() {
+    let of = |q: &str| {
+        let src = format!("block mix3\n  in rdi = a: u64\n  in rsi = p: u64\n  in rdx = q: u64\n  out rax = e: u64\n  clobber rcx, flags\n  stack 0\n  seq x[0] = a, x[k + 1] = (x[k] & 255) * 5 + (p & 255) ^ q, k < 3\n  give e == x[3]\n{{\n  mov rax, rdi\n  movzx ecx, sil\n{}  ret\n}}\n\nblock t\n  in rdi = a: u64\n  in rsi = p: u64\n  in rdx = q: u64\n  out rax = e: u64\n  clobber rcx, rsi, flags\n  stack 8\n  seq y[0] = a, y[k + 1] = (y[k] & 255) * 5 + ((p ^ q) & 255) ^ {q}, k < 3\n  give e == y[3]\n{{\n  mov rcx, rsi\n  or rcx, rdx\n  and rsi, rdx\n  sub rcx, rsi\n  mov rsi, rcx\n  call mix3\n  ret\n}}\n",
+            "  and eax, 255\n  lea rax, [rax + rax*4]\n  add rax, rcx\n  xor rax, rdx\n".repeat(3));
+        let (l, c) = level(&src, "t");
+        well_formed(&c);
+        l.unwrap()
+    };
+    assert_eq!(of("q"), Level::Proven);
+    // Wrong for one number only, which is not written here, so no test run tries it.
+    assert_ne!(of("(if q ^ 0x1234567800000000 == 0x9abcdef then 0 else q)"), Level::Proven);
 }
 
 /// A table with a number of its own at each place. What is wrong in it is so for one `k` only, so no test run shows it.

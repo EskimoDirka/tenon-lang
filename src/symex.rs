@@ -40,7 +40,7 @@ fn at_element(off: T, bytes: T, elem: u8) -> T {
 }
 /// The number of the element of 2^k bytes at this offset, as `i + 14` if the offset is written `4 * i + 56`.
 /// Only for places to look at: the two differ where `4 * i` passes 2^64.
-fn element_at(off: T, k: u8) -> T {
+pub fn element_at(off: T, k: u8) -> T {
     if let (Some(b), c) = base_plus(off) {
         if let N::Cat(high, none) = node(b) {
             match node(high) {

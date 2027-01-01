@@ -23,25 +23,26 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[2]
 WORK = Path("/tmp/sab-sha256")
 WAY = ["--test", "steps", "the_same_way"]
+PIECES = ["--test", "steps", "piece"]
 TABLE = ["--test", "steps", "a_table"]
 HASH = ["--test", "steps", "is_proven"]
 ROUNDS = ["--test", "steps", "in_the_rounds"]
-TERMS = ["--test", "terms"]
+TERMS = ["--test", "terms", "zeros_after"]
 BUGS = [
     ("src/solve.rs", "end <= MOST && (0..end).all(", "end <= MOST && (1..end).all(", TABLE, "table: the first place is not looked at"),
     ("src/solve.rs", "end <= MOST && (0..end).all(", "end <= MOST && (0..end - 1).all(", TABLE, "table: the last place is not looked at"),
     ("src/solve.rs", "return [c, not(c)].into_iter().all(", "return [c, not(c)].into_iter().any(", WAY, "same way: one of two cases is enough"),
     ("src/solve.rs", "return [c, not(c)].into_iter().all(", "return [c].into_iter().all(", WAY, "same way: the other case is forgotten"),
     ("src/solve.rs", "ite(eq(i, b64(0)), d.first, step_at(", "ite(bool(false), d.first, step_at(", WAY, "same way: the start does not count"),
-    ("src/solve.rs", "&& rebuilt(a, &y) == b =>", "=>", WAY, "pieces: two different operations count as the same"),
-    ("src/solve.rs", "(N::Ite(c, a, b), N::Ite(d, p, q)) if c == d => {", "(N::Ite(c, a, b), N::Ite(_, p, q)) => {", ["--test", "steps"], "pieces: two cases under different conditions count as the same"),
-    ("src/solve.rs", "go(disj(when, not(c)), a, p, seen, out);", "go(disj(when, c), a, p, seen, out);", ["--test", "steps"], "pieces: a case is compared under the other condition"),
-    ("src/solve.rs", "pieces.iter().all(|m| closed(QUICK, *m))", "pieces.iter().any(|m| closed(QUICK, *m))", ["--test", "steps"], "pieces: one piece of a callee's step is enough"),
+    ("src/solve.rs", "&& rebuilt(a, &y) == b =>", "=>", PIECES, "pieces: two different operations count as the same"),
+    ("src/solve.rs", "(N::Ite(c, a, b), N::Ite(d, p, q)) if c == d => {", "(N::Ite(c, a, b), N::Ite(_, p, q)) => {", PIECES, "pieces: two cases under different conditions count as the same"),
+    ("src/solve.rs", "go(disj(when, not(c)), a, p, seen, out);", "go(disj(when, c), a, p, seen, out);", PIECES, "pieces: a case is compared under the other condition"),
+    ("src/solve.rs", "pieces.iter().all(|m| closed(QUICK, *m))", "pieces.iter().any(|m| closed(QUICK, *m))", PIECES, "pieces: one piece of a callee's step is enough"),
     ("src/solve.rs", "if self.holds(&[], eq(a, b)) || self.holds(&[], eq(now, like)) {", "if true {", ROUNDS, "swept: what is equal for 8 inputs counts as equal"),
     ("src/solve.rs", "if nodes(goal).len() > SWEEP && ", "if false && ", HASH, "swept: not used"),
     ("src/solve.rs", "known.retain(|t| held.contains(t));", "", HASH, "the elements that a pass begins with are not told from the last ones"),
     ("src/solve.rs", "for any in [false, true] {", "for any in [false] {", HASH, "a variable that stands for a younger one is not put in"),
-    ("src/symex.rs", "return add(i, b64((c as i64 >> k) as u64))", "return add(i, b64(c >> k))", HASH, "places before the counter are wrong"),
+    ("src/symex.rs", "return add(i, b64((c as i64 >> k) as u64))", "return add(i, b64(c >> k))", ["--test", "terms", "an_offset"], "places before the counter are wrong"),
     ("src/term.rs", "add(cat(ext(h, 0, p), b), b64(c << wb))", "add(cat(ext(h, 0, p), b), b64(c))", TERMS, "terms: a constant is not moved along"),
     ("src/term.rs", "if h + 1 + wb == 64 => match base_plus(x)", "if wb < 64 => match base_plus(x)", TERMS, "terms: also where the upper bits are kept"),
 ]
@@ -55,8 +56,12 @@ def run(d, bugs):
         old = p.read_text()
         assert old.count(a) == 1, (f, a, old.count(a))
         p.write_text(old.replace(a, b))
-        r = subprocess.run(["cargo", "test", "--release", "--locked", *tests], cwd=d, capture_output=True, text=True, timeout=1200)
-        t = r.stdout + r.stderr
+        try:
+            r = subprocess.run(["cargo", "test", "--release", "--locked", *tests], cwd=d, capture_output=True, text=True, timeout=900)
+            t = r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            # A right program whose proof does not end is not accepted either.
+            t = "test without_an_end ... FAILED"
         fails = re.findall(r"^test (\S+) \.\.\. FAILED", t, re.M)
         out.append("CAUGHT" if fails else "COMPILE?" if "could not compile" in t else "MISSED")
         print(out[-1], "-", why, fails[:3], flush=True)

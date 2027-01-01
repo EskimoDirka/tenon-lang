@@ -2204,7 +2204,7 @@ fn worked_from(e: T) -> Option<(T, T)> {
 }
 /// Claims that are enough for these about equal numbers: where the two sides are worked out in the same way, that they are
 /// worked out from the same, each in the cases that need it. None if there is nothing to take apart, or too much.
-fn piece_by_piece(m: T) -> Vec<T> {
+pub fn piece_by_piece(m: T) -> Vec<T> {
     const MOST: usize = 64;
     fn go(when: T, a: T, b: T, seen: &mut HashSet<(T, T, T)>, out: &mut Vec<T>) {
         if a == b || out.len() > MOST || !seen.insert((when, a, b)) {
