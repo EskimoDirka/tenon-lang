@@ -6,6 +6,9 @@ Left out because the same thing is checked twice: the `rev` in `repair` (src/mai
 Also left out: `sv.halt` in `verdict` (src/check.rs). Tests notice its loss only on a CPU with more cores (D80).
 Also: `for run in &runs[..1]` and splitting only from 8 bytes on (src/solve.rs). Every place is still asked about, in harder questions.
 Also: `RLIMIT` in place of `MEND`, or `(false, ` in place of `(hard, ` (src/check.rs). Wrong code is refused with the same report, only later (D124).
+Also: what `verdict` says when claims are open although none is shown false is a second lock: no test reaches it.
+And: an open line that also has an error is listed twice (src/check.rs, `retain`). That is harmless.
+And: an example that took the last question counts (src/check.rs, `cut`). No program is known where it is wrong.
 And: `build` leaves the server alone twice, in src/main.rs and in `served` (src/solve.rs)."""
 import re
 import shutil
@@ -26,6 +29,9 @@ SHARE = ["--test", "terms", "answers"]
 SAFE = ["--test", "programs", "--", "every_claim", "unsafe_code"]
 HALT = ["--test", "terms", "halted"]
 COUNT = ["--test", "programs", "questions"]
+LIMIT = ["--test", "terms", "a_limit"]
+LONG = ["--test", "terms"]
+OPEN = ["--test", "chacha20", "left_open"]
 BUGS = [
     ("src/solve.rs", "b64(run.len() as u64))", "b64(run.len() as u64 + 1))", TERMS, "one byte after a written run is not asked about"),
     ("src/solve.rs", "let each = runs.iter().zip(&left).all(", "let each = true || runs.iter().zip(&left).all(", TERMS, "the written bytes are not asked about"),
@@ -199,6 +205,33 @@ BUGS = [
     ("src/model.rs", "_ => *runs.last_mut().unwrap() = both,", "_ => *runs.first_mut().unwrap() = both,", AVX, "avx2: pieces of a number join at the wrong end"),
     ("src/symex.rs", "let now = sel(st.mem[r], at);", "let now = { let mut m = st.mem[r]; while let (N::Store(below, i, _), None) = (node(m), as_const(sel(m, at))) { m = if as_const(i).is_none() { below } else { break } } sel(m, at) };", AVX, "avx2: a constant is kept past a write at an unknown place"),
     ("src/interp.rs", "v.mem().into_iter().for_each(one)", "v.mem().into_iter().filter(|m| m.size == 16).for_each(one)", AVX, "avx2: a run does not hold a ymm register to a `live` line"),
+    ("src/solve.rs", """        if self.left == Some(0) {
+            return Verdict::no_more();
+        }
+        let (free, count)""", """        if self.left == Some(0) {
+            return Verdict::Proved;
+        }
+        let (free, count)""", LIMIT, "limit: the claim counts as proved when the questions are used up"),
+    ("src/solve.rs", """            return Verdict::no_more();
+        }
+        // After""", """            return Verdict::Proved;
+        }
+        // After""", LIMIT, "limit: the same, seen before the question is made"),
+    ("src/solve.rs", """            self.left = self.left.map(|n| n.saturating_sub(1));
+            return""", """            return""", LIMIT, "limit: a question that is too long is free"),
+    ("src/solve.rs", """        self.left = self.left.map(|n| n.saturating_sub(1));
+        let t =""", """        let t =""", LIMIT, "limit: questions are free"),
+    ("src/solve.rs", "if self.text.len() > LARGEST {", "if self.text.len() > LARGEST / 4 {", LONG, "limit: a question is cut off and asked all the same"),
+    ("src/check.rs", "let brief = !l0 && obs.iter().any(|o| !o.l0 && shown(&seen, o).is_some());", "let brief = !l0;", AVX, "limit: also where no run has shown a mistake"),
+    ("src/check.rs", 'if brief && p.d.code == "E-UNKNOWN" {', "if brief {", ["--test", "language", "does_not_hide"], "limit: claims that the solver refutes are left open too"),
+    ("src/check.rs", "if ran.is_some() && sv.left.is_none() => {}", "if ran.is_some() => {}", ["--test", "broken_library", "borrow"], "limit: an open claim takes the example of another"),
+    ("src/solve.rs", """            return Verdict::no_more();
+        }
+        let mut memo""", """            return Verdict::Proved;
+        }
+        let mut memo""", LIMIT, "limit: the same, in the second form of a question"),
+    ("src/check.rs", "if !r.undecided.is_empty() {\n            kv", "if false {\n            kv", OPEN, "limit: the report does not list what is open"),
+    ("src/check.rs", "sv.left = Some(HINTS);", "sv.left = Some(0);", ["--test", "language", "memory_is_the_reason"], "limit: no question for the hint about memory"),
 ]
 
 

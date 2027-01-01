@@ -481,6 +481,35 @@ fn a_small_budget_shares_only_proofs() {
     assert_eq!(tiny.sat_with(&[eq(mul(a, b), b64(0x3b9a_ca07_0000_0fa3)), odd(a), below(1 << 40), ult(a, x), ult(b, x)], &[], false), Verdict::out_of_steps());
 }
 
+/// A claim that gets only some questions is open after them, never proved. Questions that are too long to ask count too.
+#[test]
+fn a_limit_on_questions_proves_nothing() {
+    let (x, y, m) = (var(64), var(64), arr_var());
+    let yes = |n: u64| [ult(x, b64(n)), not(ult(x, b64(n + 1)))];
+    let mut sv = Solver::new().unwrap();
+    sv.left = Some(2);
+    assert_eq!(sv.sat(&yes(5), &[]), Verdict::Proved);
+    // A known answer is free.
+    assert_eq!(sv.sat(&yes(5), &[]), Verdict::Proved);
+    assert_eq!(sv.left, Some(1));
+    assert!(matches!(sv.sat(&[ult(x, y)], &[]), Verdict::Refuted(_)));
+    assert_eq!((sv.left, sv.queries), (Some(0), 2));
+    assert!(matches!(sv.sat(&yes(6), &[]), Verdict::Unknown(_)));
+    assert!(matches!(sv.sat_with(&yes(6), &[], false), Verdict::Unknown(_)));
+    let claim = Formula::plain(not(conj(yes(7)[0], yes(7)[1])));
+    assert!(matches!(sv.prove(&[], false, &claim, &[], &[]), Verdict::Unknown(_)));
+    assert_eq!(sv.queries, 2);
+    sv.left = None;
+    assert_eq!(sv.prove(&[], false, &claim, &[], &[]), Verdict::Proved);
+    // Over 2 MB of text: no solver sees it, and it gets no answer but this one, even where a short part of it is a proof.
+    let long = |k: u64| (0..1000).fold(sel(m, x), |t, j| xor(t, sel(m, add(mul(x, b64(1000 * k + j + 3)), y))));
+    let all: Vec<T> = yes(8).into_iter().chain((0..20).map(|k| eq(long(k), bv(8, 1)))).collect();
+    sv.left = Some(1);
+    let n = sv.queries;
+    assert_eq!(sv.sat_with(&all, &[], false), Verdict::out_of_steps());
+    assert_eq!((sv.left, sv.queries), (Some(0), n));
+}
+
 /// A solver that is told to stop gives no more proofs, and one that is not told answers as always.
 #[test]
 fn a_halted_solver_proves_nothing() {

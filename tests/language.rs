@@ -880,3 +880,14 @@ fn broken_routines_are_refused() {
         assert!(!c.ok && codes(&c).iter().any(|x| x.0 == code), "{n}, {b}: {}", c.json);
     }
 }
+
+/// A run shows the first claim to be false. The second is false for one number that no run draws, and the few questions
+/// that it still gets find that.
+#[test]
+fn a_shown_mistake_does_not_hide_others() {
+    let head = "in rdi = n: u64 / out rax = r: u64 / clobber flags / stack 0 / give n < 5 => r == 1 / give n ^ 0x123456789abcd == 0xfedcba987654 => r == 2 / give r < 3";
+    let c = check(&block(head, "xor eax, eax / ret"));
+    let found: Vec<_> = c.reports[0].problems.iter().filter(|p| p.d.code == "E-GIVE").map(|p| (p.d.code, p.d.line)).collect();
+    assert!(!c.ok && found.len() == 2 && found[0].1 + 1 == found[1].1, "{}", c.json);
+    assert!(c.reports[0].undecided.is_empty(), "{}", c.json);
+}
