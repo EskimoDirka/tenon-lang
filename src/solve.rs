@@ -839,9 +839,16 @@ impl Solver {
             let mut closed = |steps: u64, m: T| {
                 let m = inside.map_or(m, |i| implies(i, m));
                 // What is known about memory can matter, at this place and where the steps read.
-                self.holds_closed(steps, facts, vec![], m, cands) || inside.is_some() && reads_memory(m) && {
-                    self.holds_closed(steps, facts, vec![k], m, cands) || self.holds_there(steps, facts, m, &places(m))
+                if inside.is_none() || !reads_memory(m) {
+                    return self.holds_closed(steps, facts, vec![], m, cands);
                 }
+                // First without what is said about other memory, which can use up the budget.
+                let ours = arrays(m);
+                let near: Vec<Fact> = facts.iter().filter(|f| !reads_memory(f.f.m) || !ours.is_disjoint(&arrays(f.f.m))).cloned().collect();
+                let tries: [&[Fact]; 2] = [&near, facts];
+                tries.iter().any(|facts| {
+                    self.holds_closed(steps, facts, vec![], m, cands) || self.holds_closed(steps, facts, vec![k], m, cands) || self.holds_there(steps, facts, m, &places(m))
+                })
             };
             as_bool(m) == Some(true) || match any_node(m, |n| matches!(n, N::Mod(..))) {
                 false => closed(QUICK, m),

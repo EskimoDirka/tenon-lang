@@ -279,6 +279,7 @@ BUGS = [
     ('src/algebra.rs', '(N::Cat(high, none), N::Zx(_, low)) if as_const(none) == Some(0) && width(low) == width(none)', '(N::Cat(high, none), N::Zx(_, low)) if as_const(none) == Some(0)', REST, 'called sums: halves of other lengths are put side by side'),
     ('src/algebra.rs', 'mul(one_sum(multiples(x)), b64(1 << width(none)))', 'one_sum(multiples(x))', REST, 'called sums: a place is not multiplied'),
     ('src/algebra.rs', '_ => self.whole(ext(width(x) - 1, n, x)),', '_ => self.whole(x),', REST, 'called sums: a shifted number is the number'),
+    ('src/solve.rs', 'let mut any: HashMap<T, T> = met_y.into_iter().filter(own).map(|e| (e, var(64))).collect();', 'let one = var(64);\n        let mut any: HashMap<T, T> = met_y.into_iter().filter(own).map(|e| (e, one)).collect();', REST, 'called sums: all earlier elements are the same number'),
 ]
 
 

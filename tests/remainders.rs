@@ -338,6 +338,12 @@ fn a_sequence_of_a_callee_counts_only_if_ours_is_the_same() {
     let few = |p: T| ule(n, p);
     // A sequence of short numbers: x ^ k, or x ^ k + 1 from the place `from` on.
     let short = |x: T, from: u64, i: T| seq(&[SeqDef { first: x, step: ite(ult(k, b64(from)), xor(x, k), add(xor(x, k), b64(1))), end: v[0], limb: 0 }], i)[0];
+    // Each element follows from the two before it: (the last & 255) + (the one before & 255) * 2, or the other way round.
+    let two_back = |x: T, turned: bool| {
+        let (a, b) = (and(own(0, k), b64(255)), and(own(0, sub(k, b64(1))), b64(255)));
+        let (a, b) = if turned { (b, a) } else { (a, b) };
+        seq(&[SeqDef { first: v[2], step: ite(eq(k, b64(0)), x, add(a, mul(b, b64(2)))), end: n, limb: 0 }], n)[0]
+    };
     // Each element is one part of the remainder by 2^130 - c of a product.
     let rest = |j: u8, c: u64, x: T| seq(&[SeqDef { first: b64(0), step: part(j, modulo(130, c, times(long(&[x, k]), long(&[v[4], k])))), end: n, limb: 0 }], n)[0];
     // The lower part of a tag: the remainder of a sum with a product and a remainder in it.
@@ -363,6 +369,8 @@ fn a_sequence_of_a_callee_counts_only_if_ours_is_the_same() {
         ("worked out from the same", vec![eq(more, v[3])], eq(v[5], low(more, v[4])), eq(v[5], low(v[3], v[4])), true),
         ("worked out from others", vec![eq(more, v[3])], eq(v[5], low(more, v[2])), eq(v[5], low(v[3], v[4])), false),
         ("another part", vec![eq(more, v[3])], eq(v[5], low(more, v[4])), eq(v[6], low(v[3], v[4])), false),
+        ("two back", vec![eq(more, v[3])], eq(v[5], two_back(more, false)), eq(v[5], two_back(v[3], false)), true),
+        ("two back, the other way round", vec![eq(more, v[3])], eq(v[5], two_back(more, true)), eq(v[5], two_back(v[3], false)), false),
         ("parts", vec![eq(more, v[3])], eq(v[5], rest(0, 5, more)), eq(v[5], rest(0, 5, v[3])), true),
         ("parts, another one", vec![eq(more, v[3])], eq(v[5], rest(1, 5, more)), eq(v[5], rest(0, 5, v[3])), false),
         ("parts, by another divisor", vec![eq(more, v[3])], eq(v[5], rest(0, 7, more)), eq(v[5], rest(0, 5, v[3])), false),
