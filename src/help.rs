@@ -3,7 +3,7 @@
 const SHORT: &str = include_str!("../REFERENCE.md");
 const SPEC: &str = include_str!("../SPEC.md");
 
-/// `topic` is empty, a section number of SPEC.md, `vectors`, `pointers`, `avx2`, or an error code. `None` if there is nothing on it.
+/// `topic` is empty, a section number of SPEC.md, `vectors`, `pointers`, `avx2`, `sha`, or an error code. `None` if there is nothing on it.
 pub fn help(topic: &str) -> Option<String> {
     if topic.is_empty() {
         return Some(SHORT.into());
@@ -24,6 +24,9 @@ pub fn help(topic: &str) -> Option<String> {
     }
     if topic == "avx2" {
         return section("16");
+    }
+    if topic == "sha" {
+        return section("17");
     }
     let code = format!("`{topic}`");
     let lines: Vec<&str> = SPEC.lines().filter(|l| l.contains(&code)).collect();

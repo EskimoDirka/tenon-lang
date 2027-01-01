@@ -203,7 +203,9 @@ impl Walk<'_> {
                 return;
             }
             Vector::Movq(d, s) | Vector::Pmovmskb(d, s) | Vector::Vpbroadcastb(d, s) | Vector::Vpmovmskb(d, s) | Vector::Vwords(_, d, s, _) => (d, t.regs[s as usize]),
-            Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) => (d, t.regs[d as usize] || t.regs[s as usize]),
+            Vector::Shuffle(d, s, _) => (d, t.regs[s as usize]),
+            Vector::Four(Four::Rounds, d, s) => (d, [d, s, crate::model::XMM0].iter().any(|r| t.regs[*r as usize])),
+            Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) | Vector::Four(_, d, s) | Vector::Along(d, s, _) => (d, t.regs[d as usize] || t.regs[s as usize]),
             Vector::Vlanes(_, d, ..) if v.zeroing() => (d, false),
             Vector::Vlanes(_, d, a, b) | Vector::Vhalves(d, a, b, _) => (d, t.regs[a as usize] || t.regs[b as usize]),
             // The lower halves stay as they are. A `ret` comes only after this, so no upper half keeps a secret.

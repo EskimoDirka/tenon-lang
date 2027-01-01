@@ -531,6 +531,9 @@ impl Exec<'_> {
             Vector::Movq(d, s) => (d, Val::Vec(model::movq(self.int(st, (s, 64))))),
             Vector::Punpcklqdq(d, s) => (d, Val::Vec(model::punpcklqdq(self.bytes(st, d), self.bytes(st, s)))),
             Vector::Pcmpeqb(d, s) => (d, Val::Vec(model::pcmpeqb(self.bytes(st, d), self.bytes(st, s)))),
+            Vector::Four(op, d, s) => (d, Val::Vec(model::four(op, self.bytes(st, d), self.bytes(st, s), if op == Four::Rounds { self.bytes(st, model::XMM0) } else { [bv(8, 0); 16] }))),
+            Vector::Shuffle(d, s, n) => (d, Val::Vec(model::pshufd(self.bytes(st, s), n))),
+            Vector::Along(d, s, n) => (d, Val::Vec(model::palignr(self.bytes(st, d), self.bytes(st, s), n))),
             Vector::Pmovmskb(d, s) => (d, Val::Int(model::write_reg(b64(0), model::pmovmskb(self.bytes(st, s))))),
             Vector::Vload(d, m) => (d, Val::Wide(self.load_bytes(st, &m, line).into())),
             Vector::Vstore(m, s) => {
@@ -558,6 +561,12 @@ impl Exec<'_> {
     fn load_bytes<const N: usize>(&mut self, st: &mut State, m: &Mem, line: usize) -> [T; N] {
         let (r, off) = self.access(st, m, line);
         let from = st.facts.len();
+        // Where the CPU does SHA-256, the register holds 32-bit numbers, and each gets one name.
+        if self.b.cpu.is_some_and(|c| c.0 == Cpu::Sha) && self.e.regions[r].elem >= 4 {
+            let words: Vec<T> = (0..N / 4).map(|k| self.load(st, r, add(off, b64(4 * k as u64)), 4)).collect();
+            st.facts[from..].iter_mut().for_each(|f| f.vector = true);
+            return std::array::from_fn(|k| ext(8 * (k % 4) as u8 + 7, 8 * (k % 4) as u8, words[k / 4]));
+        }
         let bytes = std::array::from_fn(|k| {
             let at = add(off, b64(k as u64));
             // A number that the block has just written there itself needs no name.

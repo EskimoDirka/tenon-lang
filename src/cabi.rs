@@ -96,7 +96,7 @@ pub fn header(blocks: &[Block]) -> String {
          the call. A `&mut` region overlaps no other region. A `ptr` argument is NULL or leads to\n   \
          the start of an element of its region. An element of a region with a `live` line is\n   \
          touched only while that line is true. A block with `cpu avx2` runs only on CPUs that have\n   \
-         AVX2.\n\n   \
+         AVX2, one with `cpu sha` only on those with the SHA instructions.\n\n   \
          With `#define TENON_CHECK` before this header, each call from C first checks what C can\n   \
          see of this, and stops the program with the line that does not hold. */\n\
          #pragma once\n#include <stdint.h>\n#if defined(TENON_CHECK) && !defined(TENON_FAIL)\n\
@@ -111,6 +111,12 @@ pub fn header(blocks: &[Block]) -> String {
     }
     out += "\n#ifdef TENON_CHECK\n";
     let callable = || blocks.iter().filter(|b| prototype(b).is_ok());
+    if callable().any(|b| b.cpu.is_some_and(|c| c.0 == Cpu::Sha)) {
+        // `__builtin_cpu_supports` does not know "sha" in every compiler.
+        out += "#include <cpuid.h>\nstatic inline int tenon_cpu_sha(void)\n{\n    unsigned a, b, c, d;\n    \
+                if (!__get_cpuid_count(7, 0, &a, &b, &c, &d) || !(b >> 29 & 1)) return 0;\n    \
+                return __get_cpuid(1, &a, &b, &c, &d) && (c >> 9 & 1);\n}\n";
+    }
     callable().for_each(|b| out += &checked(b));
     // Last, since the functions above call the blocks themselves.
     callable().for_each(|b| out += &format!("#define {0}(...) tenon_checked_{0}(__VA_ARGS__)\n", b.name));
@@ -206,8 +212,12 @@ fn checked(b: &Block) -> String {
     // First and last byte, as numbers: C may not compare pointers into different objects.
     let start = |k: usize| format!("(uint64_t)(uintptr_t){}", c_name(&rs[k].name));
     let bytes = |k: usize| format!("{} * {}", len(&rs[k].len), rs[k].elem);
-    if b.avx2.is_some() {
-        need("__builtin_cpu_supports(\"avx2\")".into(), "cpu avx2");
+    if let Some((c, _)) = b.cpu {
+        let test = match c {
+            Cpu::Avx2 => "__builtin_cpu_supports(\"avx2\")",
+            Cpu::Sha => "tenon_cpu_sha()",
+        };
+        need(test.into(), &format!("cpu {}", c.word()));
     }
     for (k, r) in rs.iter().enumerate() {
         let (n, most) = (len(&r.len), (1u64 << 56) / r.elem as u64);
