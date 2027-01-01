@@ -1,9 +1,9 @@
 # Tenon development handoff
 
-Updated 2026-12-31 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decisions are D151 to D153: seven AVX2 instructions for 32-bit numbers, the test
-with fresh agents that they had to pass, and ChaCha20-Poly1305 with them in the
-library. No next piece is chosen; [GAPS.md](GAPS.md) lists what is open.
+Updated 2027-01-01 UTC. Start with [AGENTS.md](AGENTS.md). The newest
+decisions are D153 to D155: ChaCha20-Poly1305 with AVX2 in the library, online
+tests in three parts of the same length, and quicker refusals once a run has
+shown a mistake. No next piece is chosen; [GAPS.md](GAPS.md) lists what is open.
 
 ## Where development stands
 

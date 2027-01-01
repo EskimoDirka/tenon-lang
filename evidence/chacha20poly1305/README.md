@@ -56,7 +56,7 @@ Crates: `poly1305` 0.8.0, `chacha20poly1305` 0.10.1 with `chacha20` 0.9.1.
 - Three calls that go on with one sum had sequences of their own, which nothing could connect (D149).
 - Two proofs used a solver's luck and failed with other seeds. Both were mended (D149).
 - `aead_tag` takes about 40 s to check, most of it for 16 bytes that are read one by one. All blocks together take 50 s, and `tenon build` with both solvers 95 s.
-- A wrong version of seal or open takes from 20 s to 6 minutes to refuse (GAPS.md).
+- A wrong version of seal or open took up to 45 s to refuse, in the tests of D150 up to 6 minutes. Since D155 it is 3 to 8 s, or about 20 s together with a proven repair.
 
 ## Use from C
 

@@ -92,6 +92,8 @@ pub struct Report {
     pub holds: bool,
     /// Safety was proved with the help of what a callee gives.
     pub relies: bool,
+    /// Lines whose claims were left open after a few questions, because a run has shown that another claim is false.
+    pub undecided: Vec<usize>,
     /// Callees that kept this block from its own level.
     pub held_back_by: Vec<String>,
     /// Callees that were not checked in this run. The level counts only if they are fine.
@@ -283,6 +285,8 @@ struct Part {
     contract: &'static str,
     /// Number of the obligation, whether it belongs to L0, and what is wrong.
     found: Vec<(usize, bool, Problem)>,
+    /// Lines of claims that are left open, because a run has shown that another is false.
+    left: Vec<usize>,
     relies: bool,
     /// How many claims there are, and how many of them this part answers for.
     claims: (usize, usize),
@@ -290,13 +294,20 @@ struct Part {
     stuck: Option<Diag>,
 }
 impl Part {
-    fn prove<'a>(&mut self, b: &Block, f: &Flow, e: &Entry, seen: &[(Input, Fail)], obs: impl Iterator<Item = (usize, &'a Ob)>, sv: &mut Solver) {
+    /// With `brief`, a claim that no run has shown false gets a few questions, and if they do not settle it, it is left.
+    fn prove<'a>(&mut self, b: &Block, f: &Flow, e: &Entry, seen: &[(Input, Fail)], brief: bool, obs: impl Iterator<Item = (usize, &'a Ob)>, sv: &mut Solver) {
         for (n, o) in obs {
             self.claims.1 += 1;
             if self.found.iter().any(|(_, _, p)| p.d.line == o.d.line && p.d.code == o.d.code) {
                 continue;
             }
+            let brief = brief && shown(seen, o).is_none();
+            sv.left = brief.then_some(BRIEF);
             if let Some(p) = discharge(b, f, e, seen, o, sv, &mut self.relies) {
+                if brief && p.d.code == "E-UNKNOWN" {
+                    self.left.push(o.d.line);
+                    continue;
+                }
                 self.found.push((n, o.l0, p));
             }
         }
@@ -316,6 +327,7 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
         problems: vec![],
         holds: false,
         relies: false,
+        undecided: vec![],
         held_back_by: vec![],
         assumes: vec![],
     };
@@ -376,7 +388,9 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
                 Ok(obs) => {
                     part.claims.0 = obs.len();
                     let mine = obs.iter().enumerate().skip((k - 1) % PARTS).step_by(PARTS).filter(|o| o.1.l0 == l0);
-                    part.prove(b, f, &e, &seen, mine, &mut sv);
+                    // The block is refused in any case. What is wrong besides is worth a few questions, not minutes.
+                    let brief = !l0 && obs.iter().any(|o| !o.l0 && shown(&seen, o).is_some());
+                    part.prove(b, f, &e, &seen, brief, mine, &mut sv);
                     for (n, _, p) in &mut part.found {
                         p.nth = obs[..*n].iter().filter(|o| (o.d.code, o.d.line) == (p.d.code, p.d.line)).count();
                     }
@@ -421,6 +435,13 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
         return (r, ran);
     }
     r.relies = parts.iter().any(|p| p.relies);
+    r.undecided = parts.iter().flat_map(|p| p.left.iter().copied()).collect();
+    r.undecided.sort();
+    r.undecided.dedup();
+    if !r.undecided.is_empty() && !parts.iter().any(|p| p.found.iter().any(|f| !f.1)) {
+        internal(b, &mut r, "claims were left open although no run has shown one to be false".into());
+        return (r, ran);
+    }
     let mut found: Vec<(usize, bool, Problem)> = parts.into_iter().flat_map(|p| p.found).collect();
     found.sort_by_key(|f| f.0);
     let mut body: Vec<Problem> = vec![];
@@ -501,6 +522,15 @@ fn mem_json(rs: &[Region], mem: &[Vec<u8>]) -> J {
     J::Obj(rs.iter().zip(mem).map(|(r, m)| (r.name.clone(), hex(m))).collect())
 }
 
+/// The run that shows this very claim to be false.
+fn shown<'a>(seen: &'a [(Input, Fail)], o: &Ob) -> Option<&'a (Input, Fail)> {
+    seen.iter().find(|x| (x.1.code, x.1.line) == (o.d.code, o.d.line) && x.1.place.as_ref().is_some_and(|p| o.d.msg.ends_with(p.as_str())))
+}
+/// How many questions there are about a claim that does not decide whether the block passes.
+const BRIEF: usize = 8;
+/// And how many to find a better message.
+const HINTS: usize = 2;
+
 fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, sv: &mut Solver, relies: &mut bool) -> Option<Problem> {
     let ints = int_names(b);
     let mut show: Vec<T> = ints.iter().map(|n| e.names[*n]).collect();
@@ -508,11 +538,10 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
     if let Some(a) = &o.access {
         show.extend([a.off, e.bytes[a.region]]);
     }
-    let same = || seen.iter().filter(|x| (x.1.code, x.1.line) == (o.d.code, o.d.line));
-    let here = |x: &&(Input, Fail)| x.1.place.as_ref().is_some_and(|p| o.d.msg.ends_with(p.as_str()));
-    let ran = same().find(here).or_else(|| same().next());
     // A claim that a run has shown to be false needs no solver.
-    let sure = ran.as_ref().is_some_and(here);
+    let here = shown(seen, o);
+    let sure = here.is_some();
+    let ran = here.or_else(|| seen.iter().find(|x| (x.1.code, x.1.line) == (o.d.code, o.d.line)));
     // Safety should not hang on a promise that may turn out false, so first try without.
     let promised = !sure && o.l0 && o.facts.iter().any(|f| f.promised && !f.mem);
     sv.odd = None;
@@ -591,6 +620,7 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
 fn explain(o: &Ob, p: &mut Problem, sv: &mut Solver) {
     let step = p.more.iter().any(|(k, v)| k == "example" && matches!(v, J::Obj(x) if x.contains(&("kind".into(), s("step")))));
     let helps = ["E-INV", "E-BOUNDS", "E-CALL", "E-NULL", "E-DIV"].contains(&o.d.code) && o.facts.iter().any(|f| f.mem);
+    sv.left = Some(HINTS);
     if o.l0 && step && helps && sv.proved_by_all(&o.facts, &o.goal, &o.cands) {
         p.d.msg += "; that this cannot happen follows only from a fact about memory contents, which does not count for safety, so test it in code before this line";
     }
@@ -1276,6 +1306,9 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
             }
         }
         kv.push(("errors", J::Arr(r.problems.iter().map(diag).collect())));
+        if !r.undecided.is_empty() {
+            kv.push(("undecided", J::Arr(r.undecided.iter().map(|l| J::Num(*l as u64)).collect())));
+        }
         obj(kv)
     };
     let mut kv = vec![("v", J::Num(1)), ("ok", J::Bool(ok))];

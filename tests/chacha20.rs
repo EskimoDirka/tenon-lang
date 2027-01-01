@@ -102,6 +102,24 @@ fn mistakes_in_seal_and_open_are_refused() {
     ]);
 }
 
+/// Once a run has shown a claim to be false, the others get a few questions only. Those that are then open are listed,
+/// and the block is refused. Without the limit each is settled here, in three times the time.
+#[test]
+fn claims_beside_a_shown_mistake_are_left_open() {
+    let src = std::fs::read_to_string(FILE).unwrap();
+    let (from, to) = ("  mov qword [r15 + 8], rax\n  ", "  ");
+    let at = src.find("block chacha20_poly1305_seal\n").unwrap();
+    let wrong = src[..at].to_owned() + &src[at..].replacen(from, to, 1);
+    let scope = Scope { rest: &[], only: Some(&["chacha20_poly1305_seal"]) };
+    let c = check_part(&wrong, &scope, None, &Opts::default(), &mut Solver::new().unwrap());
+    let r = &c.reports[0];
+    assert!(!c.ok && r.level < tenon::check::Level::Proven, "{}", c.json);
+    assert_eq!(r.problems.iter().map(|p| p.d.code).collect::<Vec<_>>(), ["E-GIVE"]);
+    assert!(!r.undecided.is_empty() && !r.undecided.contains(&r.problems[0].d.line), "{}", c.json);
+    let listed: Vec<String> = r.undecided.iter().map(|l| l.to_string()).collect();
+    assert!(c.json.to_string().replace(' ', "").contains(&format!("\"undecided\":[{}]", listed.join(","))), "{}", c.json);
+}
+
 /// The same kinds of mistakes in the versions for AVX2.
 #[test]
 fn mistakes_in_the_avx2_versions_are_refused() {

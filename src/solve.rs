@@ -66,6 +66,10 @@ impl Verdict {
     pub fn out_of_steps() -> Verdict {
         Verdict::Unknown("the step budget ran out".into())
     }
+    /// The claim has had all the questions it gets.
+    fn no_more() -> Verdict {
+        Verdict::Unknown("no more questions about this claim".into())
+    }
 }
 
 /// A running solver.
@@ -181,6 +185,8 @@ pub struct Solver {
     steps: u64,
     /// The whole budget of a question. Less than `RLIMIT` can only turn an answer into "unknown".
     pub most: u64,
+    /// How many more questions there are answers for, if that is limited. It can only turn an answer into "unknown".
+    pub left: Option<usize>,
     /// How many questions ran out of the whole budget.
     pub dry: usize,
     /// How many ran out in the first of their two forms.
@@ -237,7 +243,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -268,7 +274,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -313,6 +319,9 @@ impl Solver {
 
     /// Can `goals` (a conjunction of terms) all be true?
     pub fn sat(&mut self, asserts: &[T], show: &[T]) -> Verdict {
+        if self.left == Some(0) {
+            return Verdict::no_more();
+        }
         let (free, count) = without_rests(asserts, false);
         if count > 0 {
             // As with products: if no numbers in place of the remainders fit, the remainders do not either.
@@ -360,6 +369,9 @@ impl Solver {
 
     /// `sat`, with memory as an array, or if `bytes`, as a function of the place, also where no whole elements are read.
     pub fn sat_with(&mut self, asserts: &[T], show: &[T], bytes: bool) -> Verdict {
+        if self.left == Some(0) {
+            return Verdict::no_more();
+        }
         let mut memo = HashMap::new();
         let [asserts, show] = [asserts, show].map(|v| v.iter().map(|t| without_stores(*t, bytes, &mut memo)).collect::<Vec<T>>());
         let mut memo = words(&asserts, &show, bytes);
@@ -370,6 +382,7 @@ impl Solver {
         let steps = self.steps.min(self.most);
         let (mut text, names) = smt(&asserts, &show, steps);
         if text.len() > LARGEST {
+            self.left = self.left.map(|n| n.saturating_sub(1));
             return Verdict::out_of_steps();
         }
         if let Some(n) = self.seed {
@@ -391,6 +404,7 @@ impl Solver {
             Some(v) if *v == Verdict::Proved || *v == Verdict::out_of_steps() => return v.clone(),
             Some(_) => return Verdict::Unknown("not proved before".into()),
         }
+        self.left = self.left.map(|n| n.saturating_sub(1));
         let t = Instant::now();
         self.queries += 1;
         let mut v = self.ask_server(&key, HANG).unwrap_or_else(|| self.ask(&key.0, &key.1));
@@ -960,6 +974,9 @@ impl Solver {
         let g = goal.at(&fresh);
         if as_bool(g.m) == Some(true) {
             return Verdict::Proved;
+        }
+        if self.left == Some(0) {
+            return Verdict::no_more();
         }
         // After `rep movsb`, byte `i` is what byte `i + k` was, so facts are needed there too.
         let from = reads(g.m).into_iter().filter(|r| fresh.iter().any(|i| counts_from(*r, *i))).take(MOVES);
@@ -2189,6 +2206,10 @@ impl Printer {
     fn put(&mut self, t: T) -> String {
         if let Some(s) = self.ids.get(&t) {
             return s.clone();
+        }
+        // Too long already, so nobody will read it.
+        if self.text.len() > LARGEST {
+            return String::new();
         }
         let n = node(t);
         let k: Vec<String> = kids(n).into_iter().map(|x| self.put(x)).collect();

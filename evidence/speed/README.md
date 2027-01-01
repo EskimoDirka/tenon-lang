@@ -908,3 +908,20 @@ Starting the next process ahead, for four library blocks: `copy_bytes_avx2` firs
 | Reports that differ | | 0 | 3, each without its repair |
 
 What could be gained at most, from the times of "Now": with test runs for nothing 152 edits under 1 s, with proofs of repairs for nothing 159, with both for repairs 165. In 7 edits a single question takes over 1 s.
+
+## Wrong lines in seal and open (D155)
+
+**Tested** on 2027-01-01: four cores of an Intel Xeon, Z3 5.5.0, Z3 alone, no server, one run each on a quiet machine. "Before" is `672ed76`. The edits are those of `mistakes_in_seal_and_open_are_refused` in `tests/chacha20.rs` and some drawn by `refusals.py`.
+
+Where the time went, for the third edit of seal: a run shows the mistake in the first second. The solver then got about 40 questions for the hardest of the other claims, and the checker wrote others of 19 to 20 MB, 0.7 s each, that no solver was asked, since they were over 2 MB. For unsafe code, the last edits of open, 18 of 23 s went to the hint about facts from memory.
+
+How many questions, and how long each may take, in seconds. The first three blocks are `poly1305_word`, `http_name_is` and `next_length` with a wrong jump. The first two come with a repair, and the time includes its proof.
+
+| Limit | word | name | length | seal | open | seal | open, with repair |
+|---|---|---|---|---|---|---|---|
+| none (before) | 4.5 | 10.2 | 10.1 | 20.5 | 43.8 | 20.3 | 39.4 |
+| 8 of 2 million steps | 6.7 | 15.7 | 11.3 | 6.5 | 3.9 | 6.4 | 20.0 |
+| **8 of the usual 20 million** | 4.4 | 10.2 | 9.4 | 6.5 | 4.2 | 6.9 | 20.1 |
+| 16 of 2 million | 6.7 | 16.5 | 11.2 | 10.1 | 7.3 | 10.2 | 22.8 |
+| 30 of 20 million | 4.5 | 10.0 | 9.9 | 19.4 | 13.9 | 19.7 | not measured |
+
