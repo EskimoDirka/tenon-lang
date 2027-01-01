@@ -1628,6 +1628,6 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
   - The names of parameters in a set may be names of the block too. They are then written with a number behind them (`a2`) in the full text, which stays readable by itself.
 - **Measured:** with two sets `programs/chacha20.tn` has 51 KB in place of 59. Nine of its 15 blocks keep their `rev`; the others have their own lines before the shared ones, so they get another `crev` if they are changed.
 - **Soundness:** a mistake here could only give a block another meaning than its text says. `a_block_means_the_same_with_its_own_lines` compares the two, and what is stored in the log is the text that was proven.
-- **Tests:** `tests/sets.rs`, 7 tests, among them 19 wrong files, all commands that change a file, and an approval after the set has changed. 13 planted bugs in `evidence/sets/sabotage.py`.
+- **Tests:** `tests/sets.rs`, 10 tests, among them 19 wrong files, all commands that change a file, and an approval after the set has changed. 21 planted bugs in `evidence/sets/sabotage.py`.
 - It is merged only after an agent test: it adds a sentence to the short reference, which every agent reads.
 - **With it:** the reviewer of D158 planted two mistakes in the checker that no test noticed. Both have a test now, in `tests/steps.rs` and in `src/solve.rs`, and a planted bug in `evidence/sha256/sabotage.py`.

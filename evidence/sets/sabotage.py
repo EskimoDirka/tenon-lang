@@ -18,13 +18,21 @@ BUGS = [
     ("src/edit.rs", "header, text: print_block(&new) };", "header, text: text.into() };", SETS, "a proposal does not show what it means"),
     ("src/syntax.rs", "    header(b, true)\n", "    header(b, false)\n", SETS, "fingerprints, the log and callers do not see what a set says"),
     ("src/syntax.rs", "if needed.contains(n) {", "if true {", SETS, "a block gets every line of a set"),
-    ("src/syntax.rs", "                names(&mut e, &mut needed);\n", "", SETS, "what a needed line needs itself is left out"),
+    ("src/syntax.rs", "                needs(&mut e, params, &mut needed);\n", "", SETS, "what a needed line needs itself is left out"),
     ("src/syntax.rs", "found.iter_mut().for_each(|d| aside(&mut d.1.e, &mut d.2, &taken));", "let _ = taken;", SETS, "parameters keep names that the block has"),
     ("src/syntax.rs", "if own.contains(n) || found.iter().any(|d| d.0 == *n) {", "if false {", SETS, "two meanings for one name"),
     ("src/syntax.rs", "        crate::contract::resolve(&alone)?;\n", "", SETS, "lines of a set can name what only a block has"),
     ("src/syntax.rs", "if found.len() == before {", "if false {", SETS, "a `use` line without need"),
     ("src/syntax.rs", "|| known.iter().any(|s| s.name == b.name)", "", SETS, "a block and a set with one name"),
     ("src/check.rs", "errors.push(Diag::new(\"E-PARSE\", 1, \"no blocks\").into());", "", SETS, "a file without blocks passes"),
+    ("src/edit.rs", "if at.is_none() && o.sets.iter().any(|s| s.name == p.id) {", "if false {", SETS, "an approval adds a block with the name of a set"),
+    ("src/syntax.rs", "needs(&mut e, params, &mut needed);", "needs(&mut e, &[], &mut needed);", SETS, "a parameter counts as a name of the set"),
+    ("src/syntax.rs", "needs(&mut d.1.e, &d.2, &mut needed)", "needs(&mut d.1.e, &[], &mut needed)", SETS, "a parameter of the block's own line counts as a name of the set"),
+    ("src/syntax.rs", "let inside = [own, &[var.clone()]].concat();", "let inside = own.to_vec();", SETS, "the variable of a `forall` counts as a name of the set"),
+    ("src/syntax.rs", "let var = [q.var.clone()];", "let var: [String; 0] = [];", SETS, "the variable of a `seq` counts as a name of the set"),
+    ("src/edit.rs", "o.blocks.iter().zip(&after).filter(", "o.blocks.iter().zip(&after).take(1).filter(", SETS, "only the first block keeps its contract"),
+    ("src/syntax.rs", "        _ => parts(e).into_iter().for_each(|x| rename(x, old, new)),", "        Expr::If(c, ..) => rename(c, old, new),\n        _ => parts(e).into_iter().for_each(|x| rename(x, old, new)),", SETS, "a parameter gets its new name only in the condition of an `if`"),
+    ("src/syntax.rs", "b.live.iter_mut().map(|l| (&mut l.rule, l.line)).collect()", "vec![]", SETS, "`live` lines are left out"),
 ]
 
 

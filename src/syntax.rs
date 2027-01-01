@@ -1382,8 +1382,14 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>, sets: &[&Defs])
 /// stays out, so that a set can grow without a change to any contract. `lines` are those of the `use` lines.
 fn share(b: &mut Block, sets: &[&Defs], lines: &[usize]) -> R<()> {
     let mut needed: Vec<String> = vec![];
-    b.defs.iter_mut().for_each(|d| names(&mut d.1.e, &mut needed));
-    contract_lines(b).into_iter().for_each(|l| names(l.0, &mut needed));
+    b.defs.iter_mut().for_each(|d| needs(&mut d.1.e, &d.2, &mut needed));
+    let mut seqs = std::mem::take(&mut b.seqs);
+    for q in &mut seqs {
+        let var = [q.var.clone()];
+        [&mut q.first, &mut q.step, &mut q.end].into_iter().for_each(|e| needs(e, &var, &mut needed));
+    }
+    contract_lines(b).into_iter().for_each(|l| needs(l.0, &[], &mut needed));
+    b.seqs = seqs;
     let used: Vec<(&&Defs, usize)> = sets.iter().filter_map(|s| Some((s, lines[b.uses.iter().position(|u| *u == s.name)?]))).collect();
     b.uses = used.iter().map(|s| s.0.name.clone()).collect();
     let own: Vec<String> = b.ins.iter().chain(&b.outs).map(|x| &x.name).chain(b.defs.iter().map(|d| &d.0)).chain(b.seqs.iter().map(|q| &q.name)).cloned().collect();
@@ -1397,7 +1403,7 @@ fn share(b: &mut Block, sets: &[&Defs], lines: &[usize]) -> R<()> {
             }
             if needed.contains(n) {
                 let mut e = c.e.clone();
-                names(&mut e, &mut needed);
+                needs(&mut e, params, &mut needed);
                 found.push((n.clone(), Clause { e, line }, params.clone()));
             }
         }
@@ -1412,7 +1418,21 @@ fn share(b: &mut Block, sets: &[&Defs], lines: &[usize]) -> R<()> {
     b.defs.splice(0..0, found);
     Ok(())
 }
-/// All names that the line speaks of.
+/// The names that the line speaks of and does not make itself: not its parameters, and not the variable of a `forall`.
+fn needs(e: &mut Expr, own: &[String], out: &mut Vec<String>) {
+    match e {
+        Expr::Name(n) if own.contains(n) => {}
+        Expr::Name(n) | Expr::Call { name: n, .. } => out.push(n.clone()),
+        Expr::Forall { var, lo, hi, body, .. } => {
+            let inside = [own, &[var.clone()]].concat();
+            [(lo, own), (hi, own), (body, &inside)].into_iter().for_each(|(x, own)| needs(x, own, out));
+            return;
+        }
+        _ => {}
+    }
+    parts(e).into_iter().for_each(|x| needs(x, own, out));
+}
+/// All names in the line.
 fn names(e: &mut Expr, out: &mut Vec<String>) {
     if let Expr::Name(n) | Expr::Call { name: n, .. } = e {
         out.push(n.clone());

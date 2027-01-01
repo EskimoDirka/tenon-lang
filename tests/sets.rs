@@ -37,6 +37,18 @@ fn a_block_means_the_same_with_its_own_lines() {
     let part = only(&file(&double("t", "x", "  use bits\n", "r == low(2 * x)")));
     assert_eq!(part.defs.len(), 1);
     assert!(print_header(&part).contains("  def low(w) = w & 0xffffffff\n  give r == low(2 * x)\n"));
+    // Parameters and variables are no names of the set, and `low` is needed by what it is called for.
+    for (lines, gives) in [
+        ("  use odd\n  use more\n", "r == last(both(x))"),
+        ("  use odd\n  use more\n  def own(w, i) = w + i\n", "r == last(both(x)) && own(r, 1) == r + 1"),
+        ("  use odd\n  use more\n", "r == last(both(x))\n  give forall i in 0..9: i < 9"),
+        ("  use odd\n  use more\n  seq i2[0] = 0, i2[w + 1] = w & 1, w < 9\n", "r == last(both(x))"),
+    ] {
+        let odd = format!("defs odd\n  def w = 5\n  def i = 6\n  def both(p) = 2 * p\n\ndefs more\n  def last(w) = w & 0xffffffff\n\n{}", double("t", "x", lines, gives));
+        let b = only(&odd);
+        assert_eq!(b.shared, 2, "{}", print_block(&b));
+        assert!(check(&odd).ok, "{odd}");
+    }
     // Two sets, and definitions of its own on top of them, also needed in a loop only.
     let both = only(&file(&double("t", "x", "  use bits\n  use limits\n  def fits = small(x)\n  need fits\n", "r == twice(x)")));
     assert_eq!(both.defs.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["low", "plus", "twice", "most", "small", "fits"]);
@@ -44,6 +56,17 @@ fn a_block_means_the_same_with_its_own_lines() {
     let with = format!("defs same\n  def equal(p, q) = p == q\n\n{}", src.replace("  stack 0\n", "  stack 0\n  use same\n").replace("inv forall i in 0..rcx: dst[i] == src[i]", "inv forall i in 0..rcx: equal(dst[i], src[i])"));
     let c = check(&with);
     assert!(c.ok, "{}", c.json);
+}
+/// A parameter with the name of an input gets another one, in every part of the line. A rule for `live` can use a set too.
+#[test]
+fn every_part_of_a_line_is_looked_at() {
+    let pick = |a: &str| format!("  def pick({a}) = if {a} == 0 then {a} else if {a} < 9 then {a} + 1 else {a}\n");
+    let b = only(&format!("defs cases\n{}\n{}", pick("a"), double("t", "a", "  use cases\n", "r == r || pick(7) == a")));
+    assert!(print_header(&b).contains(&pick("a2")), "{}", print_header(&b));
+    for (one, code) in [(1, None), (2, Some("E-LIVE"))] {
+        let c = check(&format!("defs s\n  def on(v) = v == {one}\n\nblock t\n  in rdi = b: &[u8; 8]\n  in rsi = m: u64\n  out al = r: u8\n  clobber none\n  stack 0\n  use s\n  live b[i]: on(m)\n  need m == 1\n  give r == b[3]\n{{\n  mov al, byte [rdi + 3]\n  ret\n}}\n"));
+        assert_eq!((c.ok, code.is_none_or(|e| c.json.to_string().contains(e))), (code.is_none(), true), "{}", c.json);
+    }
 }
 #[test]
 fn wrong_lines_are_refused() {
@@ -220,6 +243,26 @@ fn a_block_is_changed_and_approved_with_the_sets_of_its_file() {
     let n: u64 = j.split("\"proposal\":").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
     d.says(&format!("approve {n} --id bob.key --why fine"), "", &["\"applied\":true", "\"level\":\"L2\""]);
     assert!(d.src().contains(&first));
+    d.says("check", "", &["\"ok\":true"]);
+}
+/// The change is noticed in every block of the file, not only in the first.
+#[test]
+fn a_set_keeps_the_contracts_of_all_blocks() {
+    let d = Dir::new("second", &file(&format!("{}\n{}", double("t", "x", "", "r == 2 * x & 0xffffffff"), double("u", "x", "  use bits\n", "r == twice(x)"))));
+    let bits = SETS.split("\n\n").next().unwrap().replace("0xffffffff", "0xfffffffe") + "\n";
+    d.says(&format!("edit bits --base {} --id ann.key", d.rev("bits")), &bits, &["E-APPROVAL", "contract of u"]);
+}
+/// The name of a proposed block is given to a set before the approval. The file stays one that can be read.
+#[test]
+fn an_approval_adds_no_second_thing_of_a_name() {
+    let d = Dir::new("name", &file(&double("t", "x", "  use bits\n", "r == twice(x)")));
+    let loose = double("more", "x", "", "r & 1 == 0").replace("{\n", "  loose r\n{\n");
+    let j = d.says("edit more --base new --id ann.key --why loose", &loose, &["\"applied\":false"]).to_string();
+    let n: u64 = j.split("\"proposal\":").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+    d.says("edit more --base new --id ann.key", "defs more\n  def one = 1\n", &["\"applied\":true"]);
+    let (src, log) = (d.src(), std::fs::read(d.0.join("p.tn.log")).unwrap());
+    d.says(&format!("approve {n} --id bob.key --why fine"), "", &["E-STALE", "`defs more`"]);
+    assert_eq!((d.src(), std::fs::read(d.0.join("p.tn.log")).unwrap()), (src, log));
     d.says("check", "", &["\"ok\":true"]);
 }
 #[test]

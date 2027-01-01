@@ -439,6 +439,9 @@ pub fn decide(file: &Path, n: u64, yes: bool, by: Who, why: &str) -> Result<Done
     }
     let new_header = at.is_none_or(|i| print_header(&o.blocks[i]) != p.header);
     let new = if p.text.is_empty() { None } else { Some(with_sets(one_block(&p.id, &p.text, &[])?, &o.sets)) };
+    if at.is_none() && o.sets.iter().any(|s| s.name == p.id) {
+        return no("E-STALE", format!("`{0}` is a set of definitions by now: `defs {0}`; the block needs another name", p.id));
+    }
     o.note(by, why, Act::Approve { of: n })?;
     let text = new.as_ref().map(print_short);
     match (at, new) {
