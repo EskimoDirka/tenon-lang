@@ -27,6 +27,12 @@ pub const RLIMIT: u64 = 20_000_000;
 const LARGEST: usize = 2_000_000;
 /// More remainders of long numbers than this mostly use up the budget.
 const RESTS: usize = 2;
+/// The same for remainders of sums of numbers that are no products.
+const SUMS: usize = 6;
+/// A sequence that ends after so many steps is written out.
+const FEW: u64 = 4;
+/// For questions that are easy or else of no use.
+const QUICK: u64 = 300_000;
 /// The budget of a first try with few facts.
 const SHORT: u64 = 2_000_000;
 /// The budget of each question while repairs are compared. Not `SHORT`, whose tries do not count as a budget that ran out.
@@ -307,11 +313,19 @@ impl Solver {
 
     /// Can `goals` (a conjunction of terms) all be true?
     pub fn sat(&mut self, asserts: &[T], show: &[T]) -> Verdict {
-        let (free, count) = without_rests(asserts);
+        let (free, count) = without_rests(asserts, false);
         if count > 0 {
             // As with products: if no numbers in place of the remainders fit, the remainders do not either.
             if self.sat(&free, &[]) == Verdict::Proved {
                 return Verdict::Proved;
+            }
+            // Remainders of sums are no trouble. So a number below the divisor is known by its remainder.
+            let (free, left) = without_rests(asserts, true);
+            if left < count && count - left <= SUMS {
+                let mut memo = HashMap::new();
+                if self.sat(&free.iter().map(|t| written(*t, &mut memo)).collect::<Vec<T>>(), &[]) == Verdict::Proved {
+                    return Verdict::Proved;
+                }
             }
             if count > self.rests {
                 return Verdict::Unknown(format!("remainders of {count} long numbers are too many for the solver"));
@@ -656,6 +670,13 @@ impl Solver {
     /// `prove`, but a goal about numbers alone is first tried without the facts
     /// about memory, which can use up the budget. Fewer facts never prove more.
     pub fn prove_numbers(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        let same = if l0 { None } else { self.one_sequence(facts, goal, cands) };
+        self.prove_one(same.as_deref().unwrap_or(facts), l0, goal, cands, show)
+    }
+    fn prove_one(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        if !l0 && goal.vars.is_empty() && self.worked_out(facts, goal, cands) {
+            return Verdict::Proved;
+        }
         if !l0 && goal.vars.is_empty() && any_node(goal.m, |n| matches!(n, N::Mod(..))) && self.prove_at(facts, false, goal, cands, &[], Use::Back) == Verdict::Proved {
             return Verdict::Proved;
         }
@@ -711,6 +732,126 @@ impl Solver {
             return Verdict::Proved;
         }
         v
+    }
+
+    /// The facts with the elements of the claim's sequences in place of those of callees, where they are the same.
+    /// A callee defines its results by sequences of its own, from what it is given, and promises them for any numbers that
+    /// fit its definitions. So if one of ours fits, up to the end of theirs, then the promise is about ours.
+    /// None if there is nothing to replace.
+    fn one_sequence(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> Option<Vec<Fact>> {
+        let all = |ts: &[T]| {
+            let mut all: Vec<u32> = ts.iter().flat_map(|t| sequences(*t)).filter_map(defined).map(|d| d.0).collect();
+            all.sort();
+            all.dedup();
+            all
+        };
+        let mut ours = all(&[goal.m]);
+        if ours.is_empty() && rests_in(goal.m).is_empty() {
+            return None;
+        }
+        let promised: Vec<T> = facts.iter().filter(|f| f.promised).map(|f| f.f.m).collect();
+        let theirs: Vec<u32> = all(&promised).into_iter().filter(|a| !ours.contains(a)).collect();
+        // In the order of their definitions, which can speak of earlier ones.
+        let mut same: HashMap<u32, u32> = HashMap::new();
+        let mut now = facts.to_vec();
+        let mut found = false;
+        for a in theirs {
+            let parts = defined(a)?.1.len() as u32;
+            // Those that share the most with it are the likeliest.
+            let of = |b: u32| nodes(of_ours(step_at(&defined(a).unwrap().1[0], seq_index(), b), &same));
+            let apart = |b: &u32| of(*b).difference(&nodes(step_at(&defined(*b).unwrap().1[0], seq_index(), *b))).count();
+            ours.sort_by_cached_key(apart);
+            if let Some(b) = ours.iter().copied().find(|b| self.fits(&now, a, *b, &same, cands)) {
+                same.extend((0..parts).map(|j| (a + j, b + j)));
+                for f in &mut now {
+                    f.f = Formula { vars: f.f.vars.clone(), m: of_ours(f.f.m, &same), idx: f.f.idx.iter().map(|t| of_ours(*t, &same)).collect() };
+                }
+                found = true;
+            }
+        }
+        // One that ends after a few steps, whatever the input is, is written out.
+        let mut values: HashMap<T, T> = HashMap::new();
+        for e in elements(&promised, &mut HashSet::new()) {
+            if let N::Seq(k, i) = node(e) {
+                let end = defined(k).and_then(|d| as_const(d.1[0].end));
+                if let (Some(n), Some(end), false) = (as_const(i), end, same.contains_key(&k)) {
+                    if n <= end.min(FEW) && defined(k).is_some_and(|d| d.1.len() > 1) {
+                        values.insert(e, of_ours(value_at(k, n), &same));
+                    }
+                }
+            }
+        }
+        found |= !values.is_empty();
+        now.iter_mut().for_each(|f| f.f.m = subst(f.f.m, &mut values.clone()));
+        found.then_some(now)
+    }
+    /// A quick try, where the elements of sequences are any numbers.
+    fn holds_closed(&mut self, steps: u64, facts: &[Fact], vars: Vec<T>, m: T, cands: &[T]) -> bool {
+        self.closed = true;
+        let ok = self.within(steps, facts, &Formula { vars, m, idx: vec![] }, cands, Use::Here);
+        self.closed = false;
+        ok
+    }
+    /// The same, with what the facts say about these places.
+    fn holds_there(&mut self, steps: u64, facts: &[Fact], m: T, places: &[T]) -> bool {
+        self.closed = true;
+        let ok = self.within(steps, facts, &Formula::plain(m), places, Use::Given);
+        self.closed = false;
+        ok
+    }
+    /// A claim with long remainders that a callee worked out in the same way, from the same numbers.
+    fn worked_out(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
+        let theirs: Vec<T> = facts.iter().filter(|f| f.promised && f.f.vars.is_empty()).flat_map(|f| rests_in(f.f.m)).collect();
+        let parts = |m: T| if let N::Mod(k, ..) = node(m) { (0..parts_for(k)).map(|j| part(j as u8, m)).collect() } else { vec![] };
+        let mut to = HashMap::new();
+        for m in rests_in(goal.m) {
+            let same = theirs.iter().find(|t| {
+                let all = parts(m).into_iter().zip(parts(**t)).map(|(a, b)| eq(a, b)).fold(bool(true), conj);
+                part_by_part(all).is_some_and(|m| as_bool(m) != Some(false) && self.holds_closed(QUICK, facts, vec![], m, cands))
+            });
+            if let Some(t) = same {
+                to.extend(parts(m).into_iter().zip(parts(*t)));
+            }
+        }
+        !to.is_empty() && self.holds_closed(SHORT, facts, vec![], subst(goal.m, &mut to), cands)
+    }
+    /// Do the numbers of sequence `b` fit the definition of sequence `a`?
+    fn fits(&mut self, facts: &[Fact], a: u32, b: u32, same: &HashMap<u32, u32>, cands: &[T]) -> bool {
+        let (Some((_, x)), Some((_, y))) = (defined(a), defined(b)) else { return false };
+        if x.len() != y.len() {
+            return false;
+        }
+        let k = var(64);
+        let [from_x, from_y] = [&x, &y].map(|parts| parts.iter().map(|d| of_ours(step_at(d, k, b), same)).collect::<Vec<T>>());
+        // Mostly they are alike only if they go on from the same elements, and from no others.
+        let [met_x, met_y] = [&from_x, &from_y].map(|steps| elements(steps, &mut HashSet::new()));
+        let own = |e: &T| matches!(node(*e), N::Seq(s, _) if (b..b + y.len() as u32).contains(&s));
+        if met_y.iter().any(|e| own(e) && !met_x.contains(e)) || met_x.iter().any(|e| !met_y.contains(e)) {
+            return false;
+        }
+        // The earlier elements are any numbers here.
+        let mut any: HashMap<T, T> = met_y.into_iter().filter(own).map(|e| (e, var(64))).collect();
+        let equal = |x: Vec<T>, y: Vec<T>| x.into_iter().zip(y).map(|(x, y)| eq(x, y)).fold(bool(true), conj);
+        let firsts = equal(x.iter().map(|d| of_ours(d.first, same)).collect(), y.iter().map(|d| d.first).collect());
+        let steps = subst(equal(from_x, from_y), &mut any);
+        let inside = ult(k, x[0].end);
+        [(None, ule(x[0].end, y[0].end)), (None, firsts), (Some(inside), steps)].into_iter().all(|(inside, m)| {
+            let mut closed = |steps: u64, m: T| {
+                let m = inside.map_or(m, |i| implies(i, m));
+                // What is known about memory can matter, at this place and where the steps read.
+                self.holds_closed(steps, facts, vec![], m, cands) || inside.is_some() && reads_memory(m) && {
+                    self.holds_closed(steps, facts, vec![k], m, cands) || self.holds_there(steps, facts, m, &places(m))
+                }
+            };
+            as_bool(m) == Some(true) || match any_node(m, |n| matches!(n, N::Mod(..))) {
+                false => closed(QUICK, m),
+                true => part_by_part(m).is_some_and(|m| closed(SHORT, m)) || {
+                    let given = inside.map(|m| Fact::new(Formula::plain(m)));
+                    let facts: Vec<Fact> = facts.iter().cloned().chain(given).collect();
+                    self.within(self.most, &facts, &Formula::plain(m), cands, Use::Back)
+                }
+            }
+        })
     }
 
     /// A claim about any element that follows from lines about any element, at the place that it is about, with elements as
@@ -779,6 +920,15 @@ impl Solver {
     /// `prove`, and if that fails, once more with facts such as
     /// `buf[i + 1] == old buf[i]` also used where they speak of the goal's elements.
     pub fn prove_shifted(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> Verdict {
+        // With long remainders the numbers of the sequences themselves are too much, and two results mostly speak of the same.
+        if facts.iter().any(|f| any_node(f.f.m, |n| matches!(n, N::Mod(..)))) {
+            self.closed = true;
+            let proved = self.within(SHIFTED, facts, goal, cands, Use::Here);
+            self.closed = false;
+            if proved {
+                return Verdict::Proved;
+            }
+        }
         let v = self.prove(facts, false, goal, cands, &[]);
         let again = v != Verdict::Proved && facts.iter().any(|f| !shifts(&f.f, b64(0)).is_empty());
         if again && self.prove_at(facts, false, goal, cands, &[], Use::Shifted) == Verdict::Proved {
@@ -953,15 +1103,7 @@ impl Solver {
             // In a remainder, a number that depends on a case can stay as it is, if both sides have it.
             let clear = rests && steps.iter().all(|s| matches!(node(*s), N::Eq(..)));
             if let (Some(c), true) = (comparisons(&steps).first(), splits > 0 && !clear) {
-                for c in [*c, not(*c)] {
-                    let mut facts = given.clone();
-                    facts.insert(facts.len() - 1, c);
-                    let v = self.back_to_known(&facts, most, splits - 1);
-                    if v != Verdict::Proved {
-                        return v;
-                    }
-                }
-                return Verdict::Proved;
+                return self.each_case(&given, *c, most, splits);
             }
             for (e, says) in now.iter().zip(&steps) {
                 // Its place may depend on a case, too.
@@ -1005,13 +1147,38 @@ impl Solver {
         let mut facts: Vec<T> = rest.into_iter().map(|t| tidy(t, &mut memo)).collect();
         if rests {
             facts.retain(|f| *f != not(goal));
+            for f in facts.iter().filter(|f| rests_in(**f).is_empty()) {
+                match node(*f) {
+                    N::Eq(..) | N::Ult(..) => settled.insert(*f, bool(true)),
+                    N::Not(c) => settled.insert(c, bool(false)),
+                    _ => None,
+                };
+            }
             // The steps were written with these cases settled, so the claim and what is known about remainders are, too.
             for f in facts.iter_mut().filter(|f| !rests_in(**f).is_empty()) {
                 *f = subst(*f, &mut settled);
             }
-            return self.same_rests(facts, subst(goal, &mut settled));
+            let goal = subst(goal, &mut settled);
+            let v = self.same_rests(facts, goal);
+            let case = if v == Verdict::Proved || splits == 0 { None } else { one_sided(goal) };
+            return match case {
+                Some(c) => self.each_case(&given, c, most, splits),
+                None => v,
+            };
         }
         self.sat(&facts, &[])
+    }
+    /// `back_to_known` where `c` holds, and where it does not.
+    fn each_case(&mut self, given: &[T], c: T, most: usize, splits: usize) -> Verdict {
+        for c in [c, not(c)] {
+            let mut facts = given.to_vec();
+            facts.insert(facts.len() - 1, c);
+            let v = self.back_to_known(&facts, most, splits - 1);
+            if v != Verdict::Proved {
+                return v;
+            }
+        }
+        Verdict::Proved
     }
     /// `unfold` for each, with the place before written as in a known element, if the facts make the two the same. What the
     /// step reads there then has the names that the facts have for it.
@@ -1130,7 +1297,7 @@ impl Solver {
     fn is_zero(&mut self, facts: &[T], t: T) -> bool {
         let mut memo = HashMap::new();
         let ask: Vec<T> = facts.iter().copied().chain([not(eq(t, bv(width(t), 0)))]).map(|t| written(t, &mut memo)).collect();
-        self.steps = SHORT;
+        self.steps = SHIFTED;
         // With any numbers in place of products, as in `sat`. The products themselves would only use up the budget.
         let v = match without_products(&ask, &[]) {
             Some(free) => self.sat_with(&free.asserts, &[], false),
@@ -1336,6 +1503,22 @@ fn reads(t: T) -> Vec<T> {
     }
     out
 }
+/// The places of the elements that a term reads, without those that are written as numbers.
+fn places(t: T) -> Vec<T> {
+    let mut out = vec![];
+    for at in reads(t) {
+        let place = match node(at) {
+            N::Cat(high, none) if as_const(none) == Some(0) => if let N::Ext(_, 0, x) = node(high) { x } else { at },
+            // A later byte of an element.
+            N::Add(_, n) if as_const(n).is_some_and(|n| n < 8) => continue,
+            _ => at,
+        };
+        if as_const(place).is_none() && !out.contains(&place) {
+            out.push(place);
+        }
+    }
+    out
+}
 /// The memory variables in a term.
 fn arrays(t: T) -> HashSet<T> {
     variables(t, |n| matches!(n, N::ArrVar(_)))
@@ -1472,9 +1655,20 @@ fn equal_rests(facts: &[T]) -> Vec<(T, T)> {
     };
     parts.into_iter().filter(|(a, b, found)| all(*a, *b, found)).map(|(a, b, _)| (a, b)).collect()
 }
+/// Is this the remainder of a number with a product of unknown numbers or another remainder in it?
+fn multiplied(m: T) -> bool {
+    let known = |t: T| !any_node(t, |n| matches!(n, N::Var(..) | N::Seq(..) | N::Sel(..)));
+    let N::Mod(_, _, x) = node(m) else { unreachable!() };
+    any_node(x, |n| match n {
+        N::Times(a, b) | N::Mul(a, b) | N::MulHigh(a, b) => !known(a) && !known(b),
+        N::Part(..) | N::Mod(..) => true,
+        _ => false,
+    })
+}
 /// The question with a free number for each part of the remainder of a long number, and how many such remainders there are.
 /// Of the highest part it knows how many bits it has.
-fn without_rests(asserts: &[T]) -> (Vec<T>, usize) {
+/// With `sums`, remainders of sums stay as they are.
+fn without_rests(asserts: &[T], sums: bool) -> (Vec<T>, usize) {
     let (mut todo, mut seen) = (asserts.to_vec(), HashSet::new());
     let (mut rests, mut memo, mut out) = (HashSet::new(), HashMap::new(), vec![]);
     while let Some(t) = todo.pop() {
@@ -1483,7 +1677,7 @@ fn without_rests(asserts: &[T]) -> (Vec<T>, usize) {
         }
         match node(t) {
             // What the remainder is of, with other remainders in it, is no matter here.
-            N::Part(j, m) => {
+            N::Part(j, m) if !sums || multiplied(m) => {
                 let N::Mod(k, ..) = node(m) else { unreachable!() };
                 let v = var(64);
                 if j as u16 == k / 64 {
@@ -1721,6 +1915,19 @@ fn write_out(e: T, means: &mut HashMap<T, T>, memo: &mut HashMap<T, T>, tidy: Ti
         memo.insert(e, v);
     }
 }
+/// A comparison that decides something in one of two remainders which the claim says are equal, and not in the other.
+fn one_sided(goal: T) -> Option<T> {
+    conjuncts(goal).into_iter().find_map(|c| match node(c) {
+        N::Eq(a, b) => match (node(a), node(b)) {
+            (N::Part(_, a), N::Part(_, b)) => {
+                let [a, b] = [a, b].map(|t| comparisons(&[t]));
+                a.iter().find(|c| !b.contains(c)).or(b.iter().find(|c| !a.contains(c))).copied()
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
 /// The comparisons of numbers in these terms.
 fn comparisons(terms: &[T]) -> Vec<T> {
     let (mut todo, mut seen, mut out) = (terms.to_vec(), HashSet::new(), vec![]);
@@ -1789,6 +1996,72 @@ fn sequences(t: T) -> HashSet<u32> {
         }
     }
     out
+}
+/// A claim that is enough for this one about equal numbers: where the two sides are worked out in the same way, that they
+/// are worked out from the same. None if it says nothing else.
+fn part_by_part(m: T) -> Option<T> {
+    fn go(a: T, b: T, out: &mut Vec<T>) {
+        let alike = match (node(a), node(b)) {
+            (N::Mod(k, c, _), N::Mod(k2, c2, _)) => (k, c) == (k2, c2),
+            (N::Part(i, _), N::Part(j, _)) => i == j,
+            (N::Plus(..), N::Plus(..)) | (N::Times(..), N::Times(..)) | (N::Long(..), N::Long(..)) => true,
+            (N::Add(..), N::Add(..)) | (N::Mul(..), N::Mul(..)) | (N::And(..), N::And(..)) => true,
+            _ => false,
+        };
+        if a == b {
+        } else if alike {
+            kids(node(a)).into_iter().zip(kids(node(b))).for_each(|(a, b)| go(a, b, out));
+        } else {
+            let claim = if is_long(a) || is_long(b) { bool(false) } else { eq(a, b) };
+            if !out.contains(&claim) {
+                out.push(claim);
+            }
+        }
+    }
+    let mut out = vec![];
+    for c in conjuncts(m) {
+        let N::Eq(a, b) = node(c) else { return None };
+        go(a, b, &mut out);
+    }
+    let all = out.into_iter().fold(bool(true), conj);
+    (all != m).then_some(all)
+}
+fn is_long(t: T) -> bool {
+    matches!(node(t), N::Zero | N::Long(..) | N::Plus(..) | N::Times(..) | N::Mod(..))
+}
+/// The same with the elements of these sequences for those of others.
+fn of_ours(t: T, same: &HashMap<u32, u32>) -> T {
+    let theirs = elements(&[t], &mut HashSet::new()).into_iter().filter_map(|e| match node(e) {
+        N::Seq(k, i) => same.get(&k).map(|b| (e, element(*b, of_ours(i, same)))),
+        _ => None,
+    });
+    let mut memo: HashMap<T, T> = theirs.collect();
+    if memo.is_empty() { t } else { subst(t, &mut memo) }
+}
+/// An element at a place written as a number, by the definition of its sequence, back to the first.
+fn value_at(k: u32, n: u64) -> T {
+    let (from, parts) = defined(k).expect("not the element of a definition itself");
+    let d = parts[(k - from) as usize];
+    if n == 0 {
+        return d.first;
+    }
+    let step = step_at(&d, b64(n - 1), from);
+    let own = elements(&[step], &mut HashSet::new()).into_iter().filter_map(|e| match node(e) {
+        N::Seq(k, i) if (from..from + parts.len() as u32).contains(&k) => as_const(i).filter(|i| *i < n).map(|i| (e, value_at(k, i))),
+        _ => None,
+    });
+    let mut own: HashMap<T, T> = own.collect();
+    subst(step, &mut own)
+}
+/// This term and all its parts.
+fn nodes(t: T) -> HashSet<T> {
+    let (mut todo, mut seen) = (vec![t], HashSet::new());
+    while let Some(t) = todo.pop() {
+        if seen.insert(t) {
+            todo.extend(kids(node(t)));
+        }
+    }
+    seen
 }
 /// Elements of sequences in these terms, apart from those already seen.
 fn elements(terms: &[T], seen: &mut HashSet<T>) -> Vec<T> {

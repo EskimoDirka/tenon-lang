@@ -3,7 +3,8 @@
 Updated 2026-12-31 UTC. Start with [AGENTS.md](AGENTS.md). The newest
 decision about speed is D146. The next routine is Poly1305: the checker can
 state and prove it since D147 and D148, and `tests/programs/tag_message.tn`
-shows how. Then ChaCha20-Poly1305, seal and open.
+shows how. Then ChaCha20-Poly1305, seal and open: since D149 a sum can go on
+through several calls, as in `tests/programs/called_sums.tn`.
 
 ## Where development stands
 

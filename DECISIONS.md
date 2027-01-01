@@ -1491,3 +1491,15 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested, one machine with four cores): a loop over blocks of 16 bytes is proven in 1.3 s, Poly1305 for any length, two blocks, in about 6 s. Twelve wrong versions are refused, eleven of them with a line that is false in a run.
 - **Price:** two new trusted files, 470 lines, more than any change since the first solver. Every public key routine on such primes needs the same, so the price is paid once. That is expected, not shown.
 - **Tests:** `tests/remainders.rs`, `both_readings_agree`, and planted bugs in `evidence/gaps/sabotage.py`.
+
+## D149. A callee's sequence is taken for the caller's if the caller's fits its definition
+
+- **Question:** ChaCha20-Poly1305 needs one sum over two inputs and a last piece: three calls that go on with the same number. Each call promises its result by a `seq` of its own, and the caller says it by another. Only induction shows that two such sums are equal, and with remainders by 2^130 - 5 no solver does it.
+- **Options:** (a) give the caller names for a callee's sequences, which is new syntax and ties a contract to how the callee is written; (b) induction for two sequences with a claim written by the author, more work for agents; (c) the checker compares the two definitions.
+- **Choice:** (c). If the caller's sequence has the same first element, reaches as far, and has the same step at every place, with the elements before as any numbers, then the callee's promises are read as being about the caller's sequence. Nothing changes in the language.
+- **Why it is sound:** a callee proves its promise for any numbers that fit its definitions. So it holds for the caller's numbers once these fit. Elements past the end are never spoken of (`C-UNDEF`).
+- **Smaller parts:** a callee's sequence that ends after at most four steps, as for a call with a fixed length, is written out. Two remainders are equal if they are worked out in the same way from equal numbers, which a solver shows quickly. Where only one side of a claim depends on a case, each case is looked at. A remainder of a plain sum is worked out for the solver instead of being any number.
+- **Limit:** the two steps have to be written alike, such as a masked key in the same two halves. Otherwise the claim is `E-UNKNOWN`, never accepted.
+- **Found with other solver seeds:** the question whether a leftover carry can be other than 0 used 99 % of its step limit, so a right block failed with one seed of five. Its limit is five times as high now.
+- **Result** (tested, one machine with four cores): three chained calls in `tests/programs/called_sums.tn` are proven in 2 s, and twelve wrong versions are refused in 2 to 12 s, ten of them with a line that is false in a run. Draft blocks for the whole seal and open are proven, the longest in about 40 s.
+- **Tests:** `a_sequence_of_a_callee_counts_only_if_ours_is_the_same` (22 claims, 13 of which can be false and are not proven), `a_sum_goes_on_through_three_calls` with eight wrong versions, and planted bugs in `evidence/gaps/sabotage.py`.

@@ -151,6 +151,10 @@ pub fn seq(d: &[SeqDef], i: T) -> Vec<T> {
 /// An index has one form, a sum of multiples plus a constant, so that `s[k - 16 + 5]` and `s[k - 11]` are the same term, and
 /// so are `s[8 * (n - (r - 1))]` and `s[8 * (n - r) + 8]`.
 pub fn element(k: u32, i: T) -> T {
+    mk(N::Seq(k, one_sum(i)))
+}
+/// A number as a sum of multiples plus a constant, if it is not too long.
+pub fn one_sum(i: T) -> T {
     /// Adds `times * t` to the sum. Terms can share parts many times over, so this ends after `left` of them.
     fn go(t: T, times: u64, sum: &mut Vec<(T, u64)>, plus: &mut u64, left: &mut u32) {
         *left = left.saturating_sub(1);
@@ -175,7 +179,7 @@ pub fn element(k: u32, i: T) -> T {
     let (mut sum, mut plus, mut left) = (vec![], 0, 200);
     go(i, 1, &mut sum, &mut plus, &mut left);
     if left == 0 {
-        return mk(N::Seq(k, i));
+        return i;
     }
     sum.sort();
     // What is taken away comes last.
@@ -183,12 +187,26 @@ pub fn element(k: u32, i: T) -> T {
     let times = |(t, n): (T, u64)| if n == 1 { t } else { mul(t, b64(n)) };
     let first = up.into_iter().map(times).reduce(add);
     let last = |a, (t, n): (T, u64)| sub(a, times((t, n.wrapping_neg())));
-    let i = match (first, down.is_empty()) {
+    match (first, down.is_empty()) {
         (Some(a), _) => add(down.into_iter().fold(a, last), b64(plus)),
         (None, true) => b64(plus),
         (None, false) => down.into_iter().fold(b64(plus), last),
-    };
-    mk(N::Seq(k, i))
+    }
+}
+/// The definition of the sequence with this number, one for each part of its elements, and the number of its lowest parts.
+pub fn defined(k: u32) -> Option<(u32, Vec<SeqDef>)> {
+    if own_part(k).is_some() {
+        return None;
+    }
+    A.with(|a| {
+        let all = &a.borrow().seqs;
+        let from = k as usize - all[k as usize].limb as usize;
+        Some((from as u32, all[from..].iter().enumerate().take_while(|(j, d)| d.limb as usize == *j).map(|(_, d)| *d).collect()))
+    })
+}
+/// The step of a sequence from place `k` to the next one, with the elements of sequence `own` for its own.
+pub fn step_at(d: &SeqDef, k: T, own: u32) -> T {
+    subst_own(d.step, &mut HashMap::from([(seq_index(), k)]), Some(own))
 }
 /// What the definition says about one element, for `Seq` terms.
 pub fn unfold(t: T) -> T {
