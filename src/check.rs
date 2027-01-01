@@ -1114,6 +1114,8 @@ fn repairs(b: &Block, all: &[Block], r: &Report, inputs: &Inputs, hard: bool, sv
 pub struct Checked {
     pub ok: bool,
     pub json: J,
+    /// Is this how `tenon fmt` writes it?
+    pub canonical: bool,
     pub blocks: Vec<Block>,
     pub reports: Vec<Report>,
 }
@@ -1132,6 +1134,7 @@ pub struct Scope<'a> {
     pub only: Option<&'a [&'a str]>,
     /// The rest of the file, when the text is only part of it.
     pub rest: &'a [Block],
+    pub sets: &'a [Defs],
 }
 
 /// Run `f` on 0..n, on as many threads as the machine has, and keep the order.
@@ -1251,16 +1254,21 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     };
     let mut errors = vec![];
     let mut spelling = None;
-    let blocks = match parse(src) {
-        Ok(b) => {
-            let want = print(&b);
+    let blocks = match read(src, scope.sets) {
+        // That nothing was checked must not look like a pass.
+        Ok(f) if f.blocks.is_empty() => {
+            errors.push(Diag::new("E-PARSE", 1, "no blocks").into());
+            vec![]
+        }
+        Ok(f) => {
+            let want = print_source(&f);
             if want != src {
                 let at = want.lines().zip(src.lines()).position(|(a, b)| a != b);
                 let at = at.unwrap_or(want.lines().count().min(src.lines().count()).saturating_sub(1)) + 1;
                 errors.push(Problem::from(Diag::new("E-CANON", at, "not the canonical text; `tenon fmt FILE` rewrites it")));
                 spelling = Some(crate::edit::respelled(src, &want));
             }
-            b
+            f.blocks
         }
         Err(d) => {
             errors.push(d.into());
@@ -1319,6 +1327,7 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     if !errors.is_empty() {
         kv.push(("errors", J::Arr(errors.iter().map(diag).collect())));
     }
+    let canonical = spelling.is_none();
     if let Some(j) = spelling {
         kv.push(("respelled", j));
     }
@@ -1347,5 +1356,5 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
         kv.push(("issuer", s(i)));
     }
     let json = obj(kv);
-    Checked { ok, json, blocks, reports }
+    Checked { ok, json, canonical, blocks, reports }
 }

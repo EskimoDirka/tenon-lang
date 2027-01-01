@@ -76,6 +76,8 @@ BUGS = [
     ("src/solve.rs", "&& at.iter().rev().all(|e| {", "&& at.iter().rev().skip(1).all(|e| {", EACH, "elements: the first written one is not asked about"),
     ("src/solve.rs", "facts.push(Fact::new(one));\n                ok\n", "facts.push(Fact::new(one));\n                ok || true\n", EACH, "elements: the written ones need not be right"),
     ("src/solve.rs", "let mut settled = self.cases(&numbers, &about, false);", "let mut settled: HashMap<T, T> = comparisons(&about).into_iter().map(|c| (c, bool(true))).collect();", KNOWN, "names: every condition counts as true"),
+    ("src/solve.rs", "self.holds_in(steps, &[], eq(a, b))", "{ let (a, b) = if width(a) == 64 { (ext(31, 0, a), ext(31, 0, b)) } else { (a, b) }; self.holds_in(steps, &[], eq(a, b)) }", RARE, "swept: only the lower 32 bits have to be equal"),
+    ("src/solve.rs", "if let N::Eq(a, b) = node(now) {", "if let N::Eq(a, b) = node(if let N::Disj(a, _) = node(now) { a } else { now }) {", KNOWN, "names: the first of two cases gives the value"),
 ]
 
 

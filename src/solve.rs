@@ -2739,5 +2739,9 @@ mod tests {
             let out = Solver::new().unwrap().by_names(facts, &HashSet::from([v]));
             assert_eq!(out.contains(&value), found, "{out:?}");
         }
+        // Nor does it have the value of the first of two possible cases.
+        let facts = vec![eq(v, read), ult(j, b64(9)), disj(eq(zx(64, v), b64(3)), eq(j, b64(7))), eq(x, b64(1))];
+        let out = Solver::new().unwrap().by_names(facts, &HashSet::from([v]));
+        assert!(!out.contains(&eq(v, bv(32, 3))), "{out:?}");
     }
 }

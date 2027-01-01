@@ -99,7 +99,7 @@ fn refused(cases: &[(&str, &str, &str, &str)]) {
     assert!(passed.is_empty(), "{passed:#?}");
 }
 fn check_only(src: &str, name: &str) -> Vec<&'static str> {
-    let scope = Scope { rest: &[], only: Some(&[name]) };
+    let scope = Scope { only: Some(&[name]), ..Default::default() };
     let c = check_part(src, &scope, None, &Opts::default(), &mut Solver::new().unwrap());
     c.reports.iter().flat_map(|r| r.problems.iter().map(|p| p.d.code)).collect()
 }

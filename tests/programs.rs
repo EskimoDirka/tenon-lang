@@ -717,6 +717,7 @@ fn spec_examples() {
     let programs: Vec<&str> = spec.split("```tenon\n").skip(1).map(|p| p.split("```").next().unwrap()).collect();
     let want = [
         ("copy", None),
+        ("add_words", None), // with a set of definitions
         ("same_u64", Some("E-APPROVAL")), // `reveal`, as nobody has approved it here
         ("find_byte", None),
         ("read_msg", None),
@@ -728,7 +729,7 @@ fn spec_examples() {
     ];
     assert_eq!(programs.len(), want.len());
     for (p, (name, code)) in programs.iter().zip(want) {
-        assert!(p.starts_with(&format!("block {name}\n")));
+        assert!(format!("\n{p}").contains(&format!("\nblock {name}\n")));
         // The readers call `copy`, which the first example defines.
         let c = check(&if name.starts_with("read") { format!("{}\n{p}", programs[0]) } else { p.to_string() });
         assert_eq!(c.ok, code.is_none(), "{name}: {}", c.json);
@@ -738,7 +739,7 @@ fn spec_examples() {
     }
     // The error report shown is the real one, apart from the fingerprints and line breaks.
     let shown = spec.split("```json\n").nth(1).unwrap().split("```").next().unwrap();
-    let r = &check(programs[4]);
+    let r = &check(programs[5]);
     let real = r.json.to_string().replace(&r.reports[0].crev, "<16 hex>").replace(&r.reports[0].rev, "<16 hex>");
     assert_eq!(shown.lines().map(str::trim).collect::<String>(), real);
 }

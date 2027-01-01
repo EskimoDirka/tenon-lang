@@ -18,8 +18,8 @@ BUGS = [
     ("src/solve.rs", "if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {", "if apart {", PROOFS, "every goal about numbers counts as proved"),
     ("src/solve.rs", "let apart = !l0 &&", "let apart = false && !l0 &&", PROOFS, "facts about memory use up the budget"),
     ("src/check.rs", 'errors.push(Problem::from(Diag::new("E-CANON"', 'let _ = (Problem::from(Diag::new("E-CANON"', PROOFS, "another spelling is accepted by check"),
-    ("src/edit.rs", "let (given, text) = (text, &print(&parse(text)?)[..]);", "let given = text;", EDITS, "edit refuses another spelling"),
-    ("src/edit.rs", "if print(&b) != src {", "if false {", EDITS, "a file in another spelling can be edited"),
+    ("src/edit.rs", "let (given, text) = (text, &print_source(&read_as)[..]);", "let given = text;", EDITS, "edit refuses another spelling"),
+    ("src/edit.rs", "if print_source(&b) != src {", "if false {", EDITS, "a file in another spelling can be edited"),
     ("src/edit.rs", "        swap_in(&file, &want)?;\n", "", EDITS, "fmt writes nothing"),
     ("src/edit.rs", "        lock(&log, libc::LOCK_EX, &at)?;\n        (src", "        (src", EDITS, "fmt does not wait for an edit"),
 ]

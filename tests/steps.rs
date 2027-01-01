@@ -4,7 +4,7 @@ use tenon::solve::{piece_by_piece, Solver, Verdict};
 use tenon::term::{all, eq, ite, not, or, ult, var, xor, T};
 
 fn level(src: &str, block: &str) -> (Option<Level>, Checked) {
-    let scope = Scope { only: Some(&[block]), rest: &[] };
+    let scope = Scope { only: Some(&[block]), ..Default::default() };
     let c = check_part(src, &scope, None, &Opts::default(), &mut Solver::new().unwrap());
     (c.reports.iter().find(|r| r.id == block).map(|r| r.level), c)
 }
@@ -53,15 +53,18 @@ fn mistakes_in_the_places_of_a_hash_block_are_refused() {
 /// no test run meets.
 #[test]
 fn a_rare_mistake_in_a_long_computation_is_noticed() {
-    let of = |odd: &str| {
+    let at = |n: u32, odd: &str| {
         let steps = "  mov ecx, eax\n  shr ecx, 7\n  xor eax, ecx\n  add eax, esi\n  add eax, 77\n".repeat(8);
-        let (l, c) = level(&format!("block t\n  in edi = a: u32\n  in esi = b: u32\n  out rax = e: u64\n  clobber rcx, rdx, flags\n  stack 0\n  def low(w) = w & 0xffffffff\n  def step(v) = low(((low(v) >> 7) ^ low(v)) + low(b + 77))\n  def odd(v) = {odd}\n  seq x[0] = a, x[k + 1] = if k == 11 then odd(x[k]) else step(x[k]), k < 32\n  give e == x[32]\n{{\n  mov eax, edi\n  xor edx, edx\nloop @next\n  inv rdx & 7 == 0\n  inv rdx < 32\n  inv rax == x[rdx]\n  dec 32 - rdx\n{steps}  add rdx, 8\n  cmp rdx, 32\n  jb @next\n  ret\n}}\n"), "t");
+        let (l, c) = level(&format!("block t\n  in edi = a: u32\n  in esi = b: u32\n  out rax = e: u64\n  clobber rcx, rdx, flags\n  stack 0\n  def low(w) = w & 0xffffffff\n  def step(v) = low(((low(v) >> 7) ^ low(v)) + low(b + 77))\n  def odd(v) = {odd}\n  seq x[0] = a, x[k + 1] = if k == {n} then odd(x[k]) else step(x[k]), k < 32\n  give e == x[32]\n{{\n  mov eax, edi\n  xor edx, edx\nloop @next\n  inv rdx & 7 == 0\n  inv rdx < 32\n  inv rax == x[rdx]\n  dec 32 - rdx\n{steps}  add rdx, 8\n  cmp rdx, 32\n  jb @next\n  ret\n}}\n"), "t");
         well_formed(&c);
         l.unwrap()
     };
+    let of = |odd: &str| at(11, odd);
     assert_eq!(of("step(v)"), Level::Proven);
     assert_ne!(of("if low(v) == 0x12345678 then 0 else step(v)"), Level::Proven);
     assert_ne!(of("if low(v) == low(b) ^ 0x12345678 then 0 else step(v)"), Level::Proven);
+    // Wrong only above the 32 bits that the next step uses, where the next pass begins.
+    assert_ne!(at(15, "if low(v) == low(b) ^ 0x12345678 then step(v) + 0x100000000 else step(v)"), Level::Proven);
 }
 
 /// `y` goes through 16 places as the longer `x` does from place `16 * j` on.

@@ -40,7 +40,7 @@ pub fn crev(b: &Block) -> String {
 /// The answer to a change that was based on another version of `b`.
 pub fn stale(b: &Block) -> Refusal {
     let d = Diag::new("E-STALE", 1, format!("`{}` changed since you read it; redo your change on this text", b.name));
-    Refusal { d, more: vec![("rev", s(rev(b))), ("current", s(print_block(b)))] }
+    Refusal { d, more: vec![("rev", s(rev(b))), ("current", s(print_short(b)))] }
 }
 /// Who makes a change: a claimed name, or a key with a certificate.
 #[derive(Clone, Copy)]
@@ -109,6 +109,7 @@ fn lock(f: &File, how: i32, name: &Path) -> Result<(), Refusal> {
 struct Open {
     file: PathBuf,
     log_file: File,
+    sets: Vec<Defs>,
     blocks: Vec<Block>,
     log: State,
     pending: String,
@@ -124,18 +125,18 @@ impl Open {
         io(log_file.read_to_string(&mut t), &at)?;
         let log = State::read(&t)?;
         let issuer = new_issuer(&file, &log)?;
-        let blocks = match std::fs::read_to_string(&file) {
+        let Source { sets, blocks } = match std::fs::read_to_string(&file) {
             Ok(src) => {
-                let b = parse(&src).map_err(|d| Diag { msg: format!("in the file: {}", d.msg), ..d })?;
-                if print(&b) != src {
+                let b = read(&src, &[]).map_err(|d| Diag { msg: format!("in the file: {}", d.msg), ..d })?;
+                if print_source(&b) != src {
                     return no("E-CANON", "the file was edited by hand and is not canonical; run `tenon fmt` on it first");
                 }
                 b
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => vec![],
+            Err(e) if e.kind() == ErrorKind::NotFound => Source::default(),
             Err(e) => return io(Err(e), &file),
         };
-        let mut o = Open { file, log_file, blocks, log, pending: String::new() };
+        let mut o = Open { file, log_file, sets, blocks, log, pending: String::new() };
         let fresh = o.log.lines == 0;
         if let Some(issuer) = issuer {
             o.note(Who::Name(BEFORE), "", Act::Trust { issuer })?;
@@ -179,7 +180,7 @@ impl Open {
     }
     fn save(&mut self) -> Result<(), Refusal> {
         self.save_log()?;
-        swap_in(&self.file, &print(&self.blocks))
+        swap_in(&self.file, &print_source(&Source { sets: self.sets.clone(), blocks: self.blocks.clone() }))
     }
 }
 /// Replace the whole file in one step.
@@ -214,7 +215,7 @@ pub fn fmt(file: &Path) -> Result<Vec<(&'static str, J)>, Refusal> {
     let file = io(keys::real_path(file), file)?;
     let read = || -> Result<(String, String), Refusal> {
         let src = io(std::fs::read_to_string(&file), &file)?;
-        let want = print(&parse(&src)?);
+        let want = print_source(&crate::syntax::read(&src, &[])?);
         Ok((src, want))
     };
     let (mut src, mut want) = read()?;
@@ -224,7 +225,7 @@ pub fn fmt(file: &Path) -> Result<Vec<(&'static str, J)>, Refusal> {
         let log = io(OpenOptions::new().append(true).create(true).open(&at), &at)?;
         lock(&log, libc::LOCK_EX, &at)?;
         (src, want) = read()?;
-        if print(&parse(&want)?) != want {
+        if print_source(&crate::syntax::read(&want, &[])?) != want {
             return no("E-INTERNAL", "the canonical text is not stable; nothing was written");
         }
         swap_in(&file, &want)?;
@@ -239,6 +240,7 @@ pub struct Done {
     pub log: State,
     /// The file with the change in place, also when the change still waits for approval.
     pub all: Vec<Block>,
+    pub sets: Vec<Defs>,
     /// The header differs from the one that callers were checked against.
     pub new_header: bool,
 }
@@ -278,26 +280,83 @@ fn waiting(log: &State) -> Vec<(&'static str, J)> {
     vec![("applied", J::Bool(false)), ("proposal", J::Num(log.lines)), ("needs", s(needs))]
 }
 
-fn one_block(id: &str, text: &str) -> Result<Block, Refusal> {
-    let mut v = parse(text)?;
-    if v.len() != 1 || v[0].name != id {
+fn one_block(id: &str, text: &str, sets: &[Defs]) -> Result<Block, Refusal> {
+    let mut v = read(text, sets)?;
+    if v.blocks.len() != 1 || !v.sets.is_empty() || v.blocks[0].name != id {
         return no("E-PARSE", format!("the text must be the one block `{id}`; to rename, add the new block and remove the old one"));
     }
-    let want = print(&v);
+    let want = print_source(&v);
     if want != text {
         let d = Diag::new("E-CANON", 1, "not the canonical text; use the text in `canonical`");
         return Err(Refusal { d, more: vec![("canonical", s(want))] });
     }
-    Ok(v.remove(0))
+    Ok(v.blocks.remove(0))
+}
+
+/// The same block with `use` lines in place of the definitions that the file has in its sets. A proposal holds them all,
+/// so that whoever approves it sees what it means. If that does not give the very same block, it stays as it is.
+fn with_sets(mut b: Block, sets: &[Defs]) -> Block {
+    for s in sets {
+        let mut short = b.clone();
+        let own = short.defs.split_off(short.shared);
+        short.defs.extend(own.into_iter().filter(|d| !s.defs.iter().any(|x| print_def(x) == print_def(d))));
+        short.uses.push(s.name.clone());
+        match read(&print_short(&short), sets) {
+            Ok(mut f) if print_block(&f.blocks[0]) == print_block(&b) => b = f.blocks.remove(0),
+            _ => {}
+        }
+    }
+    b
+}
+
+/// Put a set of definitions in, or take it out if there is no text. No contract may change through that, so there is
+/// nothing to approve. A block that wants another meaning asks for another name.
+fn edit_set(mut o: Open, id: &str, base: &str, new: Option<Defs>) -> Result<Done, Refusal> {
+    let at = o.sets.iter().position(|s| s.name == id);
+    match at.map(|i| &o.sets[i]) {
+        None if base != "new" => return no("E-STALE", format!("there is no `defs {id}`; use `--base new` to add it")),
+        Some(s) if set_rev(s) != base => {
+            let d = Diag::new("E-STALE", 1, format!("`{id}` changed since you read it; redo your change on this text"));
+            return Err(Refusal { d, more: vec![("rev", self::s(set_rev(s))), ("current", self::s(print_set(s)))] });
+        }
+        _ => {}
+    }
+    let mut sets = o.sets.clone();
+    match (at, new) {
+        (Some(i), Some(n)) => sets[i] = n,
+        (None, Some(n)) => sets.push(n),
+        (Some(i), None) => drop(sets.remove(i)),
+        (None, None) => {}
+    }
+    // The blocks of the file again, now with the new sets.
+    let old: Vec<String> = o.blocks.iter().map(print_short).collect();
+    let after = match old.is_empty() {
+        true => vec![],
+        false => read(&old.join("\n"), &sets).map_err(|d| Diag { line: 1, msg: format!("the blocks of the file do not fit it: {}", d.msg), ..d })?.blocks,
+    };
+    let other: Vec<&str> = o.blocks.iter().zip(&after).filter(|(a, b)| print_header(a) != print_header(b)).map(|(a, _)| a.name.as_str()).collect();
+    if !other.is_empty() {
+        return no("E-APPROVAL", format!("this changes the contract of {}; add the new meaning under a new name, and change one block after the other", other.join(", ")));
+    }
+    (o.sets, o.blocks) = (sets, after);
+    o.save()?;
+    Ok(Done { kv: vec![("applied", J::Bool(true))], text: None, log: o.log, all: o.blocks, sets: o.sets, new_header: false })
+}
+pub fn set_rev(s: &Defs) -> String {
+    crate::log::sha(&print_set(s))[..16].into()
 }
 
 /// Replace a block, or add one when `base` is `new`.
 pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, text: &str) -> Result<Done, Refusal> {
-    // The canonical spelling is what gets stored. Reading that again checks that it is stable.
-    let (given, text) = (text, &print(&parse(text)?)[..]);
-    let new = one_block(id, text)?;
-    let respelled = (given != text).then_some(("respelled", J::Bool(true)));
     let mut o = Open::new(file)?;
+    // The canonical spelling is what gets stored. Reading that again checks that it is stable.
+    let mut read_as = read(text, &o.sets)?;
+    let (given, text) = (text, &print_source(&read_as)[..]);
+    if read_as.blocks.is_empty() && read_as.sets.len() == 1 && read_as.sets[0].name == id {
+        return edit_set(o, id, base, read_as.sets.pop());
+    }
+    let new = one_block(id, text, &o.sets)?;
+    let respelled = (given != text).then_some(("respelled", J::Bool(true)));
     let at = match base {
         "new" if o.blocks.iter().any(|b| b.name == id) => {
             return no("E-STALE", format!("block `{id}` already exists; read it and use its `rev`"));
@@ -312,12 +371,12 @@ pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, t
         if why.trim().is_empty() {
             return no("E-APPROVAL", "this changes the header; keep it as it was, or give a reason with --why to propose the change");
         }
-        let act = Act::Propose { id: id.into(), base: base.into(), header, text: text.into() };
+        let act = Act::Propose { id: id.into(), base: base.into(), header, text: print_block(&new) };
         o.note(by, why, act)?;
         o.save_log()?;
         let kv = waiting(&o.log).into_iter().chain(respelled).collect();
         put(&mut o.blocks, new);
-        return Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, new_header });
+        return Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, sets: o.sets, new_header });
     }
     match o.log.header(id) {
         None => o.note(by, why, Act::Add { id: id.into(), header })?,
@@ -326,12 +385,12 @@ pub fn edit(file: &Path, id: &str, base: &str, uses: &str, by: Who, why: &str, t
     put(&mut o.blocks, new);
     o.save()?;
     let kv = [("applied", J::Bool(true))].into_iter().chain(respelled).collect();
-    Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, new_header })
+    Ok(Done { kv, text: Some(text.into()), log: o.log, all: o.blocks, sets: o.sets, new_header })
 }
 
 /// The block's text with one of its repairs. Only the body can change.
-pub fn repaired(b: &Block, edits: &[(usize, String, String)]) -> Option<String> {
-    let mut lines: Vec<String> = print_block(b).lines().map(String::from).collect();
+pub fn repaired(b: &Block, sets: &[Defs], edits: &[(usize, String, String)]) -> Option<String> {
+    let mut lines: Vec<String> = print_short(b).lines().map(String::from).collect();
     for (line, from, to) in edits {
         let l = lines.get_mut(line.checked_sub(1)?)?;
         if l.trim() != from {
@@ -340,13 +399,16 @@ pub fn repaired(b: &Block, edits: &[(usize, String, String)]) -> Option<String> 
         *l = l.replacen(from.as_str(), to, 1);
     }
     let text = lines.join("\n") + "\n";
-    let new = one_block(&b.name, &text).ok()?;
+    let new = one_block(&b.name, &text, sets).ok()?;
     (print_header(&new) == print_header(b)).then_some(text)
 }
 
 /// Propose to take a block out.
 pub fn remove(file: &Path, id: &str, base: &str, by: Who, why: &str) -> Result<Done, Refusal> {
     let mut o = Open::new(file)?;
+    if o.sets.iter().any(|s| s.name == id) {
+        return edit_set(o, id, base, None);
+    }
     // A block that is only in the log can go too.
     if o.blocks.iter().any(|b| b.name == id) || o.log.header(id).is_none() {
         o.find(id, base)?;
@@ -355,7 +417,7 @@ pub fn remove(file: &Path, id: &str, base: &str, by: Who, why: &str) -> Result<D
     let act = Act::Propose { id: id.into(), base: base.into(), header: String::new(), text: String::new() };
     o.note(by, why, act)?;
     o.save_log()?;
-    Ok(Done { kv: waiting(&o.log), text: None, log: o.log, all: o.blocks, new_header: false })
+    Ok(Done { kv: waiting(&o.log), text: None, log: o.log, all: o.blocks, sets: o.sets, new_header: false })
 }
 
 /// Approve or reject a proposal.
@@ -366,7 +428,7 @@ pub fn decide(file: &Path, n: u64, yes: bool, by: Who, why: &str) -> Result<Done
         o.note(by, why, Act::Reject { of: n })?;
         o.save_log()?;
         let kv = vec![("applied", J::Bool(false)), ("rejected", J::Num(n))];
-        return Ok(Done { kv, text: None, log: o.log, all: o.blocks, new_header: false });
+        return Ok(Done { kv, text: None, log: o.log, all: o.blocks, sets: o.sets, new_header: false });
     }
     let at = match o.blocks.iter().position(|b| b.name == p.id) {
         None if p.base == "new" || p.text.is_empty() => None,
@@ -376,11 +438,15 @@ pub fn decide(file: &Path, n: u64, yes: bool, by: Who, why: &str) -> Result<Done
         unused(&p.id, &o.blocks)?;
     }
     let new_header = at.is_none_or(|i| print_header(&o.blocks[i]) != p.header);
+    let new = if p.text.is_empty() { None } else { Some(with_sets(one_block(&p.id, &p.text, &[])?, &o.sets)) };
+    if at.is_none() && o.sets.iter().any(|s| s.name == p.id) {
+        return no("E-STALE", format!("`{0}` is a set of definitions by now: `defs {0}`; the block needs another name", p.id));
+    }
     o.note(by, why, Act::Approve { of: n })?;
-    let text = (!p.text.is_empty()).then(|| p.text.clone());
-    match (at, &text) {
-        (Some(i), Some(t)) => o.blocks[i] = one_block(&p.id, t)?,
-        (None, Some(t)) => o.blocks.push(one_block(&p.id, t)?),
+    let text = new.as_ref().map(print_short);
+    match (at, new) {
+        (Some(i), Some(b)) => o.blocks[i] = b,
+        (None, Some(b)) => o.blocks.push(b),
         (Some(i), None) => {
             if o.blocks.len() == 1 {
                 return no("E-APPROVAL", "this is the last block; delete the file instead");
@@ -390,7 +456,7 @@ pub fn decide(file: &Path, n: u64, yes: bool, by: Who, why: &str) -> Result<Done
         (None, None) => {}
     }
     o.save()?;
-    Ok(Done { kv: vec![("applied", J::Bool(true))], text, log: o.log, all: o.blocks, new_header })
+    Ok(Done { kv: vec![("applied", J::Bool(true))], text, log: o.log, all: o.blocks, sets: o.sets, new_header })
 }
 
 /// Record a confirmed attack on the header that `b` had when it was confirmed.
