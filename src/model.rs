@@ -3,7 +3,7 @@
 //! TRUSTED. The checker applies it to symbolic terms and the interpreter
 //! applies it to constants, so tests/hardware.rs exercises this same code
 //! against the CPU.
-use crate::syntax::{Lanes, Words};
+use crate::syntax::{Four, Lanes, Words};
 use crate::term::*;
 
 pub const REGS: [&str; 16] = [
@@ -319,6 +319,59 @@ pub fn pmovmskb(a: Bytes) -> T {
     zx(32, (1..16).fold(top(0), |low, k| cat(top(k), low)))
 }
 
+/// The 32-bit number `k`.
+fn number(a: &Bytes, k: usize) -> T {
+    a[4 * k..][..4].iter().copied().reduce(|low, x| cat(x, low)).unwrap()
+}
+fn of_numbers(w: [T; 4]) -> Bytes {
+    std::array::from_fn(|k| ext(8 * (k % 4) as u8 + 7, 8 * (k % 4) as u8, w[k / 4]))
+}
+/// What `cpu sha` allows with two xmm registers. `zero` is xmm0, which only the rounds read.
+pub fn four(op: Four, a: Bytes, b: Bytes, zero: Bytes) -> Bytes {
+    let [x, y, z] = [&a, &b, &zero].map(|v| std::array::from_fn::<T, 4, _>(|k| number(v, k)));
+    let sum = |v: &[T]| v.iter().copied().reduce(add).unwrap();
+    let turn = |w: T, k: u8| cat(ext(k - 1, 0, w), ext(31, k, w));
+    let sigma = |w: T, [i, j, k]: [u8; 3]| xor(xor(turn(w, i), turn(w, j)), turn(w, k));
+    let small = |w: T, [i, j, k]: [u8; 3]| xor(xor(turn(w, i), turn(w, j)), zx(32, ext(31, k, w)));
+    match op {
+        Four::Add => of_numbers(std::array::from_fn(|k| add(x[k], y[k]))),
+        Four::Bytes => std::array::from_fn(|k| picked(&a, b[k])),
+        // FIPS 180-4, 6.2.2, step 3, twice. `b` holds f, e, b, a and `a` holds h, g, d, c, the lowest first.
+        Four::Rounds => {
+            let (mut up, mut low) = ([y[3], y[2], x[3], x[2]], [y[1], y[0], x[1], x[0]]);
+            for kw in &z[..2] {
+                let ([a, b, c, d], [e, f, g, h]) = (up, low);
+                let t1 = sum(&[h, sigma(e, [6, 11, 25]), xor(and(e, f), and(not32(e), g)), *kw]);
+                let t2 = add(sigma(a, [2, 13, 22]), xor(xor(and(a, b), and(a, c)), and(b, c)));
+                (up, low) = ([add(t1, t2), a, b, c], [add(d, t1), e, f, g]);
+            }
+            of_numbers([low[1], low[0], up[1], up[0]])
+        }
+        // W[t] + small0(W[t + 1]).
+        Four::Msg1 => {
+            let next = [x[1], x[2], x[3], y[0]];
+            of_numbers(std::array::from_fn(|k| add(x[k], small(next[k], [7, 18, 3]))))
+        }
+        // Each number needs small1 of the one two places before, and the last two need the first two of the result.
+        Four::Msg2 => {
+            let first = [0, 1].map(|k| add(x[k], small(y[k + 2], [17, 19, 10])));
+            let last = [0, 1].map(|k| add(x[k + 2], small(first[k], [17, 19, 10])));
+            of_numbers([first[0], first[1], last[0], last[1]])
+        }
+    }
+}
+fn not32(w: T) -> T {
+    xor(w, bv(32, 0xffffffff))
+}
+/// `pshufd`: two bits of `n` for each number.
+pub fn pshufd(a: Bytes, n: u8) -> Bytes {
+    std::array::from_fn(|k| a[(n >> (2 * (k / 4)) & 3) as usize * 4 + k % 4])
+}
+/// `palignr`: the bytes of `b` and then those of `a`, from byte `n` on.
+pub fn palignr(a: Bytes, b: Bytes, n: u8) -> Bytes {
+    std::array::from_fn(|k| if k + (n as usize) < 16 { b[k + n as usize] } else { a[k + n as usize - 16] })
+}
+
 /// The bytes of a ymm register, the lowest first. The first 16 are the xmm register.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Wide {
@@ -365,9 +418,9 @@ impl Wide {
 pub fn vpbroadcastb(a: Bytes) -> Wide {
     [a[0]; 32].into()
 }
-/// `vpshufb`: byte `k` of `b` picks a byte from the same half of `a` with its low four bits, or 0 with its top bit.
-fn picked(a: &Wide, b: T, k: usize) -> T {
-    let mut from: Vec<T> = a.bytes[k & 16..][..16].to_vec();
+/// `pshufb`, and `vpshufb` in each half: the byte `b` picks one of 16 with its low four bits, or 0 with its top bit.
+fn picked(a: &[T], b: T) -> T {
+    let mut from = a.to_vec();
     for i in 0..4 {
         let set = eq(ext(i, i, b), bv(1, 1));
         from = from.chunks(2).map(|c| ite(set, c[1], c[0])).collect();
@@ -393,7 +446,7 @@ pub fn vlanes(op: Lanes, a: Wide, b: Wide) -> Wide {
         Lanes::And => all(and),
         Lanes::Xor => Wide::of_words(|k| xor(a.word(k), b.word(k))),
         Lanes::Add => Wide::of_words(|k| add(a.word(k), b.word(k))),
-        Lanes::Bytes => Wide::from(std::array::from_fn(|k| picked(&a, b.bytes[k], k))),
+        Lanes::Bytes => Wide::from(std::array::from_fn(|k| picked(&a.bytes[k & 16..][..16], b.bytes[k]))),
     }
 }
 /// `vpslld`, `vpsrld` by 1 to 31 and `vpshufd`, whose number has two bits for each place in a half.

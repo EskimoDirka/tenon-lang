@@ -165,8 +165,8 @@ struct Step<'a> {
     rs: &'a [Region],
     callees: &'a Callees,
     line: usize,
-    /// The header says `cpu avx2`.
-    avx2: bool,
+    /// What the header says that the CPU has.
+    cpu: Option<Cpu>,
     errs: Vec<Diag>,
 }
 impl Step<'_> {
@@ -313,9 +313,11 @@ impl Step<'_> {
             self.bad("E-UPPER", format!("ymm registers may still be in use at this {what}; run `vzeroupper` first"));
         }
     }
-    fn cpu(&mut self, what: &str) {
-        if !self.avx2 {
-            self.bad("E-CPU", format!("{what} needs a CPU with AVX2; the header must say `cpu avx2`"));
+    fn cpu(&mut self, what: &str, needs: Option<Cpu>) {
+        if let Some(c) = needs.filter(|_| needs != self.cpu) {
+            let with = if c == Cpu::Avx2 { "AVX2" } else { "the SHA instructions" };
+            let but = self.cpu.map_or(String::new(), |c| format!(" and not `cpu {}`; give it a block of its own", c.word()));
+            self.bad("E-CPU", format!("{what} needs a CPU with {with}; the header must say `cpu {}`{but}", c.word()));
         }
     }
     fn call(&mut self, k: &mut Kinds, name: &str) {
@@ -323,9 +325,7 @@ impl Step<'_> {
             return self.bad("E-CALL", format!("there is no block `{name}` to call"));
         };
         self.upper(k, "`call`");
-        if c.b.avx2.is_some() {
-            self.cpu(&format!("`{name}`"));
-        }
+        self.cpu(&format!("`{name}`"), c.b.cpu.map(|c| c.0));
         // The region of ours that the callee's `ptr` names lead into.
         let into = |k: &Kinds, x: &Bind| {
             let Ty::Ptr(to) = &x.ty else { return None };
@@ -379,9 +379,8 @@ impl Step<'_> {
         }
     }
     fn vector(&mut self, k: &mut Kinds, v: &Vector) {
-        if v.wide() {
-            self.cpu("this instruction");
-        } else {
+        self.cpu("this instruction", v.needs());
+        if !v.wide() {
             self.upper(k, "16-byte instruction");
         }
         let (to, what) = match *v {
@@ -397,7 +396,14 @@ impl Step<'_> {
                 self.int(k, (s, 64));
                 (d, 128)
             }
-            Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) => {
+            Vector::Shuffle(d, s, _) => {
+                self.int(k, (s, 128));
+                (d, 128)
+            }
+            Vector::Punpcklqdq(d, s) | Vector::Pcmpeqb(d, s) | Vector::Four(_, d, s) | Vector::Along(d, s, _) => {
+                if matches!(v, Vector::Four(Four::Rounds, ..)) && ![d, s].contains(&crate::model::XMM0) {
+                    self.int(k, (crate::model::XMM0, 128));
+                }
                 self.int(k, (d, 128));
                 if s != d {
                     self.int(k, (s, 128));
@@ -503,7 +509,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
         }
         at[i] = Some(new.clone());
         let mut k = new;
-        let mut s = Step { rs: &rs, callees, line: 0, avx2: b.avx2.is_some(), errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: 0, cpu: b.cpu.map(|c| c.0), errs: vec![] };
         s.item(&mut k, &b.body[i].kind);
         match &b.body[i].kind {
             Kind::Ret => continue,
@@ -521,20 +527,20 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     let at: Vec<Kinds> = at.into_iter().flatten().collect();
     // Second pass over the settled facts, so each problem is reported once.
     let mut wrote_flags = false;
-    let mut wide = false;
+    let mut needed = false;
     let mut deepest = 0u64;
     for (it, k) in b.body.iter().zip(&at) {
-        let mut s = Step { rs: &rs, callees, line: it.line, avx2: b.avx2.is_some(), errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: it.line, cpu: b.cpu.map(|c| c.0), errs: vec![] };
         s.item(&mut k.clone(), &it.kind);
         let saved = 8 * k.stack.len() as u64;
         match &it.kind {
             Kind::Ins(x) => wrote_flags |= x.op.sets_flags(),
-            Kind::Vector(v) => wide |= v.wide(),
+            Kind::Vector(v) => needed |= v.needs().is_some(),
             Kind::Push(_) => deepest = deepest.max(saved + 8),
             Kind::Call(n) => {
                 if let Some(c) = callees.get(n) {
                     wrote_flags |= c.b.clobber_flags;
-                    wide |= c.b.avx2.is_some();
+                    needed |= c.b.cpu.is_some();
                     deepest = deepest.max(c.b.stack.saturating_add(saved + 8));
                 }
             }
@@ -575,8 +581,8 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
         let m = format!("this body uses {deepest} bytes of stack; the header must say `stack {deepest}`");
         errs.push(Diag::new("E-STACK", b.stack_line, m));
     }
-    if let (Some(line), false) = (b.avx2, wide) {
-        errs.push(Diag::new("E-CPU", line, "nothing in this block needs AVX2; leave this line out, or every caller needs it too"));
+    if let (Some((_, line)), false) = (b.cpu, needed) {
+        errs.push(Diag::new("E-CPU", line, "nothing in this block needs this; leave the line out, or every caller needs it too"));
     }
     if wrote_flags != b.clobber_flags {
         let m = if wrote_flags { "the body changes the flags; add `flags`" } else { "the body never changes the flags" };

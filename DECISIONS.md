@@ -1596,3 +1596,21 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Sequences:** a state of eight numbers is one sequence of pairs (a, e), since b to d and f to h are only older values of these two. 128 places belong to each block, of which 68 are used.
 - **Eight rounds in one pass** of the loop, so that no register has to be moved. The schedule takes two words in a pass and keeps the last two in registers.
 - **Tests:** `tests/sha256.rs` runs the standard's examples and random messages in C, and has 20 mistakes. Figures in `evidence/sha256/README.md`.
+
+## D158. The CPU's own SHA-256 instructions
+
+- **Question:** our SHA-256 is as fast as plain Rust, and 3.6 to 5 times slower than Rust with the SHA instructions, which most CPUs of the last years have. Which instructions does Tenon need for that, how does a block say that it needs such a CPU, and can the checker prove code that does 64 rounds without a loop?
+- **Options for the instructions:** (a) all of SSSE3 and SSE4.1 with the three SHA instructions: 50 more, nearly all without a use here; (b) one macro for a block of the message: short to write, but it hides 90 instructions; (c) the three, and the four others without which they are of no use: `paddd`, `pshufd`, `pshufb`, `palignr`.
+- **Options for the CPU:** (a) a list, `cpu avx2, sha`; (b) one name for each block, `cpu avx2` or `cpu sha`. No routine here needs both, and a list would have to have an order and a rule for callers.
+- **Choice:** (c) and (b), both smaller, and both can grow. SPEC section 17 and `tenon help sha` say it all in one place, and REFERENCE.md is unchanged, so an agent with another task reads nothing new. A register alone is no state: `sha256rnds2` reads `xmm0` without saying so in its text, and the checker treats it as read.
+- **The checker:** the instructions needed few lines. The proofs needed more, in `solve.rs`:
+  - With `cpu sha` a load of 16 bytes gives four names of 32 bits, as the contract speaks of them, and not 16 bytes.
+  - `back_to_known` goes back up to 64 steps, where the sequence begins, if the block has no loop. When a large claim stays open it begins again with only the elements that a pass starts from.
+  - `swept` (D156) matches values, whatever their width, tries both sides with the bitwise parts opened, and gives up after four pairs that are not equal. `prove_worked_out` uses it where the claim is about numbers from memory.
+  - `prove_elements`: a claim about all elements of a region after 8 to 64 of them were written is taken apart: memory before, for the places that were not written; then each written element alone. And the proof that there are no others.
+- **Soundness:** as in D156 nothing guessed counts. `prove_elements` asks three questions that together are the claim, each proven by the old code. That a place beyond 2^62 can have the bytes of another is the reason for the third. Names of loaded numbers are put in place of values only through equations among the facts, and a condition before such a fact counts only once it is proven.
+- **The model** was compared with this machine's CPU, and the encoder with our decoder, iced-x86 and GNU's assembler.
+- **Cost:** the older library takes the same time as before. REFERENCE.md does not grow.
+- **Tests:** `tests/sha.rs`, with the CPU, the decoders, programs to accept and to refuse, a schedule in a loop and 64 rounds without one, 6 wrong versions of these, and 3 programs that are wrong for one of 2^32 numbers. 17 planted bugs in `evidence/sha256/sabotage.py`, beside the 18 of D156. Three of them were missed at first and led to three new tests.
+- **What stays:** a wrong round for one of 2^32 numbers in the unrolled block is refused, but can take more than 9 minutes (GAPS.md).
+- It is merged only after an agent test, as the speed rule asks.

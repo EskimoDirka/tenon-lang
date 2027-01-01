@@ -157,6 +157,19 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                     Vector::Store(m, s) => put(i, vec![Kind::Vector(Vector::Store(next(m), s))]),
                     Vector::Punpcklqdq(d, s) => put(i, vec![Kind::Vector(Vector::Pcmpeqb(d, s))]),
                     Vector::Pcmpeqb(d, s) => put(i, vec![Kind::Vector(Vector::Punpcklqdq(d, s))]),
+                    Vector::Four(op, d, s) => {
+                        let op = match op {
+                            Four::Add => Four::Msg1,
+                            Four::Msg1 => Four::Msg2,
+                            Four::Msg2 => Four::Msg1,
+                            // The places and what they pick from, and the two halves of the state, swapped.
+                            Four::Bytes | Four::Rounds => op,
+                        };
+                        let (d2, s2) = if let Four::Bytes | Four::Rounds = op { (s, d) } else { (d, s) };
+                        put(i, vec![Kind::Vector(Vector::Four(op, d2, s2))]);
+                    }
+                    Vector::Shuffle(d, s, n) => put(i, vec![Kind::Vector(Vector::Shuffle(d, s, n ^ 1))]),
+                    Vector::Along(d, s, n) => put(i, vec![Kind::Vector(Vector::Along(d, s, if n == 1 { 2 } else { n ^ 1 }))]),
                     // A wrong bit in the mask.
                     Vector::Pmovmskb(d, _) | Vector::Vpmovmskb(d, _) => {
                         let flip = Ins { op: Op::Xor, dst: Opnd::Reg((d, 32)), src: Opnd::Imm(1) };

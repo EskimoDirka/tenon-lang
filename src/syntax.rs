@@ -160,15 +160,23 @@ impl Vector {
         use Vector::*;
         match self {
             Load(_, m) | Store(m, _) | Vload(_, m) | Vstore(m, _) => Some(m),
-            Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) | Vpbroadcastb(..) | Vlanes(..) | Vwords(..) | Vhalves(..) | Vpmovmskb(..) | Vzeroupper => None,
+            Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) | Four(..) | Shuffle(..) | Along(..) => None,
+            Vpbroadcastb(..) | Vlanes(..) | Vwords(..) | Vhalves(..) | Vpmovmskb(..) | Vzeroupper => None,
         }
     }
     /// Does it write or read more than the lower half of a vector register?
     pub fn wide(&self) -> bool {
         use Vector::*;
         match self {
-            Load(..) | Store(..) | Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) => false,
+            Load(..) | Store(..) | Movq(..) | Punpcklqdq(..) | Pcmpeqb(..) | Pmovmskb(..) | Four(..) | Shuffle(..) | Along(..) => false,
             Vload(..) | Vstore(..) | Vpbroadcastb(..) | Vlanes(..) | Vwords(..) | Vhalves(..) | Vpmovmskb(..) | Vzeroupper => true,
+        }
+    }
+    /// What the CPU must have for it, beyond what every x86-64 CPU has.
+    pub fn needs(&self) -> Option<Cpu> {
+        match self {
+            Vector::Four(..) | Vector::Shuffle(..) | Vector::Along(..) => Some(Cpu::Sha),
+            _ => self.wide().then_some(Cpu::Avx2),
         }
     }
 }
@@ -178,6 +186,43 @@ impl Ins {
         self.dst.width().unwrap()
     }
 }
+
+/// What a `cpu` line says that the CPU has.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cpu {
+    Avx2,
+    /// The SHA instructions, and the older ones of SSSE3 that every such CPU has.
+    Sha,
+}
+impl Cpu {
+    const ALL: [Cpu; 2] = [Cpu::Avx2, Cpu::Sha];
+    /// The word after `cpu`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Cpu::Avx2 => "avx2",
+            Cpu::Sha => "sha",
+        }
+    }
+    pub fn here(self) -> bool {
+        match self {
+            Cpu::Avx2 => std::is_x86_feature_detected!("avx2"),
+            Cpu::Sha => std::is_x86_feature_detected!("sha") && std::is_x86_feature_detected!("ssse3"),
+        }
+    }
+}
+
+/// What the instructions that `cpu sha` allows do with the four 32-bit numbers of two xmm registers.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Four {
+    Add,
+    /// The bytes of the first, at the places that the second says.
+    Bytes,
+    /// Two rounds of SHA-256. Also reads xmm0, which the text names as the third.
+    Rounds,
+    Msg1,
+    Msg2,
+}
+const FOURS: [(&str, Four); 5] = [("paddd", Four::Add), ("pshufb", Four::Bytes), ("sha256rnds2", Four::Rounds), ("sha256msg1", Four::Msg1), ("sha256msg2", Four::Msg2)];
 
 /// What the instructions with three ymm registers do: most work on the bytes in the same place,
 /// `vpaddd` on 32-bit numbers, and `vpshufb` takes the places from its last operand.
@@ -228,6 +273,12 @@ pub enum Vector {
     Pcmpeqb(u8, u8),
     /// To a 32-bit register.
     Pmovmskb(u8, u8),
+    // These three need `cpu sha`.
+    Four(Four, u8, u8),
+    /// `pshufd`: each number of the first is one of the second.
+    Shuffle(u8, u8, u8),
+    /// `palignr`: 16 bytes of the 32 that the second and then the first hold, from this one on.
+    Along(u8, u8, u8),
     // The rest needs AVX2 and works on all 32 bytes.
     /// `vmovdqu` from memory.
     Vload(u8, Mem),
@@ -287,11 +338,16 @@ pub struct Block {
     pub reveal: Vec<(String, usize)>,
     /// Line of `wipe`: nothing secret stays behind in registers, flags or old stack space.
     pub wipe: Option<usize>,
-    /// Line of `cpu avx2`: only a CPU that has AVX2 can run it.
-    pub avx2: Option<usize>,
+    /// What the CPU must have, and the line that says so.
+    pub cpu: Option<(Cpu, usize)>,
     /// Is there a number longer than 64 bits in a contract line?
     pub long: bool,
     pub body: Vec<Item>,
+}
+impl Block {
+    pub fn avx2(&self) -> bool {
+        self.cpu.is_some_and(|c| c.0 == Cpu::Avx2)
+    }
 }
 
 const KEYWORDS: [&str; 27] = [
@@ -850,7 +906,10 @@ impl Line {
         let form = match m {
             "movdqu" => "an xmm register and `xmmword [...]`, in either order",
             "movq" => "an xmm register, then a 64-bit register",
-            "punpcklqdq" | "pcmpeqb" => "two xmm registers",
+            "punpcklqdq" | "pcmpeqb" | "paddd" | "pshufb" | "sha256msg1" | "sha256msg2" => "two xmm registers",
+            "sha256rnds2" => "two xmm registers and then always xmm0",
+            "pshufd" => "two xmm registers, the result first, then a number from 0 to 255",
+            "palignr" => "two xmm registers, then a number from 1 to 15",
             "pmovmskb" => "a 32-bit register, then an xmm register",
             "vmovdqu" => "a ymm register and `ymmword [...]`, in either order",
             "vpbroadcastb" => "a ymm register, then an xmm register",
@@ -872,6 +931,21 @@ impl Line {
             }
             let (Ok((d, YMM)), Ok((x, YMM)), Ok((y, YMM))) = (a, b, self.reg_or_vector_word()?) else { return bad };
             return Ok(Some(Vector::Vlanes(*op, d, x, y)));
+        }
+        if let Some((_, op)) = FOURS.iter().find(|l| l.0 == m) {
+            let (Ok((d, 128)), Ok((x, 128))) = (a, b) else { return bad };
+            if *op == Four::Rounds && !(self.eat(",") && self.reg()? == (XMM0, 128)) {
+                return bad;
+            }
+            return Ok(Some(Vector::Four(*op, d, x)));
+        }
+        if m == "pshufd" || m == "palignr" {
+            let (Ok((d, 128)), Ok((x, 128)), true) = (a, b, self.eat(",")) else { return bad };
+            return Ok(Some(match (m, self.num("a number")?) {
+                ("pshufd", n @ 0..=255) => Vector::Shuffle(d, x, n as u8),
+                ("palignr", n @ 1..=15) => Vector::Along(d, x, n as u8),
+                _ => return bad,
+            }));
         }
         if let Some((_, op)) = WORDS.iter().find(|l| l.0 == m) {
             let (Ok((d, YMM)), Ok((x, YMM)), true) = (a, b, self.eat(",")) else { return bad };
@@ -1088,7 +1162,7 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
         reveal: vec![],
         wipe: None,
         long: false,
-        avx2: None,
+        cpu: None,
         body: vec![],
     };
     l.end()?;
@@ -1142,11 +1216,11 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>) -> R<Block> {
                 b.stack_line = l.no;
                 b.stack = l.num("a number of bytes")?;
             }
-            "cpu" if b.avx2.is_none() => {
-                if !l.eat("avx2") {
-                    return l.fail("`avx2`, the only one there is");
-                }
-                b.avx2 = Some(l.no);
+            "cpu" if b.cpu.is_none() => {
+                let Some(c) = Cpu::ALL.into_iter().find(|c| l.eat(c.word())) else {
+                    return l.fail("`avx2` or `sha`");
+                };
+                b.cpu = Some((c, l.no));
             }
             "def" => {
                 let n = l.name()?;
@@ -1490,6 +1564,12 @@ fn print_vector(v: &Vector) -> String {
         Vector::Punpcklqdq(d, s) => format!("punpcklqdq {}, {}", x(d), x(s)),
         Vector::Pcmpeqb(d, s) => format!("pcmpeqb {}, {}", x(d), x(s)),
         Vector::Pmovmskb(d, s) => format!("pmovmskb {}, {}", reg_name((*d, 32)), x(s)),
+        Vector::Four(op, d, s) => {
+            let m = FOURS.iter().find(|l| l.1 == *op).unwrap().0;
+            format!("{m} {}, {}{}", x(d), x(s), if *op == Four::Rounds { ", xmm0" } else { "" })
+        }
+        Vector::Shuffle(d, s, n) => format!("pshufd {}, {}, 0x{n:02x}", x(d), x(s)),
+        Vector::Along(d, s, n) => format!("palignr {}, {}, {n}", x(d), x(s)),
         Vector::Vload(d, m) => format!("vmovdqu {}, ymmword {}", y(d), print_address(m)),
         Vector::Vstore(m, s) => format!("vmovdqu ymmword {}, {}", print_address(m), y(s)),
         Vector::Vpbroadcastb(d, s) => format!("vpbroadcastb {}, {}", y(d), x(s)),
@@ -1568,8 +1648,8 @@ pub fn print_header(b: &Block) -> String {
         c.push("none".into());
     }
     s += &format!("  clobber {}\n  stack {}\n", c.join(", "), num(b.stack));
-    if b.avx2.is_some() {
-        s += "  cpu avx2\n";
+    if let Some((c, _)) = b.cpu {
+        s += &format!("  cpu {}\n", c.word());
     }
     for (n, c, params) in &b.defs {
         let params = if params.is_empty() { String::new() } else { format!("({})", params.join(", ")) };

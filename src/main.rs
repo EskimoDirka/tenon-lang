@@ -527,8 +527,8 @@ fn run(file: &str, block: &str, args: &[&str]) {
         die("these inputs do not satisfy every `need` line");
     }
     linked(&b, &f);
-    if b.avx2.is_some() && !std::is_x86_feature_detected!("avx2") {
-        die("this CPU does not have AVX2, which the header asks for");
+    if let Some((c, _)) = b.cpu.filter(|c| !c.0.here()) {
+        die(&format!("this CPU does not have what the header asks for with `cpu {}`", c.word()));
     }
     let mut kv = vec![("v", J::Num(1)), ("id", s(b.name.clone()))];
     let ok = match native::run(&b, &f.callees, &input, true) {

@@ -262,6 +262,19 @@ fn long(s: &mut Bytes) -> Option<Code> {
             let d = s.own(op - 0xc8)?;
             ins(Op::Bswap, d, w, Opnd::Reg((d, w)))
         }
+        // The SHA instructions, without a prefix.
+        0x38 if !s.w => {
+            let op = match s.next()? {
+                0xcb => Four::Rounds,
+                0xcc => Four::Msg1,
+                0xcd => Four::Msg2,
+                _ => return None,
+            };
+            match s.modrm(64, 16)? {
+                (f, Opnd::Reg((r, _))) => Some(Code::Plain(Kind::Vector(Vector::Four(op, f + XMM0, r + XMM0)))),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -269,6 +282,7 @@ fn long(s: &mut Bytes) -> Option<Code> {
 /// Opcodes that start with 66 or f3, and then 0f.
 fn vector(s: &mut Bytes, prefix: u8) -> Option<Code> {
     let op = s.next()?;
+    let map = if let 0x38 | 0x3a = op { s.next()? } else { 0 };
     let (f, rm) = s.modrm(64, 16)?;
     let x = |r: u8| r + XMM0;
     let v = match (prefix, op, s.w, rm) {
@@ -278,6 +292,10 @@ fn vector(s: &mut Bytes, prefix: u8) -> Option<Code> {
         (0x66, 0x6c, false, Opnd::Reg((r, _))) => Vector::Punpcklqdq(x(f), x(r)),
         (0x66, 0x74, false, Opnd::Reg((r, _))) => Vector::Pcmpeqb(x(f), x(r)),
         (0x66, 0xd7, false, Opnd::Reg((r, _))) => Vector::Pmovmskb(f, x(r)),
+        (0x66, 0xfe, false, Opnd::Reg((r, _))) => Vector::Four(Four::Add, x(f), x(r)),
+        (0x66, 0x38, false, Opnd::Reg((r, _))) if map == 0 => Vector::Four(Four::Bytes, x(f), x(r)),
+        (0x66, 0x70, false, Opnd::Reg((r, _))) => Vector::Shuffle(x(f), x(r), s.next()?),
+        (0x66, 0x3a, false, Opnd::Reg((r, _))) if map == 0x0f => Vector::Along(x(f), x(r), s.next().filter(|n| (1..16).contains(n))?),
         _ => return None,
     };
     Some(Code::Plain(Kind::Vector(v)))

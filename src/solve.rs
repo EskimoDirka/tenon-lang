@@ -4,7 +4,7 @@
 use crate::algebra::{one_form, Ring};
 use crate::contract::Formula;
 use crate::long::*;
-use crate::symex::Fact;
+use crate::symex::{element_at, Fact};
 use crate::term::*;
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
@@ -203,6 +203,8 @@ pub struct Solver {
     pub rests: usize,
     /// Elements of sequences are any numbers for now: no step is worked out.
     closed: bool,
+    /// `back_to_known` also takes a single step.
+    one: bool,
 }
 
 fn find(name: &str, var: &str) -> Result<String, String> {
@@ -245,7 +247,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, one: false, rests: RESTS })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -276,7 +278,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, rests: RESTS }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, one: false, rests: RESTS }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -485,6 +487,21 @@ impl Solver {
     /// Do the facts imply the goal? Facts with `forall` are used only at the
     /// indexes in play, which can miss a proof but never invent one.
     pub fn prove(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
+        if !l0 && self.prove_worked_out(facts, goal) {
+            return Verdict::Proved;
+        }
+        // What stays as it was has nothing to do with the steps of a sequence, and those can use up the budget.
+        if !l0 && !goal.vars.is_empty() && self.left.is_none() && !is_about_steps(goal.m) {
+            let few: Vec<Fact> = facts.iter().filter(|f| !is_about_steps(f.f.m)).cloned().collect();
+            if few.len() < facts.len() {
+                self.steps = SHORT;
+                let v = self.prove(&few, l0, goal, cands, &[]);
+                self.steps = self.most;
+                if v == Verdict::Proved {
+                    return v;
+                }
+            }
+        }
         // By what was written first: after a copy, going by what was read asks about twice as many bytes.
         let written = self.prove_written(facts, l0, goal, cands, show);
         // If one of those bytes fails, the bytes read cannot help. The values of `bsf` still could.
@@ -504,6 +521,25 @@ impl Solver {
             return Verdict::Proved;
         }
         all
+    }
+
+    /// A long claim about numbers that were loaded: two ways to work out the same, with what was loaded put in.
+    fn prove_worked_out(&mut self, facts: &[Fact], goal: &Formula) -> bool {
+        if !goal.vars.is_empty() || self.left.is_some() {
+            return false;
+        }
+        let loaded = facts.iter().filter(|f| f.f.vars.is_empty()).filter_map(|f| match node(f.f.m) {
+            N::Eq(v, is) if matches!(node(v), N::Var(..)) && !any_node(is, |n| matches!(n, N::Var(8 | 16 | 32, _))) => Some((v, is)),
+            _ => None,
+        });
+        let claim = subst(goal.m, &mut loaded.collect());
+        if nodes(claim).len() <= SWEEP {
+            return false;
+        }
+        // Most claims that need more than their own numbers are false for one of a few inputs.
+        let leaves: Vec<T> = inner_first(claim, is_leaf).into_iter().filter(|t| is_leaf(*t)).collect();
+        let always = made_up(&leaves).iter_mut().all(|i| as_bool(subst(claim, i)) == Some(true));
+        always && as_bool(self.swept(claim)) == Some(true)
     }
 
     /// A claim about every place, in cases: it is one of a few places near which the facts read, or none of them.
@@ -683,6 +719,61 @@ impl Solver {
         Some(if each { Verdict::Proved } else { Verdict::Unknown("a byte that was written".into()) })
     }
 
+    /// `prove_written` for elements of several bytes: after many of them were written, each of those, and all others.
+    pub fn prove_elements(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
+        const LEAST: usize = 8;
+        const MOST: usize = 64;
+        if goal.vars.len() != 1 {
+            return false;
+        }
+        let t = var(64);
+        let g = goal.at(&[t]);
+        let (mut at, mut clash, mut below): (Vec<T>, T, HashMap<T, T>) = (vec![], bool(false), HashMap::new());
+        for r in inner_first(g.m, |_| false) {
+            let N::Sel(mut m, i) = node(r) else { continue };
+            let Some(k) = (1..=3).find(|k| element_at(i, *k) == t) else { continue };
+            while let N::Store(before, j, _) = node(m) {
+                let e = element_at(j, k);
+                if !at.contains(&e) {
+                    at.push(e);
+                }
+                clash = disj(clash, eq(i, j));
+                m = before;
+            }
+            below.insert(r, sel(m, i));
+        }
+        if !(LEAST..=MOST).contains(&at.len()) {
+            return false;
+        }
+        let steps = is_about_steps(goal.m);
+        let mut facts: Vec<Fact> = facts.iter().filter(|f| steps || !is_about_steps(f.f.m)).cloned().collect();
+        // Where no byte that the claim reads was written, it is about the memory before. What was loaded says nothing there.
+        let before = |f: &&Fact| !f.vector && !any_node(f.f.m, |n| matches!(n, N::Store(..)));
+        let few: Vec<Fact> = facts.iter().filter(before).cloned().collect();
+        let rest = Formula { vars: vec![t], m: disj(clash, subst(g.m, &mut below)), idx: g.idx.clone() };
+        // All others are in one of these elements, or the claim is not about them.
+        let numbers: Vec<Fact> = facts.iter().filter(|f| !reads_memory(f.f.m)).cloned().collect();
+        let other = at.iter().map(|e| eq(t, *e)).chain(either(g.m).into_iter().filter(|m| !reads_memory(*m))).fold(not(clash), disj);
+        let inside = Formula { vars: vec![t], m: other, idx: g.idx };
+        // What was written first can be what the next were worked out from.
+        self.within(SHORT, &few, &rest, &[], Use::Here)
+            && self.within(SHORT, &numbers, &inside, &[], Use::Here)
+            && at.iter().rev().all(|e| {
+                let one = goal.at(&[*e]);
+                let ok = steps && self.one_step(&facts, &one, cands) || self.prove_one(&facts, false, &one, cands, &[]) == Verdict::Proved;
+                facts.push(Fact::new(one));
+                ok
+            })
+    }
+
+    /// `prove_back`, also for an element right after those that the facts speak of.
+    fn one_step(&mut self, facts: &[Fact], goal: &Formula, cands: &[T]) -> bool {
+        self.one = true;
+        let v = self.prove_back(facts, goal, cands);
+        self.one = false;
+        v == Verdict::Proved
+    }
+
     /// `prove`, but a goal about numbers alone is first tried without the facts
     /// about memory, which can use up the budget. Fewer facts never prove more.
     pub fn prove_numbers(&mut self, facts: &[Fact], l0: bool, goal: &Formula, cands: &[T], show: &[T]) -> Verdict {
@@ -712,6 +803,9 @@ impl Solver {
             if each {
                 return Verdict::Proved;
             }
+        }
+        if !l0 && self.left.is_none() && self.prove_elements(facts, goal, cands) {
+            return Verdict::Proved;
         }
         let apart = !l0 && !reads_memory(goal.m) && facts.iter().any(|f| f.mem);
         if apart && self.prove(facts, true, goal, cands, &[]) == Verdict::Proved {
@@ -1129,7 +1223,10 @@ impl Solver {
         // The claim is about some sequences, so the steps of others would only make the question larger.
         let wanted = (pick == Use::Few).then(|| sequences(g.m));
         if pick == Use::Back {
-            return self.back_to_known(&asserts, 8, 3);
+            let given = self.pinned(&asserts);
+            let four: HashSet<T> = facts.iter().filter(|f| f.vector).flat_map(|f| kids(node(f.f.m))).filter(|v| matches!(node(*v), N::Var(..))).collect();
+            let given = self.by_names(given, &four);
+            return self.back_to_known(&given, 64, 3, false);
         }
         // Most proofs need one step of a sequence, but eight steps for each byte are common too.
         if self.closed {
@@ -1156,14 +1253,13 @@ impl Solver {
     /// other facts speak of, if some of them are more than one step apart. Where the facts say which case of a step
     /// applies, only that case is there, so the solver can put in the element what it is.
     /// A comparison that they do not settle, such as whether a place is 0, makes two questions, up to `splits` deep.
-    fn back_to_known(&mut self, facts: &[T], most: usize, splits: usize) -> Verdict {
+    fn back_to_known(&mut self, given: &[T], most: usize, splits: usize, began: bool) -> Verdict {
         let none = Verdict::Unknown("not a matter of a few steps".into());
-        let given = self.pinned(facts);
         let Some((goal, rest)) = given.split_last() else { return none };
         let rests = any_node(*goal, |n| matches!(n, N::Mod(..)));
         // `algebra` compares sums as they are written, and has its own way with their lowest bits.
         let tidy: Tidy = if rests { one_form } else { narrow };
-        let mut memo = written_out(&given, tidy);
+        let mut memo = written_out(given, tidy);
         let values: Vec<T> = memo.values().copied().collect();
         let held: HashSet<T> = elements(&values, &mut HashSet::new()).into_iter().collect();
         let known = elements(rest, &mut HashSet::new());
@@ -1174,14 +1270,18 @@ impl Solver {
         let facts: Vec<T> = given.iter().map(|t| tidy(*t, &mut memo)).filter(|t| as_bool(*t) != Some(true)).collect();
         let Some((goal, rest)) = facts.split_last() else { return none };
         let numbers: Vec<T> = rest.iter().filter(|t| !reads_memory(**t)).copied().collect();
-        if !rests && !leads_back(*goal, &known, most) {
-            // What was shown before about the same pass of a loop speaks of its last elements, too. Those that stand for a
-            // variable are the ones that it began with.
-            known.retain(|t| held.contains(t));
-            if !leads_back(*goal, &known, most) {
+        // What was shown before about the same pass of a loop speaks of its last elements, too. Those that stand for a
+        // variable are the ones that it began with.
+        let first: HashSet<T> = known.intersection(&held).copied().collect();
+        let from_first = !rests && first.len() < known.len() && leads_back(*goal, &first, most, self.one);
+        let only_first = !rests && (began || !leads_back(*goal, &known, most, self.one));
+        if only_first {
+            if !from_first {
                 return none;
             }
+            known = first;
         }
+        let again = from_first && !only_first;
         let mut seen = known.clone();
         let now = elements(&[*goal], &mut seen);
         // A long number is known part by part, in one line.
@@ -1202,7 +1302,7 @@ impl Solver {
             // In a remainder, a number that depends on a case can stay as it is, if both sides have it.
             let clear = rests && steps.iter().all(|s| matches!(node(*s), N::Eq(..)));
             if let (Some(c), true) = (comparisons(&steps).first(), splits > 0 && !clear) {
-                return self.each_case(&given, *c, most, splits);
+                return self.each_case(given, *c, most, splits, began);
             }
             for (e, says) in now.iter().zip(&steps) {
                 // Its place may depend on a case, too.
@@ -1261,11 +1361,15 @@ impl Solver {
             let v = self.same_rests(facts, goal);
             let case = if v == Verdict::Proved || splits == 0 { None } else { one_sided(goal) };
             return match case {
-                Some(c) => self.each_case(&given, c, most, splits),
+                Some(c) => self.each_case(given, c, most, splits, began),
                 None => v,
             };
         }
         if nodes(goal).len() > SWEEP && as_bool(self.swept(goal)) == Some(true) {
+            return Verdict::Proved;
+        }
+        // Of an element that was shown before, often only a part is known.
+        if again && nodes(goal).len() > SWEEP && self.back_to_known(given, most, splits, true) == Verdict::Proved {
             return Verdict::Proved;
         }
         self.sat(&facts, &[])
@@ -1274,38 +1378,48 @@ impl Solver {
     /// each middle result is then a short question, where the whole would be too much. Which terms may be equal is a guess:
     /// those that are so for a few inputs. The solver has to prove each.
     fn swept(&mut self, claim: T) -> T {
-        const INPUTS: u64 = 8;
-        let leaf = |t: T| matches!(node(t), N::Var(..) | N::Sel(..) | N::Seq(..) | N::Elem(..));
-        let order = inner_first(claim, leaf);
-        let leaves: Vec<T> = order.iter().copied().filter(|t| leaf(*t)).collect();
-        let mut inputs: Vec<HashMap<T, T>> = (1..=INPUTS).map(|s| {
-            let values = leaves.iter().enumerate().map(|(i, t)| (*t, bv(width(*t), scattered(i as u64 * INPUTS + s) & mask(width(*t)))));
-            values.collect()
-        }).collect();
+        // Where one middle result has no partner, those after it often do not match either, and each is a hard question.
+        const MISSES: u64 = 4;
+        let mut misses = 0;
+        let order = inner_first(claim, is_leaf);
+        let leaves: Vec<T> = order.iter().copied().filter(|t| is_leaf(*t)).collect();
+        let mut inputs = made_up(&leaves);
         let mut is: HashMap<T, T> = leaves.iter().map(|t| (*t, *t)).collect();
-        let mut first: HashMap<(u8, Vec<u64>), T> = HashMap::new();
+        let mut first: HashMap<Vec<u64>, T> = HashMap::new();
         for t in order {
             let now = subst(t, &mut is);
             if !is_bits(now) || as_const(now).is_some() {
                 continue;
             }
             let Some(values) = inputs.iter_mut().map(|i| as_const(subst(t, i))).collect::<Option<Vec<u64>>>() else { continue };
-            let like = *first.entry((width(now), values)).or_insert(now);
+            // A contract works with 64 bits where the code may have only the 32 that count.
+            let like = match (*first.entry(values).or_insert(now), width(now)) {
+                (like, w) if width(like) < w => zx(w, like),
+                (like, w) => ext(w - 1, 0, like),
+            };
             if like != now {
-                let (a, b) = loosened(now, like);
-                if self.holds(&[], eq(a, b)) || self.holds(&[], eq(now, like)) {
+                // `b & c` can be in both as a whole, and then its parts are needed: `b ^ ((a ^ b) & (b ^ c))`.
+                let mut tries = [Some(false), Some(true), None].into_iter().take(if misses < MISSES { 3 } else { 2 });
+                let steps = if misses < MISSES { SHORT } else { QUICK };
+                if tries.any(|open| {
+                    let (a, b) = open.map_or((now, like), |o| loosened(now, like, o));
+                    self.holds_in(steps, &[], eq(a, b))
+                }) {
                     is.insert(t, like);
+                } else {
+                    misses += 1;
                 }
             }
         }
         subst(claim, &mut is)
     }
     /// `back_to_known` where `c` holds, and where it does not.
-    fn each_case(&mut self, given: &[T], c: T, most: usize, splits: usize) -> Verdict {
+    fn each_case(&mut self, given: &[T], c: T, most: usize, splits: usize, began: bool) -> Verdict {
         for c in [c, not(c)] {
             let mut facts = given.to_vec();
             facts.insert(facts.len() - 1, c);
-            let v = self.back_to_known(&facts, most, splits - 1);
+            let facts = self.pinned(&facts);
+            let v = self.back_to_known(&facts, most, splits - 1, began);
             if v != Verdict::Proved {
                 return v;
             }
@@ -1330,8 +1444,11 @@ impl Solver {
     }
     /// One question with a short budget.
     fn holds(&mut self, facts: &[T], claim: T) -> bool {
+        self.holds_in(SHORT, facts, claim)
+    }
+    fn holds_in(&mut self, steps: u64, facts: &[T], claim: T) -> bool {
         let ask: Vec<T> = facts.iter().copied().chain([not(claim)]).collect();
-        self.steps = SHORT;
+        self.steps = steps;
         let v = self.sat(&ask, &[]);
         self.steps = self.most;
         v == Verdict::Proved
@@ -1437,6 +1554,48 @@ impl Solver {
         };
         self.steps = self.most;
         v == Verdict::Proved
+    }
+    /// The facts with the name of a number that was loaded with others, one of `four`, in place of what it was loaded from. A line such as `work[64] == low(r[i])`
+    /// then gives the number a value, as `rax == low(r[i])` does for a register. What follows is only what was known.
+    fn by_names(&mut self, facts: Vec<T>, four: &HashSet<T>) -> Vec<T> {
+        let loaded = |f: &T| match node(*f) {
+            N::Eq(v, from) if matches!(node(v), N::Var(32, _)) && matches!(node(from), N::Cat(..)) && reads_memory(from) => Some((from, v)),
+            _ => None,
+        };
+        let mut names: HashMap<T, T> = HashMap::new();
+        for (from, v) in facts.iter().filter_map(loaded).filter(|(_, v)| four.contains(v)) {
+            names.entry(from).or_insert(v);
+        }
+        if names.is_empty() {
+            return facts;
+        }
+        let Some((goal, known)) = facts.split_last() else { return facts };
+        // `work[i] == old work[i]` for the places that were read, without the condition that they are in the range.
+        let numbers: Vec<T> = known.iter().filter(|t| !reads_memory(**t)).copied().collect();
+        let about: Vec<T> = known.iter().filter(|t| matches!(node(**t), N::Disj(..)) && any_node(**t, |n| matches!(n, N::Cat(..))) && reads_memory(**t)).copied().collect();
+        let mut settled = self.cases(&numbers, &about, false);
+        let mut valued = HashSet::new();
+        let mut out: Vec<T> = vec![];
+        let first = |f: &T| loaded(f).is_some_and(|(from, v)| names.get(&from) == Some(&v));
+        let mut by_name = names.clone();
+        for f in known.iter().filter(|f| !first(f)) {
+            let now = if matches!(node(*f), N::Disj(..)) { subst(*f, &mut settled) } else { *f };
+            let now = subst(now, &mut by_name);
+            if let N::Eq(a, b) = node(now) {
+                for (v, is) in [(a, b), (b, a)] {
+                    if let N::Zx(64, v) = node(v) {
+                        if matches!(node(v), N::Var(32, _)) && !variables(is, |n| matches!(n, N::Var(..))).contains(&v) && valued.insert(v) {
+                            out.push(eq(v, ext(31, 0, is)));
+                            break;
+                        }
+                    }
+                }
+            }
+            out.push(now);
+        }
+        // Without a better value it is what was loaded.
+        let others = known.iter().filter(|f| first(f) && loaded(f).is_some_and(|(_, v)| !valued.contains(&v)));
+        others.copied().chain(out).chain([subst(*goal, &mut by_name)]).collect()
     }
     /// The same facts, with the numbers in places of elements that can have one value only written as that value: after the
     /// last pass of a loop, `k < 10` and `k + 1 >= 10` make `k` 9.
@@ -2116,20 +2275,21 @@ fn comparisons(terms: &[T]) -> Vec<T> {
     out
 }
 /// Are there elements in the goal that lead back to known ones in more than one step? A look at the terms alone.
-fn leads_back(goal: T, known: &HashSet<T>, most: usize) -> bool {
+fn leads_back(goal: T, known: &HashSet<T>, most: usize, one: bool) -> bool {
     const MOST: usize = 400;
     let mut seen = known.clone();
     let mut now = elements(&[goal], &mut seen);
     let mut count = 0;
     for step in 0..most {
         let steps: Vec<T> = now.iter().map(|t| unfold(*t)).collect();
-        if step > 0 && elements(&steps, &mut HashSet::new()).iter().any(|e| known.contains(e)) {
+        if (step > 0 || one) && elements(&steps, &mut HashSet::new()).iter().any(|e| known.contains(e)) {
             return true;
         }
         now = elements(&steps, &mut seen);
         count += now.len();
+        // All the way back to where the sequence begins: a few steps are no trouble for the solver.
         if now.is_empty() || count > MOST {
-            return false;
+            return count <= MOST && step >= 8;
         }
     }
     false
@@ -2230,6 +2390,9 @@ pub fn piece_by_piece(m: T) -> Vec<T> {
     if out.len() > MOST || out.len() == 1 && out[0] == m { vec![] } else { out }
 }
 /// Is it a number of up to 64 bits?
+fn is_about_steps(t: T) -> bool {
+    any_node(t, |n| matches!(n, N::Seq(..)))
+}
 fn is_bits(t: T) -> bool {
     !matches!(node(t), N::Bool(_) | N::Eq(..) | N::Ult(..) | N::Not(_) | N::Conj(..) | N::Disj(..) | N::MulOk(..) | N::SmulOk(..) | N::ArrVar(_) | N::Store(..) | N::Splice(..) | N::Moved(..) | N::Fill(_)) && !is_long(t)
 }
@@ -2289,6 +2452,16 @@ fn value_at(k: u32, n: u64) -> T {
     let mut own: HashMap<T, T> = own.collect();
     subst(step, &mut own)
 }
+/// For `swept`: a number that is not worked out from others.
+fn is_leaf(t: T) -> bool {
+    matches!(node(t), N::Var(..) | N::Sel(..) | N::Seq(..) | N::Elem(..))
+}
+/// Eight inputs for these, the same each time.
+fn made_up(leaves: &[T]) -> Vec<HashMap<T, T>> {
+    const INPUTS: u64 = 8;
+    let value = |i: usize, t: T, s: u64| bv(width(t), scattered(i as u64 * INPUTS + s) & mask(width(t)));
+    (1..=INPUTS).map(|s| leaves.iter().enumerate().map(|(i, t)| (*t, value(i, *t, s))).collect()).collect()
+}
 /// A number that looks like chance, the same for the same `n`.
 fn scattered(n: u64) -> u64 {
     let x = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -2311,14 +2484,15 @@ fn inner_first(t: T, leaf: impl Fn(T) -> bool) -> Vec<T> {
     out
 }
 /// The two with a new variable for each largest part that both have. If these are equal, so are the two.
-fn loosened(a: T, b: T) -> (T, T) {
+fn loosened(a: T, b: T, open: bool) -> (T, T) {
     let both: HashSet<T> = nodes(a).intersection(&nodes(b)).copied().collect();
     let (mut todo, mut seen, mut new) = (vec![a, b], HashSet::new(), HashMap::new());
     while let Some(t) = todo.pop() {
         if seen.insert(t) {
             let n = node(t);
             // That the upper bits are 0 can matter.
-            if both.contains(&t) && is_bits(t) && !matches!(n, N::Zx(..) | N::Cat(..) | N::Bv(..)) {
+            let bitwise = matches!(n, N::And(..) | N::Or(..) | N::Xor(..));
+            if both.contains(&t) && is_bits(t) && !matches!(n, N::Zx(..) | N::Cat(..) | N::Bv(..)) && !(open && bitwise) {
                 new.insert(t, var(width(t)));
             } else {
                 todo.extend(kids(n));
@@ -2544,4 +2718,26 @@ pub fn smt(asserts: &[T], show: &[T], steps: u64) -> (String, Vec<String>) {
         s += &format!("(assert {n})\n");
     }
     (s + "(check-sat)\n", shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::elem_off;
+    use crate::term::{arr_var, load};
+
+    /// `j != 7 => work[2] == x` gives the loaded number the value `x` only where `j` is known.
+    #[test]
+    fn a_name_gets_its_value_only_under_its_condition() {
+        let (work, j, x, v) = (arr_var(), var(64), var(64), var(32));
+        let read = load(work, elem_off(b64(2), 4), 4);
+        let is = eq(zx(64, read), and(x, b64(0xffffffff)));
+        let given = disj(eq(j, b64(7)), is);
+        let value = eq(v, ext(31, 0, and(x, b64(0xffffffff))));
+        for (known, found) in [(ult(j, b64(7)), true), (ult(b64(7), j), true), (ult(j, b64(9)), false), (eq(j, b64(7)), false)] {
+            let facts = vec![eq(v, read), known, given, eq(x, b64(1))];
+            let out = Solver::new().unwrap().by_names(facts, &HashSet::from([v]));
+            assert_eq!(out.contains(&value), found, "{out:?}");
+        }
+    }
 }

@@ -76,7 +76,7 @@ Header lines come in this order. `in`, `out`, `cpu`, `def`, `live`, `need`, `seq
 | `out REG = name: TYPE` | `name` is the value of REG at `ret`. |
 | `clobber REGS, flags` | Exactly the registers whose final value may differ from entry and which are not `out`. Comma-separated, 64-bit names even if only `eax` or `al` is written: `clobber rax, rcx, flags`. An input register you leave unchanged is not listed. `clobber none` if empty. Order: rax, rcx, rdx, rbx, rbp, rsi, rdi, r8 to r15, flags. |
 | `stack N` | Exactly the most bytes used below the entry `rsp`: 8 for each value pushed, and for each call 8 plus the callee's `stack`. |
-| `cpu avx2` | Only a CPU with AVX2 can run this block (section 16). |
+| `cpu avx2` | Only a CPU with AVX2 can run this block (section 16). `cpu sha`: only one with the SHA instructions (section 17). |
 | `def name = EXPR` | Shorthand usable in contract lines. Memory inside a `def` means memory on entry. It may use `in` names and earlier `def` names. |
 | `def name(a, b) = EXPR` | The same with parameters: `name(x, y)` means EXPR with `x` and `y` in place of `a` and `b`, in brackets. Section 6. |
 | `live NAME[i]: EXPR` | Element `i` of this region may be touched only while the line is true (section 15). |
@@ -127,7 +127,7 @@ Callers guarantee that a region is mapped, does not wrap around the address spac
 
 ## 4. Instructions
 
-These 44, the six of section 14 and the seven of section 16 are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
+These 44, the six of section 14, the seven of section 16 and the seven of section 17 (SHA-256, `tenon help sha`) are all there are; anything else is `E-INSTR`. Destination first. At most one memory operand. `r` register, `m` memory, `i` constant. Two-operand forms use equal widths, except where noted.
 
 | Instruction | Forms | Flags afterwards |
 |---|---|---|
@@ -363,7 +363,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-CLOBBER` `E-STACK` `E-OUT` | header does not match what the body does, a `ptr` result leads to no element, or `push` and `pop` do not pair up | save the register, check the size first, or propose a header change |
 | `E-FLOW` | jump breaks section 5 | use `loop` for backward jumps |
 | `E-INV` | `inv` false on entry or after a pass | the report says which |
-| `E-CPU` `E-UPPER` | section 16: the header lacks `cpu avx2`, or has it without need; `vzeroupper` is missing | add the line, or leave it out; put `vzeroupper` before the `ret`, `call` or xmm instruction |
+| `E-CPU` `E-UPPER` | sections 16 and 17: the header lacks `cpu avx2` or `cpu sha`, or has it without need; `vzeroupper` is missing | add the line, or leave it out; put `vzeroupper` before the `ret`, `call` or xmm instruction |
 | `E-SECRET` | a jump, address or call argument depends on a `secret` | compute both results and choose with `cmov` |
 | `E-DEC` | measure does not shrink | fix the step or the measure |
 | `E-CALL` | callee requirement not met, no such block, or recursion | check sizes before the call |
@@ -542,7 +542,7 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, blocks that run forever, threads, recursion, vector instructions beyond sections 14 and 16, any side-channel claim beyond `secret`, any CPU other than x86-64.
+Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, blocks that run forever, threads, recursion, vector instructions beyond sections 14, 16 and 17, any side-channel claim beyond `secret`, any CPU other than x86-64.
 
 ## 14. Vectors
 
@@ -787,3 +787,26 @@ loop @scan
 ```
 
 **Rejected, `E-UPPER`.** `find_byte_32` without `vzeroupper`.
+
+## 17. SHA-256 by the CPU
+
+Many CPUs can do two rounds of SHA-256 (FIPS 180-4) in one instruction. A block that uses anything below, or calls a block that does, says `cpu sha` in its header, right after `stack`, and no other block does; else `E-CPU`. Nothing checks this at run time: the caller must know the CPU. The report lists `cpu-has-sha` under `assumed`. A block has one `cpu` line, so it cannot use these beside those of section 16.
+
+They work on the xmm registers of section 14, whose rules hold here too, as four 32-bit numbers each. Number 0 is the one at the lowest address. `+` is mod 2^32, and `small0`, `small1`, `K` and `W` are those of the standard.
+
+| Instruction | Forms | Does |
+|---|---|---|
+| `paddd` | xmm, xmm | adds the four numbers, each on its own |
+| `pshufd` | xmm, xmm, 0 to 255 | number `i` of the first becomes number `n >> 2 * i & 3` of the second; `0xe4` copies, `0x0e` moves the upper two down, `0x1b` reverses |
+| `pshufb` | xmm, xmm | byte `i` becomes byte `c[i] & 15` of the same register, or 0 if `c[i] >= 128`; `c` is the second |
+| `palignr` | xmm, xmm, 1 to 15 | the 32 bytes that begin with the second and end with the first; byte `i` becomes byte `i + n` of them |
+| `sha256rnds2` | xmm, xmm, xmm0 | two rounds. The state is two registers, from number 0 up: `f, e, b, a` and `h, g, d, c`. The first holds `h, g, d, c` and becomes the new `f, e, b, a`; the second holds the old `f, e, b, a`, which are the new `h, g, d, c`. Numbers 0 and 1 of `xmm0` are `K[t] + W[t]` and the next one |
+| `sha256msg1` | xmm, xmm | the first holds `W[t..t + 4]`, the second begins with `W[t + 4]`: number `i` becomes `W[t + i] + small0(W[t + i + 1])` |
+| `sha256msg2` | xmm, xmm | the second ends with `W[t - 2], W[t - 1]`; number `i` of the first, plus `small1(W[t + i - 2])`, becomes `W[t + i]` |
+
+None of them changes the flags.
+
+- **Four rounds**, with `f, e, b, a` in `xmm1`, `h, g, d, c` in `xmm2`, and the four sums `K + W` in `xmm0`: `sha256rnds2 xmm2, xmm1, xmm0` · `pshufd xmm0, xmm0, 0x0e` · `sha256rnds2 xmm1, xmm2, xmm0`. Afterwards the registers have their roles again.
+- **Four more words**, with `W[t - 16]` and on in `xmm3`, then `xmm4`, `xmm5` and `xmm6`: `sha256msg1 xmm3, xmm4` · `pshufd xmm7, xmm6, 0xe4` · `palignr xmm7, xmm5, 4` · `paddd xmm3, xmm7` · `sha256msg2 xmm3, xmm6`. Then `xmm3` holds `W[t..t + 4]`.
+- **The words of a message** are big-endian: load 16 bytes and `pshufb` them by the bytes 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, which two `mov`, two `movq` and `punpcklqdq` put into a register.
+- A loop forgets the registers that it writes, so at its head the state lies in memory, and `inv` says what it is there.

@@ -167,6 +167,9 @@ pub fn vector(v: &Vector) -> Vec<u8> {
         return v;
     }
     let reg = |r: u8| Opnd::Reg((r, 128));
+    if let Some(v) = four(v) {
+        return v;
+    }
     let (prefix, w, opcode, field, rm) = match *v {
         Vector::Load(d, m) => (0xf3, 32, 0x6f, x(d), Opnd::Mem(m)),
         Vector::Store(m, s) => (0xf3, 32, 0x7f, x(s), Opnd::Mem(m)),
@@ -174,11 +177,29 @@ pub fn vector(v: &Vector) -> Vec<u8> {
         Vector::Punpcklqdq(d, s) => (0x66, 32, 0x6c, x(d), reg(x(s))),
         Vector::Pcmpeqb(d, s) => (0x66, 32, 0x74, x(d), reg(x(s))),
         Vector::Pmovmskb(d, s) => (0x66, 32, 0xd7, d, reg(x(s))),
-        _ => unreachable!("`wide` has its encoding"),
+        _ => unreachable!("`wide` and `four` have their encodings"),
     };
     let mut out = vec![prefix];
     out.extend(emit(w, &[0x0f, opcode], field, &rm, false, &[]));
     out
+}
+
+/// What `cpu sha` allows. The SHA instructions have no prefix, the others 66.
+fn four(v: &Vector) -> Option<Vec<u8>> {
+    let x = |r: u8| r - crate::model::XMM0;
+    let (prefix, opcode, d, s, imm): (&[u8], &[u8], u8, u8, Option<u8>) = match *v {
+        Vector::Four(Four::Add, d, s) => (&[0x66], &[0x0f, 0xfe], d, s, None),
+        Vector::Four(Four::Bytes, d, s) => (&[0x66], &[0x0f, 0x38, 0x00], d, s, None),
+        Vector::Four(Four::Rounds, d, s) => (&[], &[0x0f, 0x38, 0xcb], d, s, None),
+        Vector::Four(Four::Msg1, d, s) => (&[], &[0x0f, 0x38, 0xcc], d, s, None),
+        Vector::Four(Four::Msg2, d, s) => (&[], &[0x0f, 0x38, 0xcd], d, s, None),
+        Vector::Shuffle(d, s, n) => (&[0x66], &[0x0f, 0x70], d, s, Some(n)),
+        Vector::Along(d, s, n) => (&[0x66], &[0x0f, 0x3a, 0x0f], d, s, Some(n)),
+        _ => return None,
+    };
+    let mut out = prefix.to_vec();
+    out.extend(emit(32, opcode, x(d), &Opnd::Reg((x(s), 128)), false, imm.as_slice()));
+    Some(out)
 }
 
 /// The AVX2 forms, always with the three-byte VEX prefix: c4, then the high bits of the three

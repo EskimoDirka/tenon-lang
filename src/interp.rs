@@ -229,7 +229,7 @@ pub fn generated(b: &Block, seed: u64, want: usize) -> Vec<Input> {
 /// beyond it. Try both a return and a second iteration after the first step.
 pub(crate) fn search_inputs(b: &Block) -> Vec<Input> {
     let mut out = vec![];
-    if b.avx2.is_none() || b.ins.len() != 3 {
+    if !b.avx2() || b.ins.len() != 3 {
         return out;
     }
     let rs = regions(b);
@@ -266,7 +266,7 @@ pub(crate) fn search_inputs(b: &Block) -> Vec<Input> {
 /// in a 128-byte step. A second step also exercises the loop invariant.
 pub(crate) fn comparison_inputs(b: &Block) -> Vec<Input> {
     let mut out = vec![];
-    if b.avx2.is_none() || b.ins.len() != 3 {
+    if !b.avx2() || b.ins.len() != 3 {
         return out;
     }
     let rs = regions(b);
@@ -769,6 +769,9 @@ impl Machine {
             Vector::Movq(d, s) => (d, fold(model::movq(b64(self.num((s, 64)))))),
             Vector::Punpcklqdq(d, s) => (d, fold(model::punpcklqdq(self.vec(d), self.vec(s)))),
             Vector::Pcmpeqb(d, s) => (d, fold(model::pcmpeqb(self.vec(d), self.vec(s)))),
+            Vector::Four(op, d, s) => (d, fold(model::four(op, self.vec(d), self.vec(s), if op == Four::Rounds { self.vec(model::XMM0) } else { [bv(8, 0); 16] }))),
+            Vector::Shuffle(d, s, n) => (d, fold(model::pshufd(self.vec(s), n))),
+            Vector::Along(d, s, n) => (d, fold(model::palignr(self.vec(d), self.vec(s), n))),
             Vector::Pmovmskb(d, s) => (d, V::Int(num(model::pmovmskb(self.vec(s))))),
             Vector::Vload(d, m) => {
                 let (r, o) = self.place(&m)?;
@@ -878,7 +881,7 @@ impl Machine {
 /// Try a longer mutable byte buffer with the other arguments of a failing run.
 /// Rebuild every region (several can share a length) and recheck the header.
 pub(crate) fn wide_store(b: &Block, failed: &Input, size: u64) -> Option<Input> {
-    b.avx2?;
+    b.avx2().then_some(())?;
     let rs = regions(b);
     let len = rs.iter().find_map(|r| match &r.len {
         Len::Name(n) if r.mutable && r.elem == 1 => Some(n),

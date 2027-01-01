@@ -1339,10 +1339,10 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     // The C ABI promises it. Only `rep` looks at it.
     let up = blocks.iter().any(|b| b.body.iter().any(|i| matches!(i.kind, Kind::Rep { .. }))).then_some("direction-flag-clear");
     let null = blocks.iter().any(|b| b.ins.iter().chain(&b.outs).any(|x| matches!(x.ty, Ty::Ptr(_)))).then_some("no-region-holds-address-0");
-    let avx2 = blocks.iter().any(|b| b.avx2.is_some()).then_some("cpu-has-avx2");
+    let cpus = [(Cpu::Avx2, "cpu-has-avx2"), (Cpu::Sha, "cpu-has-sha")].into_iter().filter(|(c, _)| blocks.iter().any(|b| b.cpu.is_some_and(|x| x.0 == *c))).map(|c| c.1);
     let served = sv.is_served().then_some("tenon-serve");
     kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(null).chain(avx2).chain(served).chain([headers]).map(s).collect())));
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(null).chain(cpus).chain(served).chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));
     }

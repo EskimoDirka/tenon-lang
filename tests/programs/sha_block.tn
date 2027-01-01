@@ -1,0 +1,195 @@
+block sha256_schedule_sha
+  in rdi = work: &mut [u32; 64]
+  clobber rcx, xmm3, xmm4, xmm5, xmm6, xmm7, flags
+  stack 0
+  cpu sha
+  def low(w) = w & 0xffffffff
+  def plus(v, w) = low(low(v) + low(w))
+  def turn(w, m) = low(low(w) * 0x100000001 >> m)
+  def small1(w) = turn(w, 17) ^ turn(w, 19) ^ (low(w) >> 10)
+  def small0(w) = turn(w, 7) ^ turn(w, 18) ^ (low(w) >> 3)
+  def expand(a, b, c, d) = plus(plus(plus(small1(a), b), small0(c)), d)
+  seq x[0] = work[0], x[k + 1] = if k < 15 then work[k + 1] else expand(x[k - 1], x[k - 6], x[k - 14], x[k - 15]), k < 63
+  give work[62] == x[62]
+  give work[63] == x[63]
+  give forall i in 0..64: work[i] == x[i]
+  secret work
+{
+  xor ecx, ecx
+loop @next
+  inv rcx <= 40
+  inv rcx & 7 == 0
+  inv forall i in 0..rcx + 16: work[i] == x[i]
+  inv forall i in rcx + 16..64: work[i] == old work[i]
+  dec 48 - rcx
+  movdqu xmm3, xmmword [rdi + rcx*4]
+  movdqu xmm4, xmmword [rdi + rcx*4 + 16]
+  movdqu xmm5, xmmword [rdi + rcx*4 + 32]
+  movdqu xmm6, xmmword [rdi + rcx*4 + 48]
+  sha256msg1 xmm3, xmm4
+  pshufd xmm7, xmm6, 0xe4
+  palignr xmm7, xmm5, 4
+  paddd xmm3, xmm7
+  sha256msg2 xmm3, xmm6
+  movdqu xmmword [rdi + rcx*4 + 64], xmm3
+  sha256msg1 xmm4, xmm5
+  pshufd xmm7, xmm3, 0xe4
+  palignr xmm7, xmm6, 4
+  paddd xmm4, xmm7
+  sha256msg2 xmm4, xmm3
+  movdqu xmmword [rdi + rcx*4 + 80], xmm4
+  add rcx, 8
+  cmp rcx, 48
+  jb @next
+  ret
+}
+
+block sha256_block_sha
+  in rdi = work: &mut [u32; 136]
+  clobber xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6
+  stack 0
+  cpu sha
+  def low(w) = w & 0xffffffff
+  def up(w) = w >> 32
+  def plus(v, w) = low(low(v) + low(w))
+  def turn(w, m) = low(low(w) * 0x100000001 >> m)
+  def big1(e) = turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)
+  def big0(a) = turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)
+  def choose(e, f, g) = g ^ (e & (f ^ g))
+  def most(a, b, c) = b ^ ((a ^ b) & (b ^ c))
+  def both(a, b, c, d, t1) = plus(plus(t1, most(a, b, c)), big0(a)) * 0x100000000 | plus(d, t1)
+  def first(e, f, g, h, kw) = plus(plus(plus(h, kw), choose(e, f, g)), big1(e))
+  def round(p, q, o, m, kw) = both(up(p), up(q), up(o), up(m), first(low(p), low(q), low(o), low(m), kw))
+  def sums(p, q) = plus(up(p), up(q)) * 0x100000000 | plus(low(p), low(q))
+  def join(a, e) = a * 0x100000000 | e
+  seq r[0] = join(work[67], work[71]), r[k + 1] = if k < 3 then join(work[66 - k], work[70 - k]) else round(r[k], r[k - 1], r[k - 2], r[k - 3], plus(work[k + 69], work[k - 3])), k < 67
+  give work[64] == plus(old work[64], up(r[67]))
+  give work[65] == plus(old work[65], up(r[66]))
+  give work[66] == plus(old work[66], up(r[65]))
+  give work[67] == plus(old work[67], up(r[64]))
+  give work[68] == plus(old work[68], low(r[67]))
+  give work[69] == plus(old work[69], low(r[66]))
+  give work[70] == plus(old work[70], low(r[65]))
+  give work[71] == plus(old work[71], low(r[64]))
+  give forall i in 0..64: work[i] == old work[i]
+  give forall i in 72..136: work[i] == old work[i]
+  secret work
+{
+  movdqu xmm3, xmmword [rdi + 256]
+  movdqu xmm4, xmmword [rdi + 272]
+  pshufd xmm0, xmm3, 0xb1
+  pshufd xmm1, xmm4, 0xb1
+  punpcklqdq xmm1, xmm0
+  pshufd xmm0, xmm3, 0x1b
+  pshufd xmm2, xmm4, 0x1b
+  punpcklqdq xmm2, xmm0
+  pshufd xmm5, xmm1, 0xe4
+  pshufd xmm6, xmm2, 0xe4
+  movdqu xmm0, xmmword [rdi]
+  movdqu xmm4, xmmword [rdi + 288]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 16]
+  movdqu xmm4, xmmword [rdi + 304]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 32]
+  movdqu xmm4, xmmword [rdi + 320]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 48]
+  movdqu xmm4, xmmword [rdi + 336]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 64]
+  movdqu xmm4, xmmword [rdi + 352]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 80]
+  movdqu xmm4, xmmword [rdi + 368]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 96]
+  movdqu xmm4, xmmword [rdi + 384]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 112]
+  movdqu xmm4, xmmword [rdi + 400]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 128]
+  movdqu xmm4, xmmword [rdi + 416]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 144]
+  movdqu xmm4, xmmword [rdi + 432]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 160]
+  movdqu xmm4, xmmword [rdi + 448]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 176]
+  movdqu xmm4, xmmword [rdi + 464]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 192]
+  movdqu xmm4, xmmword [rdi + 480]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 208]
+  movdqu xmm4, xmmword [rdi + 496]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 224]
+  movdqu xmm4, xmmword [rdi + 512]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm0, xmmword [rdi + 240]
+  movdqu xmm4, xmmword [rdi + 528]
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  paddd xmm1, xmm5
+  paddd xmm2, xmm6
+  pshufd xmm0, xmm1, 0xb1
+  pshufd xmm3, xmm2, 0xb1
+  pshufd xmm4, xmm2, 0x1b
+  punpcklqdq xmm0, xmm3
+  movdqu xmmword [rdi + 272], xmm0
+  pshufd xmm0, xmm1, 0x1b
+  punpcklqdq xmm0, xmm4
+  movdqu xmmword [rdi + 256], xmm0
+  ret
+}
