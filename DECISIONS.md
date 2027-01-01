@@ -1503,3 +1503,15 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Found with other solver seeds:** the question whether a leftover carry can be other than 0 used 99 % of its step limit, so a right block failed with one seed of five. Its limit is five times as high now. And a comparison of two steps that read memory is first tried without the facts about other memory: with them, two seeds of five found no answer for a draft of the block that opens a sealed message, and now all of nine do.
 - **Result** (tested, one machine with four cores): three chained calls in `tests/programs/called_sums.tn` are proven in 2 s, and twelve wrong versions are refused in 2 to 12 s, ten of them with a line that is false in a run. Draft blocks for the whole seal and open are proven, the longest in about 40 s.
 - **Tests:** `a_sequence_of_a_callee_counts_only_if_ours_is_the_same` (24 claims, 14 of which can be false and are not proven), `a_sum_goes_on_through_three_calls` with eight wrong versions, and planted bugs in `evidence/gaps/sabotage.py`.
+
+## D150. Seal and open in the library, all in one file
+
+- **Question:** real programs call ChaCha20-Poly1305 and not its parts. How is it split into blocks, and what does its contract say?
+- **Options:** (a) one large block each for seal and open: fewer calls, but every change is checked again as a whole; (b) small blocks in several files: a called block must be in the same file, so the cipher would stand in two files; (c) small blocks in `programs/chacha20.tn`.
+- **Choice:** (c). `poly1305_word`, `poly1305_add`, `poly1305` and `aead_tag` make the tag, `same_tag` compares two without a jump, and seal and open join these with `chacha20_xor`.
+- **The contract** states RFC 8439 itself: the rounds of the cipher, the sum by 2^130 - 5 over the extra data, the message and both lengths, each with its zeros at the end, and the limit on the length. Nothing in it speaks of the code.
+- **Open** gives 1 and the decrypted message only if the tag is right. Otherwise it gives 0 and the message stays as it was. Whether the tag was right is the only thing it reveals.
+- **Checked by another agent:** it got the task and the contracts, not the code. It found no wrong demand: 65 messages made by OpenSSL fit, and 122 with one bit changed do not. It approved each change of a header and the one `reveal`.
+- **Price:** the four longest headers repeat the rounds of the cipher, and the longest block takes 40 s to check (GAPS.md).
+- **Result** (proven with both solvers; speed measured on one Intel machine): figures in `evidence/chacha20poly1305/README.md`.
+- **Tests:** `tests/chacha20.rs` with the examples of the standard, random messages beside a plain C version, and wrong versions that are refused.

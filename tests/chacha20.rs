@@ -1,4 +1,5 @@
-//! `programs/chacha20.tn`, the cipher ChaCha20 of RFC 8439: called from C, and broken on purpose.
+//! `programs/chacha20.tn`, the cipher ChaCha20 of RFC 8439, the authenticator Poly1305, and both together: called from C,
+//! and broken on purpose.
 use std::path::Path;
 use std::process::Command;
 use tenon::check::{check_part, Opts, Scope};
@@ -9,7 +10,7 @@ const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/programs/chacha20.tn");
 /// `build` proves the file with both solvers. C then runs the examples of the standard, and random messages beside
 /// a plain version.
 #[test]
-fn c_calls_the_cipher() {
+fn c_calls_the_blocks() {
     let d = std::env::temp_dir().join(format!("tenon-chacha20-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let run = |c: &mut Command| {
@@ -18,11 +19,13 @@ fn c_calls_the_cipher() {
         o.stdout
     };
     run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build", FILE]).arg(d.join("chacha20")));
-    let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chacha20.c");
-    for extra in [&[][..], &["-DTENON_CHECK"]] {
-        let exe = d.join("main");
-        run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(&main).arg(d.join("chacha20.s")).args(extra));
-        assert_eq!(run(&mut Command::new(&exe)), b"all right\n");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for main in ["chacha20.c", "poly1305.c", "seal.c"] {
+        for extra in [&[][..], &["-DTENON_CHECK"]] {
+            let exe = d.join("main");
+            run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(&exe).arg(tests.join(main)).arg(d.join("chacha20.s")).args(extra));
+            assert_eq!(run(&mut Command::new(&exe)), b"all right\n", "{main}");
+        }
     }
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -30,9 +33,7 @@ fn c_calls_the_cipher() {
 /// Mistakes in the cipher, secrets that decide a jump or stay behind, and contracts that say too little.
 #[test]
 fn mistakes_in_the_cipher_are_refused() {
-    let src = std::fs::read_to_string(FILE).unwrap();
-    let mut passed = vec![];
-    for (name, from, to, code) in [
+    refused(&[
         // One rotation, one word, one round, the number of the block, the words added at the end.
         ("chacha20_block", "  rol r8d, 12\n", "  rol r8d, 13\n", "E-GIVE"),
         ("chacha20_block", "  add dword [rdi + 40], r15d\n", "  add dword [rdi + 40], r14d\n", "E-GIVE"),
@@ -49,7 +50,60 @@ fn mistakes_in_the_cipher_are_refused() {
         ("chacha20_xor", "  give forall i in 0..16: ks[i] == 0\n", "", "C-WEAK"),
         // A jump that depends on the key.
         ("chacha20_block", "  mov r8d, dword [rsi]\n", "  mov r8d, dword [rsi]\n  test r8d, r8d\n  je @rounds\n", "E-SECRET"),
-    ] {
+    ]);
+}
+
+/// Lost carries, wrong places and constants, and secrets that decide a jump or stay behind.
+#[test]
+fn mistakes_in_the_authenticator_are_refused() {
+    refused(&[
+        // Which bytes are read, and the 1 after the last one.
+        ("poly1305_word", "  test r11, 2\n", "  test r11, 1\n", "E-BOUNDS"),
+        ("poly1305_word", "  cmp r11, 8\n", "  cmp r11, 7\n", "E-BOUNDS"),
+        ("poly1305_word", "  mov rax, rbp\n", "  mov eax, 0\n", "E-GIVE"),
+        ("poly1305", "  mov ebp, 1\n", "  mov ebp, 0\n", "E-GIVE"),
+        ("poly1305_add", "  adc r10, 1\n", "  adc r10, 0\n", "E-INV"),
+        ("poly1305_add", "  sub r10, rcx\n", "", "E-INV"),
+        ("poly1305_add", "  lea rax, [rbx + 8]\n", "  lea rax, [rbx + 7]\n", "E-INV"),
+        // Carries, the fold at 2^130, the bits that the standard clears, and the end.
+        ("poly1305_add", "  adc rbx, r8\n", "  add rbx, r8\n", "E-INV"),
+        ("poly1305_add", "  and r10, 3\n", "  and r10, 7\n", "E-INV"),
+        ("poly1305", "  mov rax, 0xffffffc0ffffffc\n", "  mov rax, 0xffffffc0fffffff\n", "E-CALL"),
+        ("poly1305_add", "  add r11, 5\n", "  add r11, 4\n", "E-GIVE"),
+        // Wrong only for numbers next to 2^130, so no run shows it.
+        ("poly1305_add", "  cmovne r9, rbx\n", "", "E-UNKNOWN"),
+        ("poly1305", "  adc r9, qword [rcx + 24]\n", "  add r9, qword [rcx + 24]\n", "E-GIVE"),
+        // A key that stays behind, and a jump that depends on the sum.
+        ("poly1305", "  xor r8d, r8d\n  xor r9d, r9d\n  xor r10d, r10d\n  xor r11d, r11d\n", "  xor r9d, r9d\n  xor r10d, r10d\n  xor r11d, r11d\n", "E-SECRET"),
+        ("poly1305", "  push rax\n  push rax\n  pop rax\n  pop rax\n", "  push rax\n  pop rax\n", "E-SECRET"),
+        ("poly1305_add", "  test rax, rax\n", "  test rax, rax\n  je @out\n@out:\n  test rax, rax\n", "E-SECRET"),
+    ]);
+}
+
+/// Mistakes in how the parts are put together, which is where programs that seal go wrong.
+#[test]
+fn mistakes_in_seal_and_open_are_refused() {
+    refused(&[
+        // The lengths, the order of the two inputs, and a last piece that gets a 1 as in Poly1305 alone.
+        ("aead_tag", "  mov qword [rcx], rdx\n  mov qword [rcx + 8], r12\n", "  mov qword [rcx], r12\n  mov qword [rcx + 8], rdx\n", "E-GIVE"),
+        ("aead_tag", "  xor ebp, ebp\n  mov rsi, rdi\n", "  mov ebp, 1\n  mov rsi, rdi\n", "E-GIVE"),
+        ("aead_tag", "  mov edx, 16\n", "  mov edx, 8\n", "E-GIVE"),
+        // The message begins with block 1, the key of the tag is block 0, and the tag is over what was sealed.
+        ("chacha20_poly1305_seal", "  xor ecx, ecx\n  xor r8d, r8d\n  call chacha20_block\n", "  mov ecx, 1\n  xor r8d, r8d\n  call chacha20_block\n", "E-GIVE"),
+        ("chacha20_poly1305_seal", "  mov qword [rbx + r12 + 8], rax\n", "", "E-GIVE"),
+        ("chacha20_poly1305_seal", "  mov qword [r15 + 8], rax\n", "", "E-GIVE"),
+        // Half of a tag, a wrong tag that is called right, and a key that stays in the buffer.
+        ("same_tag", "  or rax, rdx\n", "", "E-GIVE"),
+        ("chacha20_poly1305_open", "  mov rax, r13\n", "  mov eax, 1\n", "E-GIVE"),
+        ("chacha20_poly1305_open", "  mov qword [r15 + 8], rax\n", "", "E-GIVE"),
+    ]);
+}
+
+/// Checks each block with one change, and wants this code.
+fn refused(mistakes: &[(&str, &str, &str, &str)]) {
+    let src = std::fs::read_to_string(FILE).unwrap();
+    let mut passed = vec![];
+    for (name, from, to, code) in mistakes.iter().copied() {
         let mut blocks: Vec<String> = src.trim_end().split("\n\n").map(|b| b.to_owned()).collect();
         let b = blocks.iter_mut().find(|b| b.starts_with(&format!("block {name}\n"))).unwrap();
         assert!(b.contains(from), "{name}: {from}");
