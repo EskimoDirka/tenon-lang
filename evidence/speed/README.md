@@ -913,6 +913,14 @@ What could be gained at most, from the times of "Now": with test runs for nothin
 
 **Tested** on 2027-01-01: four cores of an Intel Xeon, Z3 5.5.0, Z3 alone, no server, one run each on a quiet machine. "Before" is `672ed76`. The edits are those of `mistakes_in_seal_and_open_are_refused` in `tests/chacha20.rs` and some drawn by `refusals.py`.
 
+| Block | Edits | Before | D155 |
+|---|---|---|---|
+| `aead_tag` | 6 | 1.4, 1.4, 1.5, 1.6, 1.6, 1.7 | 1.1, 1.2, 1.3, 1.2, 1.2, 1.2 |
+| `chacha20_poly1305_seal` | 8 | 4.3, 4.9, 5.2, 5.4, 10.4, 20.6, 20.6, 21.1 | 3.4, 3.8, 4.6, 4.4, 5.8, 5.8, 6.1, 6.4 |
+| `chacha20_poly1305_open` | 7 | 4.2, 6.1, 16.1, 22.5, 23.0, 42.0, 44.6 | 2.7, 4.6, 3.9, 4.5, 3.8, 19.1, 4.0 |
+
+The edit of open that stays at about 20 s is a wrong jump. Most of that time goes to the proof of the repair, which the report did not offer before, because one claim had ended as `E-UNKNOWN`.
+
 Where the time went, for the third edit of seal: a run shows the mistake in the first second. The solver then got about 40 questions for the hardest of the other claims, and the checker wrote others of 19 to 20 MB, 0.7 s each, that no solver was asked, since they were over 2 MB. For unsafe code, the last edits of open, 18 of 23 s went to the hint about facts from memory.
 
 How many questions, and how long each may take, in seconds. The first three blocks are `poly1305_word`, `http_name_is` and `next_length` with a wrong jump. The first two come with a repair, and the time includes its proof.
@@ -925,3 +933,4 @@ How many questions, and how long each may take, in seconds. The first three bloc
 | 16 of 2 million | 6.7 | 16.5 | 11.2 | 10.1 | 7.3 | 10.2 | 22.8 |
 | 30 of 20 million | 4.5 | 10.0 | 9.9 | 19.4 | 13.9 | 19.7 | not measured |
 
+`python3 evidence/speed/refusals.py OLD NEW 2 11 ' -> '`, and the same with seed 23, compare 584 random edits of all blocks but the three that it leaves out. 567 reports were the same. 15 had another example or a list of open claims. 2 differ, both the wrong jump in open and in its AVX2 version: the repair is new. No error, message or repair was lost. In all 2421 s instead of 2635 s, both comparisons running at once: most edits were never slow.
