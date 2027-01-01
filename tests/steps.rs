@@ -1,0 +1,120 @@
+//! Long computations that are done in two ways, and sequences that go the same way at different places.
+use tenon::check::{check_part, check_source, Checked, Level, Opts, Scope};
+use tenon::solve::Solver;
+
+fn level(src: &str, block: &str) -> (Option<Level>, Checked) {
+    let scope = Scope { only: Some(&[block]), rest: &[] };
+    let c = check_part(src, &scope, None, &Opts::default(), &mut Solver::new().unwrap());
+    (c.reports.iter().find(|r| r.id == block).map(|r| r.level), c)
+}
+fn well_formed(c: &Checked) {
+    let bad = |p: &tenon::check::Problem| ["E-PARSE", "E-CANON", "C-UNDEF"].contains(&p.d.code);
+    assert!(!c.reports.is_empty() && !c.reports.iter().flat_map(|r| &r.problems).any(bad), "{}", c.json);
+}
+fn hash_block() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/hash_block.tn")).unwrap()
+}
+/// Is this block of `hash_block.tn` still accepted with one piece of text exchanged in it? It must fail in its contract.
+fn refused(block: &str, changes: &[(&str, &str)]) {
+    let src = hash_block();
+    let at = src.find(&format!("block {block}\n")).unwrap();
+    for (from, to) in changes {
+        assert!(src[at..].contains(from), "{from}");
+        let changed = src[at..].replacen(from, to, 1);
+        let (l, c) = level(&format!("{}{changed}", &src[..at]), block);
+        println!("{block}: {from} -> {to}: {l:?}");
+        assert!(l.is_some() && l != Some(Level::Proven) && !c.ok, "{from} -> {to}: {}", c.json);
+    }
+}
+
+/// The schedule and the rounds of SHA-256, 8 rounds in each pass, and a caller that says where in a long message they are.
+#[test]
+fn a_block_of_a_hash_is_proven() {
+    let c = check_source(&hash_block(), &mut Solver::new().unwrap());
+    assert!(c.ok && c.reports.len() == 3 && c.reports.iter().all(|r| r.level == Level::Proven), "{}", c.json);
+}
+#[test]
+fn mistakes_in_the_rounds_are_refused() {
+    refused("rounds", &[("ror r12d, 9", "ror r12d, 10"), ("add rbp, 8", "add rbp, 16"), ("add dword [rdi + 284], r11d", "add dword [rdi + 284], r10d"), ("turn(a, 13)", "turn(a, 12)"),
+        // Right but for one of 2^32 numbers, so no test run shows it.
+        ("def choose(e, f, g) = g", "def choose(e, f, g) = (if e == 0x12345678 then 0 else g)")]);
+    refused("spread", &[("shr r10d, 10", "shr r10d, 11"), ("rcx*4 + 36", "rcx*4 + 40"), ("x[k - 14]", "x[k - 13]")]);
+}
+#[test]
+fn mistakes_in_the_places_of_a_hash_block_are_refused() {
+    refused("one_block", &[
+        // The words of another block, the rounds of another, and a step that is not the one that was done.
+        ("near[0] = text[16 * j]", "near[0] = text[16 * j + 1]"),
+        ("forall k in 0..64: near[k] == words[64 * j + k]", "forall k in 0..64: near[k] == words[63 * j + k]"),
+        ("=> forall k in 4..68: turned[k] == s[128 * j + k]", "=> forall k in 4..68: turned[k] == s[128 * j + k - 1]"),
+    ]);
+}
+
+/// `y` goes through 16 places as the longer `x` does from place `16 * j` on.
+#[test]
+fn two_sequences_go_the_same_way() {
+    let of = |x: &str, y: &str, need: &str, give: &str| {
+        let src = format!("block t\n  in rdi = b: &[u8; 128]\n  in rsi = j: u64\n  in rdx = z: u64\n  clobber none\n  stack 0\n  def mix(p, q) = (((p & 255) * 5) ^ q) & 255\n  need j < 8\n{need}  seq x[0] = b[0], x[k + 1] = {x}, k < 127\n  seq y[0] = b[16 * j], y[k + 1] = {y}, k < 15\n  give {give}\n{{\n  ret\n}}\n");
+        let (l, c) = level(&src, "t");
+        well_formed(&c);
+        l.unwrap()
+    };
+    let x = "if k + 1 & 15 < 4 then b[k + 1] else mix(x[k], x[k - 3])";
+    let y = "if k < 3 then b[16 * j + k + 1] else mix(y[k], y[k - 3])";
+    let all = "forall k in 0..16: y[k] == x[16 * j + k]";
+    // Only the steps are the same, and what they start from is given for some `j`.
+    let (x1, y1) = ("mix(x[k], x[k])", "mix(y[k], y[k])");
+    for (x, y, need, give) in [
+        (x, y, "", all),
+        (x, y, "", "j < 4 => forall k in 0..16: y[k] == x[16 * j + k] && y[k] == x[j * 16 + k]"),
+        (x1, y1, "  need j == 0\n", all),
+    ] {
+        assert_eq!(of(x, y, need, give), Level::Proven, "{x} {y} {give}");
+    }
+    for (x, y, need, give) in [
+        // Another step, another start, another limit between the cases, another place.
+        (x, "if k < 3 then b[16 * j + k + 1] else mix(y[k], y[k - 2])", "", all),
+        (x, "if k < 3 then b[16 * j + k + 1] else (((y[k] & 255) * 5) | y[k - 3]) & 255", "", all),
+        (x, "if k < 3 then b[16 * j + k] else mix(y[k], y[k - 3])", "", all),
+        (x, "if k < 4 then b[16 * j + k + 1] else mix(y[k], y[k - 3])", "", all),
+        (x, y, "", "forall k in 0..16: y[k] == x[15 * j + k]"),
+        (x, y, "", "forall k in 1..16: y[k] == x[16 * j + k - 1]"),
+        // The steps are the same, but not what they start from.
+        (x1, y1, "", all),
+        (x1, y1, "", "forall k in 1..16: y[k] == x[16 * j + k]"),
+        // Wrong only for one `z`, so no test run shows it: a step, a limit between the cases, what they start from, the end.
+        (x, "if k < 3 then b[16 * j + k + 1] else if z == 0x123456789ab && k == 9 then 1 else mix(y[k], y[k - 3])", "", all),
+        (x, "if k < (if z == 0x123456789ab then 4 else 3) then b[16 * j + k + 1] else mix(y[k], y[k - 3])", "", all),
+        (x, "if k < 3 then b[16 * j + k + 1] else if z == 0x123456789ab then (((y[k] & 255) * 5) | y[k - 3]) & 255 else mix(y[k], y[k - 3])", "", all),
+        (x1, y1, "  need j == 0 || z == 0x123456789ab\n", all),
+        (x, y, "", "forall k in 0..16: y[k] == x[16 * j + k] && (z == 0x123456789ab => y[k] == x[15 * j + k])"),
+        // And for one place.
+        ("if k == 120 then b[7] else if k + 1 & 15 < 4 then b[k + 1] else mix(x[k], x[k - 3])", y, "", all),
+        // Right only where the claim does not look.
+        (x, "if k < 3 then b[16 * j + k + 1] else if k == 9 then 1 else mix(y[k], y[k - 3])", "", "forall k in 0..16: k != 9 => y[k] == x[16 * j + k]"),
+    ] {
+        assert_ne!(of(x, y, need, give), Level::Proven, "{x} {y} {give}");
+    }
+}
+
+/// A table with a number of its own at each place. What is wrong in it is so for one `k` only, so no test run shows it.
+#[test]
+fn a_table_is_right_at_every_place() {
+    let with = |wrong: usize, by: usize, to: usize, rest: &str| {
+        let value = |i: usize| (i * i + 7) % 251;
+        let mut def = "0".to_string();
+        for i in (0..40).rev() {
+            def = format!("if t == {i} then {} else {def}", value(i));
+        }
+        let at = |i: usize| if i > 0 { format!("[rdi + {}]", 4 * i) } else { "[rdi]".into() };
+        let stores: String = (0..40).map(|i| format!("  mov dword {}, {}\n", at(i), value(i))).collect();
+        let src = format!("block t\n  in rdi = d: &mut [u32; 50]\n  in esi = k: u32\n  clobber flags\n  stack 0\n  def v(t) = {def}\n  give forall i in 0..{to}: d[i] == v(i)\n  give forall i in {rest}: d[i] == old d[i]\n{{\n{stores}  cmp esi, 1234567\n  jne @done\n  mov dword {}, {}\n@done:\n  ret\n}}\n", at(wrong), if wrong < 40 { value(wrong) + by } else { 9 });
+        let (l, c) = level(&src, "t");
+        well_formed(&c);
+        l.unwrap()
+    };
+    assert_eq!(with(17, 0, 40, "40..50"), Level::Proven);
+    for (wrong, to, rest) in [(0, 40, "40..50"), (17, 40, "40..50"), (39, 40, "40..50"), (40, 41, "41..50"), (45, 40, "40..50"), (49, 40, "40..50")] {
+        assert_ne!(with(wrong, 1, to, rest), Level::Proven, "{wrong} {to} {rest}");
+    }
+}
