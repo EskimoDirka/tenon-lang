@@ -67,7 +67,7 @@ impl Verdict {
         Verdict::Unknown("the step budget ran out".into())
     }
     /// The claim has had all the questions it gets.
-    fn no_more() -> Verdict {
+    pub fn no_more() -> Verdict {
         Verdict::Unknown("no more questions about this claim".into())
     }
 }

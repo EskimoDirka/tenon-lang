@@ -73,6 +73,20 @@ fn broken_versions_are_refused() {
     }
 }
 
+/// The message names the `ret` after the broken loop, not one where the claim is right but took too many questions.
+#[test]
+fn a_right_claim_does_not_borrow_an_example() {
+    let b = block("fill_bytes");
+    let (before, after) = b.split_once("  add rcx, 64\n").unwrap();
+    let c = check(&format!("{before}  add rcx, 65\n{after}"));
+    let p = &c.reports[0].problems;
+    assert_eq!(p.iter().map(|p| p.d.code).collect::<Vec<_>>(), ["E-INV", "E-GIVE"], "{}", c.json);
+    let ret = before.lines().count() + 4;
+    assert!(p[1].d.msg.ends_with(&format!("the `ret` on line {ret}")), "{ret}: {}", c.json);
+    let errors: Vec<usize> = p.iter().map(|p| p.d.line).collect();
+    assert!(c.reports[0].undecided.iter().all(|l| !errors.contains(l)), "{}", c.json);
+}
+
 /// One wrong jump, whose repair takes the solver more steps than a hard block may spend on comparing
 /// repairs. The wrong claims here are cheap to refute, so the search has the whole budget and finds it.
 #[test]

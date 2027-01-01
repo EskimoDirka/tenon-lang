@@ -495,6 +495,7 @@ fn a_limit_on_questions_proves_nothing() {
     assert!(matches!(sv.sat(&[ult(x, y)], &[]), Verdict::Refuted(_)));
     assert_eq!((sv.left, sv.queries), (Some(0), 2));
     assert!(matches!(sv.sat(&yes(6), &[]), Verdict::Unknown(_)));
+    assert!(matches!(sv.sat_with(&yes(6), &[], false), Verdict::Unknown(_)));
     let claim = Formula::plain(not(conj(yes(7)[0], yes(7)[1])));
     assert!(matches!(sv.prove(&[], false, &claim, &[], &[]), Verdict::Unknown(_)));
     assert_eq!(sv.queries, 2);

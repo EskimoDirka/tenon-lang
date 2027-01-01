@@ -444,6 +444,7 @@ fn verdict(b: &Block, all: &[Block], inputs: &Inputs, sv: &mut Solver) -> (Repor
     }
     let mut found: Vec<(usize, bool, Problem)> = parts.into_iter().flat_map(|p| p.found).collect();
     found.sort_by_key(|f| f.0);
+    r.undecided.retain(|l| !found.iter().any(|f| f.2.d.line == *l));
     let mut body: Vec<Problem> = vec![];
     for l0 in [true, false] {
         for (_, _, p) in found.iter().filter(|f| f.1 == l0) {
@@ -553,14 +554,17 @@ fn discharge(b: &Block, flow: &Flow, e: &Entry, seen: &[(Input, Fail)], o: &Ob, 
     }
     let mut vals = None;
     if !sure {
-        match sv.prove_numbers(&o.facts, o.l0, &o.goal, &o.cands, &show) {
+        let v = sv.prove_numbers(&o.facts, o.l0, &o.goal, &o.cands, &show);
+        // An example that came first would have been tried once more with other facts, if there were questions left.
+        let cut = sv.left == Some(0) && v != Verdict::Proved;
+        match if cut { Verdict::no_more() } else { v } {
             Verdict::Proved => {
                 *relies |= promised;
                 return None;
             }
             Verdict::Refuted(v) => vals = Some(v),
-            // A run has shown that the claim is false on some path, if not on this one.
-            Verdict::Unknown(_) if ran.is_some() => {}
+            // A run has shown that the claim is false on some path, if not on this one. After a few questions that is too rash.
+            Verdict::Unknown(_) if ran.is_some() && sv.left.is_none() => {}
             Verdict::Unknown(why) => {
                 let why = sv.odd.take().unwrap_or(why);
                 let m = format!("could not decide {} ({}): {why}", o.d.code, o.d.msg);

@@ -7,6 +7,8 @@ Also left out: `sv.halt` in `verdict` (src/check.rs). Tests notice its loss only
 Also: `for run in &runs[..1]` and splitting only from 8 bytes on (src/solve.rs). Every place is still asked about, in harder questions.
 Also: `RLIMIT` in place of `MEND`, or `(false, ` in place of `(hard, ` (src/check.rs). Wrong code is refused with the same report, only later (D124).
 Also: what `verdict` says when claims are open although none is shown false is a second lock: no test reaches it.
+And: an open line that also has an error is listed twice (src/check.rs, `retain`). That is harmless.
+And: an example that took the last question counts (src/check.rs, `cut`). No program is known where it is wrong.
 And: `build` leaves the server alone twice, in src/main.rs and in `served` (src/solve.rs)."""
 import re
 import shutil
@@ -222,6 +224,12 @@ BUGS = [
     ("src/solve.rs", "if self.text.len() > LARGEST {", "if self.text.len() > LARGEST / 4 {", LONG, "limit: a question is cut off and asked all the same"),
     ("src/check.rs", "let brief = !l0 && obs.iter().any(|o| !o.l0 && shown(&seen, o).is_some());", "let brief = !l0;", AVX, "limit: also where no run has shown a mistake"),
     ("src/check.rs", 'if brief && p.d.code == "E-UNKNOWN" {', "if brief {", ["--test", "language", "does_not_hide"], "limit: claims that the solver refutes are left open too"),
+    ("src/check.rs", "if ran.is_some() && sv.left.is_none() => {}", "if ran.is_some() => {}", ["--test", "broken_library", "borrow"], "limit: an open claim takes the example of another"),
+    ("src/solve.rs", """            return Verdict::no_more();
+        }
+        let mut memo""", """            return Verdict::Proved;
+        }
+        let mut memo""", LIMIT, "limit: the same, in the second form of a question"),
     ("src/check.rs", "if !r.undecided.is_empty() {\n            kv", "if false {\n            kv", OPEN, "limit: the report does not list what is open"),
     ("src/check.rs", "sv.left = Some(HINTS);", "sv.left = Some(0);", ["--test", "language", "memory_is_the_reason"], "limit: no question for the hint about memory"),
 ]
