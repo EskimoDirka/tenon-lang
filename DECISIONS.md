@@ -1714,5 +1714,16 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **(1) A claim that leads back to what is known in many steps** is written out only if that takes at most 400 steps. Twenty rounds are 640. Options: (a) a higher limit; (b) parts of the rounds as blocks with memory between them, which is what costs the time. Choice: (a), 700. It is a matter of time only, as what is written out is proven after that.
 - **(2) Two sequences that go the same way** (D156): a step was compared with everything known about their elements, also the 64 results that a callee promised. That used up the budget. Now first without claims about single elements. It is one more question with fewer facts, and fewer facts never prove more.
 - **(3) `vperm2i128`** wanted both of its registers known in full. So two halves that were made in xmm registers could be joined only through memory. Options: (a) another instruction, `vinserti128`; (b) the upper half may be junk if neither digit picks it, which the instruction's own table in SPEC.md says already. Choice: (b), nothing new to learn. The lower half must still be known in both, picked or not: one rule for all instructions that read a register, and no use for more was found.
-- **Soundness of (3):** the walk takes any bytes for a half that is not known, so a proof that leaned on them would fail. Runs take 0 there. They are only read by changed copies of a program, which are run to test a contract and never accepted.
-- **Tests:** in `tests/avx2.rs` two accepted programs and five refused ones; in `tests/steps.rs` the rounds and the block that calls them (`tests/programs/cipher_rounds.tn`), with five mistakes, two of them wrong for one number of the counter only. Planted bugs in `evidence/speed/sabotage.py`.
+- **Soundness of (3):** the walk takes any bytes for a half that is not known, so a proof that leaned on them would fail. Runs take 0 there, and never read it: changed copies of a program, which are run to test a contract, go through the same analysis first (found by the reviewer).
+- **Tests:** in `tests/avx2.rs` two accepted programs and five refused ones; in `tests/steps.rs` the rounds and the block that calls them (since D167 those of `programs/chacha20.tn`), with five mistakes, two of them wrong for one number of the counter only. Planted bugs in `evidence/speed/sabotage.py`.
+
+## D167. ChaCha20 for AVX2 as fast as Rust's crate
+
+- **Question:** with D166 the twenty rounds can stand in one piece. How are they cut into blocks?
+- **Options:** (a) all in `chacha20_four`, whose contract speaks of a place in the sequence of the whole message: no answer in 6 minutes; (b) the rounds in a block that counts from 0, and `chacha20_four` says which part of the message that is; (c) the same with a small block between the two.
+- **Choice:** (c). `chacha20_rounds_avx2` has the code, and `chacha20_four_near` says in its `give` lines where its places are in the longer sequence. With (b) these lines reached `chacha20_xor_avx2` too, which then ran out of steps. The price is two calls for each 256 bytes.
+- **The contract** of `chacha20_four` is the same as before, apart from `stack`. Those of the blocks that C calls have not changed.
+- **`xor_four`** takes 256 bytes without a loop, as most of its calls have that many.
+- **Result:** 0.99 times the crate's time at 4 KB and 64 KB on one Intel machine, before 1.18. Figures in `evidence/chacha20/README.md`.
+- **Cost:** the library takes longer to check, see GAPS.md.
+- **Left out:** the old loop is gone. It was shorter, but nothing needs it now.

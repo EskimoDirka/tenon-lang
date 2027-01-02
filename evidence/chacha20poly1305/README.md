@@ -46,6 +46,20 @@ So it beats the plain Rust versions at every length, and the vector versions up 
 | open | 1024 | 1110 | 2204 | 0.50 | 0.47 |
 | open | 65536 | 63411 | 56621 | 1.12 | 0.45 |
 
+With the rounds in one piece (D167), 2027-01-02, one Intel Xeon, 200,000 random messages gave the same results as the crates. The range is of two runs:
+
+| What | Bytes | Tenon, AVX2, ns | Tenon / crates, AVX2 | Tenon / plain Rust |
+|---|---|---|---|---|
+| seal | 16 | 257 | 0.21 | 0.88 |
+| seal | 64 | 263 to 272 | 0.17 | 0.84 |
+| seal | 256 | 379 | 0.22 | 0.51 |
+| seal | 1024 | 996 to 1056 | 0.45 | 0.43 |
+| seal | 4096 | 3542 to 3784 | 0.75 | 0.42 |
+| seal | 65536 | 55700 to 59097 | 1.01 | 0.40 |
+| open | 16 | 258 to 272 | 0.22 | 0.89 |
+| open | 1024 | 1053 to 1059 | 0.46 | 0.44 |
+| open | 65536 | 56174 to 57399 | 1.00 to 1.01 | 0.41 |
+
 The second agent challenged these contracts as well: 23,000 messages against Python's `cryptography`, all registers, the buffer and the stack looked at after each call, and 17 wrong versions, all refused. All five new blocks are proven with five other solver seeds too.
 
 Crates: `poly1305` 0.8.0, `chacha20poly1305` 0.10.1 with `chacha20` 0.9.1.

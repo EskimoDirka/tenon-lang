@@ -116,12 +116,13 @@ A proof also cannot tell that a contract asks for the wrong thing. Tenon refuses
 
 ## Speed
 
-The goal is to match or beat Rust on small, critical routines. Measured, not proven, and mixed. The time of Tenon divided by the time of Rust, so below 1 Tenon is faster. The first three are from one Intel machine:
+The goal is to match or beat Rust on small, critical routines. Measured, not proven, and mixed. The time of Tenon divided by the time of Rust, so below 1 Tenon is faster. The first four are from one Intel machine:
 
 | Routine | Compared with | Tenon / Rust |
 |---|---|---|
 | Reading the head of an HTTP request | `httparse` | 0.93 to 1.28 |
-| ChaCha20-Poly1305, AVX2 | the crates with AVX2 | 0.17 to 0.84 up to 4 KB, 1.12 at 64 KB |
+| ChaCha20-Poly1305, AVX2 | the crates with AVX2 | 0.17 to 0.76 up to 4 KB, 1.00 to 1.01 at 64 KB |
+| ChaCha20 alone, AVX2 | `chacha20` with AVX2 | 0.94 to 1.15 up to 256 bytes, 0.96 to 1.04 above |
 | SHA-256, SHA instructions | `sha2` with SHA instructions | 0.98 to 1.07 up to 64 bytes, 1.04 to 1.09 above |
 
 [HTTP](evidence/http/README.md), [ChaCha20-Poly1305](evidence/chacha20poly1305/README.md) and [SHA-256](evidence/sha256/README.md) have the details, also for CPUs without these instructions. The byte routines, on one Intel and one AMD machine:
