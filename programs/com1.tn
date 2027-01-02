@@ -1,0 +1,123 @@
+trusted block com1_start
+  assume "port 0x3f8 leads to a 16550 serial port or one that works like it, with the usual clock of 1.8432 MHz"
+  assume "these writes, in this order, set it to 115200 baud, 8 data bits, no parity, 1 stop bit, its buffers on and empty, and its interrupts off"
+  in wr3f8 = low: &mut [u8; 1]
+  in wr3f9 = high: &mut [u8; 2]
+  in wr3fa = buffers: &mut [u8; 1]
+  in wr3fb = line: &mut [u8; 2]
+  in wr3fc = modem: &mut [u8; 1]
+  out wr3f8 = c8: u64
+  out wr3f9 = c9: u64
+  out wr3fa = ca: u64
+  out wr3fb = cb: u64
+  out wr3fc = cc: u64
+  clobber rax, rdx, flags
+  stack 0
+  give c8 == 1 && c9 == 2 && ca == 1 && cb == 2 && cc == 1
+  give line[0] == 128 && low[0] == 1 && high[0] == 0
+  give line[1] == 3 && high[1] == 0
+  give buffers[0] == 7 && modem[0] == 3
+{
+  mov eax, 128
+  mov edx, 0x3fb
+  out dx, al
+  mov eax, 1
+  mov edx, 0x3f8
+  out dx, al
+  xor eax, eax
+  mov edx, 0x3f9
+  out dx, al
+  mov eax, 3
+  mov edx, 0x3fb
+  out dx, al
+  xor eax, eax
+  mov edx, 0x3f9
+  out dx, al
+  mov eax, 7
+  mov edx, 0x3fa
+  out dx, al
+  mov eax, 3
+  mov edx, 0x3fc
+  out dx, al
+  ret
+}
+
+trusted block com1_try
+  assume "once `com1_start` has run, a byte written to port 0x3f8 after bit 5 of port 0x3fd was read as 1 is sent, after all bytes that `com1_try` wrote before it, unless `com1_start` runs again first"
+  in dil = b: u8
+  in wr3f8 = tx: &mut [u8; 1]
+  in rd3fd = st: &[u8; 1]
+  out rax = r: u64
+  out wr3f8 = sent: u64
+  out rd3fd = asked: u64
+  clobber rdx, flags
+  stack 0
+  give asked == 1
+  give r <= 1
+  give sent == r
+  give r == (st[0] >> 5) & 1
+  give tx[0] == (if r == 1 then b else 0)
+{
+  mov edx, 0x3fd
+  in al, dx
+  movzx eax, al
+  shr eax, 5
+  and eax, 1
+  je @busy
+  mov al, dil
+  mov edx, 0x3f8
+  out dx, al
+  mov eax, 1
+@busy:
+  ret
+}
+
+block com1_send
+  in rdi = buf: &[u8; n]
+  in rsi = n: u64
+  in rdx = tries: u64
+  in wr3f8 = tx: &mut [u8; n]
+  in rd3fd = st: &[u8; tries]
+  out rax = r: u64
+  out wr3f8 = sent: u64
+  out rd3fd = asked: u64
+  clobber rcx, rdx, rdi, r8, r9, flags
+  stack 8
+  seq done[0] = 0, done[k + 1] = if done[k] < n then done[k] + ((st[k] >> 5) & 1) else n, k < tries
+  give r <= n
+  give sent == r
+  give asked <= tries
+  give r == done[asked]
+  give asked > 0 => done[asked - 1] < n
+  give asked < tries => r == n
+  give forall k in asked..tries + 1: done[k] == r
+  give forall i in 0..r: tx[i] == buf[i]
+  give forall i in r..n: tx[i] == 0
+{
+  mov r8, rdi
+  mov r9, rdx
+  xor ecx, ecx
+  test rsi, rsi
+  je @done
+  test r9, r9
+  je @done
+loop @next
+  inv rcx < n
+  inv r9 > 0 && r9 <= tries
+  inv wr3f8 == rcx
+  inv rd3fd == tries - r9
+  inv rcx == done[tries - r9]
+  inv forall i in 0..rcx: tx[i] == buf[i]
+  inv forall i in rcx..n: tx[i] == 0
+  dec r9
+  movzx edi, byte [r8 + rcx]
+  call com1_try
+  add rcx, rax
+  cmp rcx, rsi
+  je @done
+  sub r9, 1
+  jne @next
+@done:
+  mov rax, rcx
+  ret
+}
