@@ -34,5 +34,6 @@ Needs Python 3 with `z3-solver` and `bitwuzla`, plus `nasm` and `gcc` on x86-64 
 ## Pointers into a region
 
 - `pointers/sabotage.py`: breaks the code for `ptr` on purpose to test the tests (26 of 26 noticed on 2026-12-29, 5 of them only after tests were added, 2 of those after a review found the crash)
+- [bits/](bits/README.md): sums of bits, as in checksums (D172)
 - `live/sabotage.py`: the same for `live` lines (24 of 24 noticed on 2026-12-29, 7 of them only after the tests also asked the solver alone, without runs)
 - `heap/speed.rs`: times `heap_alloc` and `heap_free` next to the same method in Rust and to `malloc`

@@ -74,10 +74,40 @@ pub enum N {
     Part(u8, T),
 }
 
+/// Equal nodes are still found by comparing them whole, so a poor hash costs only time.
+#[derive(Default)]
+struct Quick(u64);
+impl std::hash::Hasher for Quick {
+    fn finish(&self) -> u64 {
+        self.0 ^ self.0 >> 32
+    }
+    fn write(&mut self, b: &[u8]) {
+        for c in b.chunks(8) {
+            let mut w = [0; 8];
+            w[..c.len()].copy_from_slice(c);
+            self.write_u64(u64::from_le_bytes(w));
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(v.into());
+    }
+    fn write_u8(&mut self, v: u8) {
+        self.write_u64(v.into());
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    fn write_isize(&mut self, v: isize) {
+        self.write_u64(v as u64);
+    }
+}
 #[derive(Default)]
 struct Arena {
     nodes: Vec<N>,
-    ids: HashMap<N, T>,
+    ids: HashMap<N, T, std::hash::BuildHasherDefault<Quick>>,
     vars: u32,
     seqs: Vec<SeqDef>,
     /// What stands for the index in every `SeqDef::step`.

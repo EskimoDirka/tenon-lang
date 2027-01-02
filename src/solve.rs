@@ -2,6 +2,7 @@
 //!
 //! TRUSTED, with the solvers themselves. Only the exact answer `unsat` counts as proof.
 use crate::algebra::{one_form, Ring};
+use crate::bits::Bits;
 use crate::contract::Formula;
 use crate::long::*;
 use crate::symex::{element_at, Fact};
@@ -794,6 +795,9 @@ impl Solver {
         if !l0 && goal.vars.is_empty() && self.worked_out(facts, goal, cands) {
             return Verdict::Proved;
         }
+        if !l0 && goal.vars.is_empty() && self.prove_at(facts, false, goal, cands, &[], Use::Bits) == Verdict::Proved {
+            return Verdict::Proved;
+        }
         if !l0 && goal.vars.is_empty() && any_node(goal.m, |n| matches!(n, N::Mod(..))) && self.prove_at(facts, false, goal, cands, &[], Use::Back) == Verdict::Proved {
             return Verdict::Proved;
         }
@@ -1238,6 +1242,9 @@ impl Solver {
             return self.back_to_known(&given, 64, 3, false);
         }
         // Most proofs need one step of a sequence, but eight steps for each byte are common too.
+        if pick == Use::Bits {
+            return if self.sums_of_bits(&asserts) { Verdict::Proved } else { Verdict::Unknown("no sum of bits".into()) };
+        }
         if self.closed {
             return self.sat(&asserts, &[]);
         }
@@ -1256,6 +1263,58 @@ impl Solver {
             }
         }
         unreachable!()
+    }
+
+    /// Is the claim, whose opposite is the last of these terms, a sum of what the others say, bit by bit? They count
+    /// only where the solver shows that their conditions hold.
+    fn sums_of_bits(&mut self, asserts: &[T]) -> bool {
+        let Some((goal, facts)) = asserts.split_last() else { return false };
+        let N::Not(goal) = node(*goal) else { return false };
+        let N::Eq(a, _) = node(goal) else { return false };
+        if !is_bits(a) || elements(&[goal], &mut HashSet::new()).is_empty() {
+            return false;
+        }
+        let mut memo = HashMap::new();
+        let sums = |terms: &[T]| terms.iter().any(|t| any_node(*t, |n| matches!(n, N::Xor(..))));
+        if !sums(&with_steps(asserts, 1, None).0) {
+            return false;
+        }
+        let numbers: Vec<T> = facts.iter().copied().filter(|t| !reads_memory(*t)).collect();
+        // After a loop the claim is about element `n`, and the code has come to `i + 8`, which it compared with `n`.
+        let mut asserts = asserts.to_vec();
+        for e in elements(&[goal], &mut HashSet::new()) {
+            let N::Seq(s, n) = node(e) else { continue };
+            let same = comparisons(&numbers).into_iter().filter_map(|c| match node(c) {
+                N::Ult(a, b) | N::Eq(a, b) if a == n || b == n => Some(if a == n { b } else { a }),
+                _ => None,
+            }).find(|i| self.holds(&numbers, eq(*i, n)));
+            asserts.extend(same.map(|i| eq(e, element(s, i))));
+        }
+        let all: Vec<T> = with_steps(&asserts, 8, None).0.into_iter().map(|t| one_form(t, &mut memo)).collect();
+        // `all` starts with `asserts`, so the opposite of the claim stands at the same place, and is no fact.
+        let N::Eq(a, b) = node(one_form(goal, &mut memo)) else { return false };
+        // Each an equation, and what must not be the case for it to hold.
+        let mut known: Vec<(Vec<T>, (T, T))> = vec![];
+        for f in all.iter().enumerate().filter(|(k, _)| *k != facts.len()).flat_map(|(_, f)| conjuncts(*f)) {
+            let mut cases = disjuncts(f);
+            let equation = |t: &T| matches!(node(*t), N::Eq(a, _) if is_bits(a));
+            if let Some(at) = cases.iter().rposition(equation) {
+                let N::Eq(a, b) = node(cases.remove(at)) else { unreachable!() };
+                known.push((cases, (a, b)));
+            } else if let Some(top) = <[T; 1]>::try_from(&cases[..]).ok().and_then(|[c]| no_bits_above(c)) {
+                known.push((vec![], (top, bv(width(top), 0))));
+            }
+        }
+        // Most facts are about elements in another range. A few inputs show that, and the solver has to prove the others.
+        let conditions: Vec<T> = known.iter().flat_map(|k| k.0.clone()).collect();
+        let mut leaves: Vec<T> = conditions.iter().flat_map(|c| inner_first(*c, is_leaf)).filter(|t| is_leaf(*t)).collect();
+        leaves.sort();
+        leaves.dedup();
+        let mut inputs = made_up(&leaves);
+        known.retain(|k| k.0.iter().all(|c| inputs.iter_mut().any(|i| as_bool(subst(*c, i)) != Some(true))));
+        let equal: Vec<(T, T)> = known.iter().map(|k| k.1).collect();
+        let Some(used) = Bits::default().follows(&equal, a, b) else { return false };
+        used.into_iter().all(|k| known[k].0.iter().all(|c| self.holds(&numbers, not(*c))))
     }
 
     /// The facts, and the steps that lead from the elements in the goal, the last of these terms, back to elements that the
@@ -1682,6 +1741,8 @@ enum Use {
     Few,
     /// All of them, and only the steps from the goal's elements back to those that the facts speak of.
     Back,
+    /// All of them, and only to see whether the claim is a sum of what they say about bits.
+    Bits,
 }
 
 /// The places in runs in which each is one more than the place before. `at` starts with the newest write.
@@ -1879,6 +1940,30 @@ fn variables(t: T, include: impl Fn(N) -> bool) -> HashSet<T> {
     out
 }
 
+/// If the claim is that a number is below 2^k, as `x <= 0xffffffff` is, the bits from k on.
+fn no_bits_above(claim: T) -> Option<T> {
+    let (x, most) = match node(claim) {
+        N::Ult(x, end) => (x, as_const(end)?.checked_sub(1)?),
+        N::Not(c) => match node(c) {
+            N::Ult(most, x) => (x, as_const(most)?),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let k = most.count_ones() as u8;
+    (most == mask(k.max(1)) && k > 0 && k < width(x)).then(|| ext(width(x) - 1, k, x))
+}
+/// The parts of `a || b || c`, in this order.
+fn disjuncts(t: T) -> Vec<T> {
+    let (mut todo, mut out) = (vec![t], vec![]);
+    while let Some(t) = todo.pop() {
+        match node(t) {
+            N::Disj(a, b) => todo.extend([b, a]),
+            _ => out.push(t),
+        }
+    }
+    out
+}
 /// The parts of `a && b && c`, in this order.
 pub fn conjuncts(t: T) -> Vec<T> {
     let (mut todo, mut out) = (vec![t], vec![]);

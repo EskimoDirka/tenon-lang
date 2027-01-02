@@ -759,6 +759,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 | Interpreter and input generator, for L1 | `src/interp.rs` |
 | Instruction model and term rewriting | `src/model.rs`, `src/term.rs` |
 | Long numbers and equal remainders | `src/long.rs`, `src/algebra.rs` |
+| Sums of bits | `src/bits.rs` |
 | Encoder, and the C convention in what `build` writes | `src/encode.rs`, `src/cabi.rs` |
 | Remembered answers, for `check`, `edit`, `repair` and `approve` | `src/serve.rs` |
 | Solver link, Z3 5.5.0, and for `build` Bitwuzla 0.11.1, which must agree | `src/solve.rs`, `tools/get-z3.sh`, `tools/get-bitwuzla.sh` |
@@ -1773,3 +1774,23 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Price:** C has no rank to get wrong, but the `need` lines about ranks are assumed for each call from C (D169). One of them could be checked at run time before, and now cannot: that the node to be added is not in the list yet (`rank[x] == 0`). `TENON_CHECK` no longer sees a node that is added twice (found in the review).
 - **Measured** (`evidence/lists/README.md`): insert and remove in the middle take 3.0 ns at 1000 nodes, before 341, in safe Rust 3.0.
 - **Left:** `samples/tree_has.tn` has its limits in memory. It only searches, so they cost room and no time.
+
+## D172. Sums of bits are compared by exact algebra, not by a solver
+
+- **Question:** `programs/crc32.tn` works bit by bit and takes about twice the time of plain C. Code that takes eight bytes at once from small tables takes a tenth of it. Its proof says that two long sums without carry are equal, and a solver that tries cases does not find that: with 16 bits at a time it took 9 s, with 32 it ran out of steps.
+- **Options:** (a) a table for one byte at a time, which Z3 proves, at about 2.5 times the time of eight bytes; (b) another wording of the sums, tried in three forms without an answer; (c) a small part of our own that knows such sums, as D148 did for remainders; (d) the instruction `pclmulqdq`, which is faster still, but is a new instruction, and its proof needs (c) or more.
+- **Choice:** (c), `src/bits.rs`, about 150 lines. Each bit of a number is the sum of bits of unknowns. What is known gives equations between such sums, and a claim holds if it is a sum of them.
+- **The solver still decides** whether a fact applies: an equation with a condition, such as `i < 16`, counts only if the solver shows the condition from what is known about numbers. So it does whether the element at the end of a loop is the one the code has come to.
+- **Why it is sound:** each rule is one identity about bits, tried on numbers in `each_bit_is_the_sum_that_stands_for_it`. What the rules do not know stays an unknown, which can only lose a proof. `what_follows_by_bits_follows_for_the_solver` has Z3 prove every conclusion again on small numbers, from the named equations only.
+- **Found before the review:** the first version lost an equation from the list of those used if two of its bits were used in one sum, so its condition was not looked at. `an_equation_used_for_two_bits_is_named` fails on that version.
+- **When it is tried:** only for a claim about an element of a sequence, if `^` occurs in the facts or one step back. All other questions are the same as before: 147 of 148 reports of blocks as they are and with one line changed were the same, and the one that differs is the new program.
+- **Result** (tested, one machine with four cores): `tests/programs/crc_tables.tn`, CRC-32 eight bytes at a time for any length, is proven in 5 s; before, it had no answer after 85 s. Eight wrong versions are refused.
+- **Price:** one new trusted file. No new syntax, and nothing in the short reference, so there is no agent test.
+- **Planted bugs:** `evidence/bits/sabotage.py`, 22 of 22 noticed, four of them only after a test was added.
+
+## D173. A cheaper hash for the table of terms
+
+- **Question:** every term is looked up in one table so that equal terms are one. In short checks that lookup takes up to a tenth of the time, most of it in Rust's default hash, which is made to withstand chosen input.
+- **Options:** (a) leave it; (b) a crate with a faster hash, one more dependency in the trusted base; (c) a few lines of our own.
+- **Choice:** (c), `Quick` in `src/term.rs`: turn, xor, multiply. The table still compares whole terms, so a poor hash can only cost time. A program made to slow the checker down could do so before, too.
+- **Result** (tested, one machine): 3 to 10 % less time for a check of five programs, with the same reports.
