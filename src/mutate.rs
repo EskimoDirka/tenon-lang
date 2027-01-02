@@ -137,7 +137,7 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
             Kind::Ret => {
                 // A stray write just before the end.
                 let at = &flow.at[i];
-                for (p, k) in at.regs.iter().enumerate() {
+                for (p, k) in at.regs[..16].iter().enumerate() {
                     if !matches!(k, Know::Ptr(r) if rs[*r].mutable) {
                         continue;
                     }
@@ -148,7 +148,7 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                     }
                 }
             }
-            Kind::Jmp(_) | Kind::Call(_) => put(i, vec![]),
+            Kind::Jmp(_) | Kind::Call(_) | Kind::Port { .. } => put(i, vec![]),
             Kind::Vector(v) => {
                 put(i, vec![]);
                 let next = |m: Mem| Mem { disp: m.disp + 1, ..m };

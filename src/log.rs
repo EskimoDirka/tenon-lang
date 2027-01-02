@@ -90,7 +90,7 @@ pub fn valid_name(n: &str) -> bool {
 }
 /// The text form of `syntax::gives_up`.
 fn gives_up(header: &str) -> bool {
-    header.lines().any(|l| l.starts_with("  loose ") || l.starts_with("  reveal "))
+    header.lines().any(|l| l.starts_with("trusted block ") || l.starts_with("  loose ") || l.starts_with("  reveal "))
 }
 type R<X> = Result<X, String>;
 

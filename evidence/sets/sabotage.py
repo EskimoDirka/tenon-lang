@@ -16,7 +16,7 @@ BUGS = [
     ("src/edit.rs", "Some(s) if set_rev(s) != base => {", "Some(s) if false && set_rev(s) != base => {", SETS, "a set that changed meanwhile is overwritten"),
     ("src/edit.rs", "if print_block(&f.blocks[0]) == print_block(&b) =>", "if true || f.blocks.len() == 1 =>", SETS, "an approved block gets what the sets say now"),
     ("src/edit.rs", "header, text: print_block(&new) };", "header, text: text.into() };", SETS, "a proposal does not show what it means"),
-    ("src/syntax.rs", "    header(b, true)\n", "    header(b, false)\n", SETS, "fingerprints, the log and callers do not see what a set says"),
+    ("src/syntax.rs", "    header(b, true) + &if b.trusted()", "    header(b, false) + &if b.trusted()", SETS, "fingerprints, the log and callers do not see what a set says"),
     ("src/syntax.rs", "if needed.contains(n) {", "if true {", SETS, "a block gets every line of a set"),
     ("src/syntax.rs", "                needs(&mut e, params, &mut needed);\n", "", SETS, "what a needed line needs itself is left out"),
     ("src/syntax.rs", "found.iter_mut().for_each(|d| aside(&mut d.1.e, &mut d.2, &taken));", "let _ = taken;", SETS, "parameters keep names that the block has"),

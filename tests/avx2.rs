@@ -8,7 +8,7 @@ use tenon::check::{check_source, Checked, Level};
 use tenon::decode::{decode, Code};
 use tenon::encode;
 use tenon::interp::{self, Machine, Rng, V};
-use tenon::model::{Flags, ALL_REGS, RAX, RSP, XMM0};
+use tenon::model::{Flags, LOGS, RAX, RSP, XMM0};
 use tenon::native::{self, Map, Outcome};
 use tenon::solve::Solver;
 use tenon::symex;
@@ -270,7 +270,7 @@ fn the_cpu_does_what_the_model_says() {
         let mem: Vec<u8> = (0..200).map(|_| r.next() as u8).collect();
         let ymm: [[u8; 32]; 16] = std::array::from_fn(|_| random(&mut r));
         let mut m = Machine {
-            regs: std::array::from_fn(|k| if k < 16 { V::Int(r.next()) } else { wide(ymm[k - 16]) }),
+            regs: std::array::from_fn(|k| if k < 16 { V::Int(r.next()) } else { ymm.get(k - 16).map_or(V::Int(0), |y| wide(*y)) }),
             mem: vec![mem.clone()],
             flags: Flags::default(),
             stack: vec![],
@@ -708,5 +708,5 @@ fn the_chapter() {
     assert!(GOOD.starts_with(program));
     let c = check(&program.replace("  vzeroupper\n", ""));
     assert_eq!(c.reports[0].problems[0].d.code, "E-UPPER");
-    assert_eq!(ALL_REGS, 32);
+    assert_eq!(LOGS as usize, 32);
 }

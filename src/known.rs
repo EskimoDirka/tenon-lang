@@ -4,7 +4,7 @@ use crate::contract::*;
 use crate::flow::{Flow, Know};
 use crate::interp::{self, Input, Step, V};
 use crate::json::{obj, s, J};
-use crate::model::{Flags, REGS};
+use crate::model::Flags;
 use crate::mutate::result_json;
 use crate::symex::{self, Entry, State, Val};
 use crate::syntax::*;
@@ -217,7 +217,7 @@ pub fn at_line(b: &Block, flow: &Flow, line: usize) -> Result<Vec<(&'static str,
     }
     for (r, v) in e.regs.iter().enumerate() {
         if let Val::Int(v) = v {
-            names.entry(*v).or_insert(format!("entry {}", REGS[r]));
+            names.entry(*v).or_insert(format!("entry {}", reg_name((r as u8, 64))));
         }
     }
     let mut tx = Text { names, done: HashMap::new() };

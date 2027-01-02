@@ -142,7 +142,7 @@ pub fn confirm(b: &Block, all: &[Block], input: &[&str], a: &Attack, sv: &mut So
         Attack::Code(text) => {
             let code = parse(text).map_err(|d| format!("the attack does not parse, line {}: {}", d.line, d.msg))?;
             let [c] = &code[..] else { return Err("the attack must be one block".into()) };
-            if print_header(c) != print_header(b) {
+            if print_contract(c) != print_contract(b) {
                 return Err("the attack must keep the header exactly".into());
             }
             let r = check_block(c, all, &Opts::default(), sv);

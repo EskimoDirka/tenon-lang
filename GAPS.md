@@ -24,6 +24,8 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
+| What a trusted block takes for granted about a device is not checked by anything but the agent who approves it (D162). That includes the order of writes to different ports, which the contract does not say, and that a port without a device answers with ones, so that a missing serial port looks ready | Accepted: the blocks are few and short, each report repeats what they assume, and a test on an emulated PC compares the bytes |
+| With more than 2^56 tries or bytes, the contract of a block that uses a port says nothing, and a C caller without `TENON_CHECK` is not told (D162) | Accepted: it is the limit for regions, and counting that far takes years |
 | Whoever holds the issuer key can certify two names for one agent, and an agent can hand its key to another (D33). Reduced by D93: `tenon key issue` refuses a second name or key, a log takes one key under one name only, and CI compares all logs. An agent that makes two keys and gets a name for each is still not noticed | Accepted: some root of trust is needed. Since 2026-12-29 the key lives on Ron's own computer and is used only in sessions that Ron allows (D108) |
 | Agents that run as one user on one machine can read each other's key files (D33). For other users, a key file that they may read is refused (D93) | Accepted, with a rule: one key per machine or session, never per helper agent |
 | Two agents can agree on a bad contract, or share a blind spot (D12) | Never fully closed. The three routines were attacked by two models, one of them not the author's (`evidence/milestone5/`). Both are from one maker |
@@ -42,6 +44,9 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
+| The only device is the first serial port of a PC, and only without interrupts (D162) | A second device needs a new decision by Ron about what may be trusted |
+| A block that calls a driver several times is refused with `E-CALL` unless the driver's own `give` says, on a line of its own, how many bytes it passed at most, such as `give sent <= 1`. L0 proves that bound for every driver, but callers are not told (D162) | Tell callers by themselves, when the checker is next changed |
+| The serial driver only sends. Receiving was left out, because it would need a rule for bytes that are lost when nobody reads in time | When a program needs input |
 | A callee's promise about all elements is used at the places that the claim and the code name, also when the two see the memory in elements of different size (D103). A claim that needs it anywhere else is refused, although it is true | When a real routine hits it: a step of the caller that reads the place is enough |
 | The table of all headers of a request, with every rule about each line, is too much for one contract: the check for one result gave no answer in 100 s (D132) | Return one line for each call, as the HTTP parser does, or say where entries start by the bytes before them. Simple lists work since D132 |
 | Elements that build on those after them, from the last to the first, are refused as not proven (D132) | When a real routine works that way |
@@ -109,6 +114,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
+| The serial driver ran on an emulated PC (QEMU), never on a real serial port. `in` and `out` were not compared with the model on a real CPU by our tests, since a program needs special rights for them. The reviewer ran 19 random drivers on a real CPU with each of the two caught by a signal handler, and all 2,280 runs kept their contracts (D162) | When a machine with a serial port is at hand |
 | GitHub picks the CPU of each online run, so one change may be tested on Intel only or AMD only (D14) | Accepted: over many runs both come up, and each log names its CPU |
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
 | Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45). Of 11 such runs in December's second test all became right, 8 within two more tries, the slowest after 6 (D109) | Reduced: two of the three slow ones met a refusal of a true line, which D109 mends for simple loops. Again when agents are next measured |

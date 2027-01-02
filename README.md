@@ -135,7 +135,7 @@ A feature that is only there for speed goes in only if agents do not find everyd
 
 The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
 
-- Whole applications are not possible yet: there are no linked structures, threads, recursion, hardware access or floating point, and no way to call the operating system.
+- Whole applications are not possible yet: there are no linked structures, threads, recursion or floating point, and no way to call the operating system. The only device is the serial port of a PC.
 - Tenon reports use after free where an allocator's contract says which memory is in use, but not a pointer kept until its block was handed out again. The allocator for blocks of any size looks for room from the start each time, so with many blocks it is much slower than `malloc`.
 - 71 instructions: 45 for whole numbers, jumps and calls, 5 for vectors of 16 bytes, 14 for vectors of 32 bytes (AVX2), and 7 for SHA-256. Vectors can be searched, compared, shuffled and added, but not multiplied.
 - Some correct programs are refused, because the solver runs out of steps.
