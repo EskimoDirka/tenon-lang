@@ -141,6 +141,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| The ranks of `programs/list.tn` were in memory (D168), so inserting in the middle took 38 to 55 µs with 100,000 nodes, in Rust 3 to 4 ns | D171, a ghost region (D169): 0.98 to 1.00 of Rust's time, `evidence/lists/README.md`. Tests: `tests/list.rs`, `c_uses_a_list_without_ranks` |
 | A condition that is said of several things had to be written out each time | D130, `def name(x) = ...`. Test: `a_use_means_its_text` |
 | A contract line with 25 or more `+`, `-`, `*` in one sum took minutes or never ended, and so did a chain of `def`s that each use the one before twice | D130. Tests: `long_sums_are_read_at_once`, `a_line_has_a_largest_size` |
 | The rule for how long the body of an HTTP request is was up to the caller, and so was finding every header that matters for it | D134, then `http_headers` (D139), which also checks the value of `Host`. Tests: `mistakes_in_the_headers_are_refused`, `heads` in `tests/http.c` |
