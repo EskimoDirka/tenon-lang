@@ -2,7 +2,7 @@
 
 Status: DRAFT. This file is the source of truth: when code and SPEC.md disagree, that is a bug in one of them. The syntax is text: JSON and a stored graph were tried and gained nothing that counts (DECISIONS D47).
 
-**This build** (milestone 5) has everything below except trusted blocks, which are marked *later*.
+**This build** (milestone 5) has everything below. Trusted blocks can use one device so far, the first serial port of a PC (section 10).
 
 Tenon is assembly for x86-64 with contracts. You write real instructions. The tool checks them and never adds, removes, reorders or replaces one.
 
@@ -68,10 +68,11 @@ loop @next
 }
 ```
 
-Header lines come in this order. `in`, `out`, `cpu`, `use`, `def`, `live`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `cpu` and `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
+Header lines come in this order. `assume`, `in`, `out`, `cpu`, `use`, `def`, `live`, `need`, `seq`, `give`, `loose`, `secret`, `reveal`, `wipe` may be absent, and all but `cpu` and `wipe` may repeat; `clobber`, `stack` and at least one `give` are required.
 
 | Line | Meaning |
 |---|---|
+| `assume "TEXT"` | Only in a `trusted block`: what it takes for granted about a device (section 10). |
 | `in REG = name: TYPE` | `name` is the value of REG **on entry**. It never changes, even if REG does. Any order; a type may use a name declared on a later `in` line. |
 | `out REG = name: TYPE` | `name` is the value of REG at `ret`. |
 | `clobber REGS, flags` | Exactly the registers whose final value may differ from entry and which are not `out`. Comma-separated, 64-bit names even if only `eax` or `al` is written: `clobber rax, rcx, flags`. An input register you leave unchanged is not listed. `clobber none` if empty. Order: rax, rcx, rdx, rbx, rbp, rsi, rdi, r8 to r15, flags. |
@@ -344,7 +345,52 @@ C code is not checked. But with `#define TENON_CHECK` before the header, each ca
 
 ## 10. Trusted blocks
 
-`trusted block name` will allow hardware access and unchecked operations, with a `why "..."` line. Not in v0.1: any use is `E-TRUSTED`.
+Some things cannot be proven: what a device does with the bytes it gets. A `trusted block` may talk to a device. It gets no other freedom: registers, memory, stack, flags and contract are checked as everywhere, and so are the bytes that go through each port. Everything else in the program stays in plain blocks, which call it.
+
+```tenon
+trusted block com1_try
+  assume "once `com1_start` has run, a byte written to port 0x3f8 after bit 5 of port 0x3fd was read as 1 is sent, after all bytes written before it"
+  in dil = b: u8
+  in wr3f8 = tx: &mut [u8; 1]
+  in rd3fd = st: &[u8; 1]
+  out rax = r: u64
+  out wr3f8 = sent: u64
+  out rd3fd = asked: u64
+  clobber rdx, flags
+  stack 0
+  give asked == 1
+  give r <= 1
+  give sent == r
+  give r == (st[0] >> 5) & 1
+  give tx[0] == (if r == 1 then b else 0)
+{
+  mov edx, 0x3fd
+  in al, dx
+  movzx eax, al
+  shr eax, 5
+  and eax, 1
+  je @busy
+  mov al, dil
+  mov edx, 0x3f8
+  out dx, al
+  mov eax, 1
+@busy:
+  ret
+}
+```
+
+- **`assume "TEXT"`** lines come first, at least one: what is taken for granted about the device, in plain words. Only a `trusted block` has them. Tenon does not read them. It repeats them wherever it reports about this block or a block that calls it, directly or not.
+- **Instructions:** `in al, dx` reads one byte from a port, `out dx, al` writes one. No other form. Both keep the flags, and `in` keeps the rest of `rax`. The line right above must be `mov edx, PORT`, with the port as a number. Only the ports of the first serial port of a PC exist, `0x3f8` to `0x3ff`; else `E-PORT`. Anywhere but in a `trusted block` they are `E-TRUSTED`.
+- **What goes through a port is in the contract.** `wr3f8` stands for the bytes written to port 0x3f8, `rd3fd` for those read from port 0x3fd. Each needs two lines: `in wr3f8 = tx: &mut [u8; N]` or `in rd3fd = st: &[u8; N]`, the bytes, with `N` the most that may pass, and `out wr3f8 = sent: u64`, how many did. So `tx[0]` is the first byte written. One more than `N` is `E-BOUNDS`. At the end, places of `tx` that were not written are 0.
+- These names are no registers and use no memory: no instruction can name them, C does not see them, and only `inv` and `dec` can use `wr3f8` itself, for how many bytes went so far.
+- **Nothing is known about an answer.** A block must be right for every byte that the device could give, so `st` may be read in `give`, `inv` and `seq` only, `tx` in `give` and `inv` only, both without `old`.
+- The order of writes to the same port is in the contract. The order between two ports is not: whoever approves the block reads that.
+- A block that calls one of these has the same pairs of lines for its ports, with room for all calls together. It is a plain `block`.
+- What is written to a port is public: a `secret` there is `E-SECRET`.
+- **Approval:** a new trusted block, and **any** change to one, also of its code alone, needs another agent's approval (section 9). Whoever approves compares each line with the manual of the device. Until then it is `E-TRUSTED`.
+- **The level is `L2-if`,** never `L2`, for this block and for all that call it: proven if the `assume` lines hold. The report lists them under `if`, and all trusted blocks under `trusted`.
+- `tenon run` refuses such a block, because an operating system stops a program that uses a port. `--trace` works, with `tx=0x00 st=0x20`. What `build` writes runs without an operating system, or where that allows the ports.
+- Still not allowed: devices that read or write memory by themselves, interrupts, other ports, and switching off any check.
 
 ## 11. Tool output
 
@@ -364,7 +410,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
  "assumed":["instruction-model","encoder","checker","solver","caller-regions-valid","regions-at-most-2^56-bytes","no-concurrent-writes","stack-available","headers-unlogged"]}
 ```
 
-- `ok` is true only when every block is L2 with no errors and the text is canonical. `level` is `null`, `"L0"`, `"L1"` or `"L2"`. `contract` is `strong`, `weak`, `undefined`, `vacuous` or `unknown`.
+- `ok` is true only when every block is L2 with no errors and the text is canonical. `level` is `null`, `"L0"`, `"L1"` or `"L2"`, or `"L2-if"` for a block that relies on a trusted block (section 10), which is as good for `ok`. `contract` is `strong`, `weak`, `undefined`, `vacuous` or `unknown`.
 - `tests` is like `{"seed":1,"passed":227}`, plus `failed` with an input if one broke the contract, `unfinished` if some runs hit the step limit, and `skipped` if a `forall` covered over 2^20 numbers, too many to try. Such runs show nothing wrong and are not counted as passed. `mutants` holds the counts of check 4. `solvers` names the solvers that had to agree. Both are `null` if the block did not get that far.
 - `held_back_by`, `assumes`, `unchecked` and `callers` (sections 8 and 9) appear only when there is something to list. Tests and mutants run the real callees. A callee that breaks its own header is reported there, not in the caller.
 - `undecided` lists the lines of `give` and memory `inv` claims that were left open. Once a run has shown one claim of a safe block to be false, each other claim gets only a few questions to the solver, since the block is refused in any case. Mend the errors first; the next check decides these lines. A passing block never has any.
@@ -399,7 +445,8 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-APPROVAL` | header change that another agent has not approved, or a decision you may not make | keep the header, or propose with `--why` |
 | `E-LOG` `E-FILE` | the approval log is damaged, forged or from another issuer; a file cannot be read or written | restore the log and `tenon.trust` from version control |
 | `E-INTERNAL` | Tenon's own checks disagree | a Tenon bug; report it |
-| `E-TRUSTED` | trusted block without approval | request review |
+| `E-TRUSTED` | a trusted block that another agent has not approved as it stands, or without need; `in` or `out` in a plain block (section 10) | `tenon edit --why`, then another agent approves; call a trusted block |
+| `E-PORT` | no `mov edx, PORT` right above `in` or `out`, a port that is not allowed, or the header lacks its two lines or has them without need | section 10 |
 | `C-VACUOUS` `C-UNDEF` `C-WEAK` `C-LOOSE` `C-MUTANT` `C-CHALLENGED` | contract checks, section 7 | propose a header change |
 
 ## 12. More examples
@@ -568,7 +615,7 @@ block read_msg_trusting
 
 ## 13. Not in v0.1
 
-Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), trusted blocks, hardware access, blocks that run forever, threads, recursion, vector instructions beyond sections 14, 16 and 17, any side-channel claim beyond `secret`, any CPU other than x86-64.
+Pointers stored in memory (store an index), ownership of a piece of a region apart from the whole (section 15 has `live` lines instead), any device but the first serial port, interrupts, devices that use memory by themselves, blocks that run forever, threads, recursion, vector instructions beyond sections 14, 16 and 17, any side-channel claim beyond `secret`, any CPU other than x86-64.
 
 ## 14. Vectors
 

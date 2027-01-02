@@ -15,6 +15,8 @@ pub enum Code {
     Jcc(Cond, i64),
     Jmp(i64),
     Call(i64),
+    /// `out dx, al` when true, else `in al, dx`.
+    Port(bool),
 }
 
 struct Bytes<'a> {
@@ -130,6 +132,7 @@ pub fn decode(all: &[u8]) -> Option<(Code, usize)> {
         (0xf3, 0xa4 | 0xaa) if !s.rex => Code::Plain(Kind::Rep { copy: op == 0xa4 }),
         (0xf3, _) => return None,
         (0, 0x0f) => long(&mut s)?,
+        (0, 0xec | 0xee) if !s.rex => Code::Port(op == 0xee),
         (0, 0xc3) if !s.rex => Code::Plain(Kind::Ret),
         (0, 0xe8) if !s.rex => Code::Call(s.number(4)?),
         (0, 0xe9) if !s.rex => Code::Jmp(s.number(4)?),
@@ -375,6 +378,7 @@ pub fn confirm(blocks: &[&Block], parts: &[Placed]) -> Result<(), Diag> {
                 (Kind::Jcc(c, l), Code::Jcc(d, far)) => c == d && label(l) == Some(end + far),
                 (Kind::Jmp(l), Code::Jmp(far)) => label(l) == Some(end + far),
                 (Kind::Call(n), Code::Call(far)) => block(n) == Some(end + far),
+                (Kind::Port { write, .. }, Code::Port(out)) => write == out,
                 (k, Code::Plain(d)) => k == d,
                 _ => false,
             };

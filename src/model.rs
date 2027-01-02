@@ -9,8 +9,22 @@ use crate::term::*;
 pub const REGS: [&str; 16] = [
     "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
-/// Registers are numbered: 0 to 15 as in `REGS`, then `xmm0` to `xmm15`.
-pub const ALL_REGS: usize = 32;
+/// Registers are numbered: 0 to 15 as in `REGS`, then `xmm0` to `xmm15`, then the device logs.
+pub const ALL_REGS: usize = 48;
+/// The first device log. These are no registers of the CPU and no instruction can name one. Each stands for the bytes
+/// that went through one port in one direction, and holds a pointer to the place of the next one.
+/// The ports are those of the first serial port of a PC, and no others: two logs for each, read and then write.
+pub const LOGS: u8 = 32;
+pub const PORTS: std::ops::Range<u16> = 0x3f8..0x400;
+/// The log of this port and direction, if a block may use the port at all.
+pub fn log_of(port: u64, write: bool) -> Option<u8> {
+    let k = PORTS.map(u64::from).position(|p| p == port)?;
+    Some(LOGS + 2 * k as u8 + write as u8)
+}
+/// The port of a log, and whether it holds what was written.
+pub fn port_of(log: u8) -> (u16, bool) {
+    (PORTS.start + (log - LOGS) as u16 / 2, (log - LOGS) % 2 == 1)
+}
 pub const XMM0: u8 = 16;
 /// The width of a ymm register, which is 256 bits, where a width is a `u8`: 256 does not fit.
 pub const YMM: u8 = 255;

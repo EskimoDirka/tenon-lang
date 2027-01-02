@@ -5,7 +5,7 @@
 use crate::contract::*;
 use crate::calls::regs_written;
 use crate::flow::{followed, target, Flow, Know};
-use crate::model::{self, Flags, Op};
+use crate::model::{self, Flags, Op, LOGS};
 use crate::syntax::*;
 use crate::term::*;
 use crate::Diag;
@@ -24,7 +24,7 @@ pub enum Val {
 }
 /// Nothing is known about register `r`.
 fn junk(r: usize) -> Val {
-    if r < model::XMM0 as usize {
+    if r < model::XMM0 as usize || r >= LOGS as usize {
         Val::Int(var(64))
     } else {
         Val::Vec(std::array::from_fn(|_| var(8)))
@@ -128,7 +128,8 @@ pub fn entry(b: &Block) -> Entry {
             }
         }
     }
-    let mem: Vec<T> = rs.iter().map(|_| arr_var()).collect();
+    // What a block writes to a port starts out as all zeros, so that what it did not use is the same each time.
+    let mem: Vec<T> = rs.iter().map(|r| if r.sent { filled(bv(8, 0)) } else { arr_var() }).collect();
     let bytes = rs.iter().map(|r| elem_off(len_term(&r.len, &names), r.elem)).collect();
     // Regions lie in mapped memory, so a length times its element size stays far below 2^64.
     let mut facts: Vec<Fact> = rs
@@ -242,6 +243,8 @@ impl Exec<'_> {
     fn int(&self, st: &State, r: Reg) -> T {
         match st.regs[r.0 as usize] {
             Val::Int(v) => low(v, r.1),
+            // How many bytes went through the port since entry.
+            Val::Ptr(_, at) if r.0 >= LOGS => at,
             _ => panic!("flow analysis let something else be read as a number"),
         }
     }
@@ -408,6 +411,12 @@ impl Exec<'_> {
                     return Ok(());
                 }
                 Kind::Ins(x) => self.ins(&mut st, x, line),
+                k @ Kind::Port { .. } => {
+                    let (x, log) = k.logged().unwrap();
+                    self.ins(&mut st, &x, line);
+                    let (r, at) = self.at(&st, log);
+                    st.regs[log as usize] = Val::Ptr(r, add(at, b64(1)));
+                }
                 Kind::Vector(v) => self.vector(&mut st, v, line),
             }
             i += 1;
@@ -725,7 +734,13 @@ impl Exec<'_> {
         }
         for o in &c.outs {
             let v = var(64);
+            // The callee's part of a log began at our place in it.
+            let log = c.ins.iter().filter(|x| matches!(x.ty, Ty::Region { .. })).position(|x| x.reg.0 >= LOGS && x.reg == o.reg);
             st.regs[o.reg.0 as usize] = match points_into(&rs, &o.ty) {
+                None if log.is_some() => {
+                    let (p, from) = at[log.unwrap()];
+                    Val::Ptr(p, add(from, v))
+                }
                 // The callee proves this at its `ret`, at L0 and whatever its `give` lines say.
                 Some(k) => {
                     st.facts.push(Fact::new(Formula::plain(pointer_fits(v, len_term(&rs[k].len, &names)))));

@@ -97,6 +97,9 @@ pub fn regs_written(k: &Kind, callees: &Callees) -> Vec<u8> {
             Vector::Four(_, d, _) | Vector::Shuffle(d, ..) | Vector::Along(d, ..) => vec![d],
         },
         Kind::Pop(r) => vec![*r],
+        // `in` sets al. The place in the log moves on.
+        Kind::Port { write: true, log } => vec![*log],
+        Kind::Port { write: false, log } => vec![crate::model::RAX, *log],
         Kind::Rep { copy } => {
             let mut r = vec![crate::model::RCX, crate::model::RDI];
             r.extend(copy.then_some(crate::model::RSI));

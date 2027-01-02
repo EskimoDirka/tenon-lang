@@ -38,7 +38,7 @@ BUGS = [
     ("src/mutate.rs", 'let ok = seen.iter().all(|t| *t == Ok(true));', 'let ok = false;', "every changed result counts as caught"),
     ("src/contract.rs", 'let l = free(name, at, x) && free(name, at, y);', 'let l = true;', "every difference counts as loose"),
     ("src/challenge.rs", 'if r.level != Level::Proven {', 'if false {', "attack code is not checked"),
-    ("src/challenge.rs", 'if print_header(c) != print_header(b) {', 'if false {', "attack code may use another header"),
+    ("src/challenge.rs", 'if print_contract(c) != print_contract(b) {', 'if false {', "attack code may use another header"),
 ]
 
 

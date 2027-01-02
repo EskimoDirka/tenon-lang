@@ -3,7 +3,7 @@
 //! TRUSTED.
 use crate::calls::{regs_written, Callees};
 use crate::contract::{points_into, regions, regs_in, Region};
-use crate::model::{Op, ALL_REGS, RAX, RCX, RDI, RDX, RSI, RSP, XMM0, YMM, ZF};
+use crate::model::{log_of, Op, ALL_REGS, LOGS, RAX, RCX, RDI, RDX, RSI, RSP, XMM0, YMM, ZF};
 use crate::syntax::*;
 use crate::Diag;
 use std::collections::BTreeSet;
@@ -158,6 +158,15 @@ fn shape(b: &Block) -> Result<Vec<Option<usize>>, Diag> {
             }
         }
     }
+    // `parse` has seen to this. Code that is made otherwise gets no further than this.
+    for (i, it) in b.body.iter().enumerate() {
+        if let Kind::Port { write, log } = it.kind {
+            let above = i.checked_sub(1).and_then(|j| names_port(&b.body[j].kind));
+            if above.and_then(|p| log_of(p, write)) != Some(log) {
+                return Err(Diag::new("E-PORT", it.line, "the line above must be `mov edx, PORT`"));
+            }
+        }
+    }
     Ok(ends)
 }
 
@@ -167,6 +176,7 @@ struct Step<'a> {
     line: usize,
     /// What the header says that the CPU has.
     cpu: Option<Cpu>,
+    trusted: bool,
     errs: Vec<Diag>,
 }
 impl Step<'_> {
@@ -176,6 +186,9 @@ impl Step<'_> {
     /// A register read as an integer.
     fn int(&mut self, k: &Kinds, r: Reg) {
         match k.regs[r.0 as usize] {
+            // As a number, how many bytes went through the port so far.
+            Know::Ptr(_) if r.0 >= LOGS => {}
+            _ if r.0 >= LOGS => self.bad("E-PORT", format!("the header has no line `in {}`", reg_name(r))),
             _ if r.0 == RSP => self.bad("E-PTR", "rsp cannot be used as an operand".into()),
             Know::Near(p) => {
                 let n = reg_name((r.0, 64));
@@ -334,6 +347,9 @@ impl Step<'_> {
         for x in &c.b.ins {
             let r = reg_name(x.reg);
             match (&x.ty, k.regs[x.reg.0 as usize]) {
+                (_, Know::Int(_)) if x.reg.0 >= LOGS => {
+                    self.bad("E-PORT", format!("`{name}` uses a port, and this block has to say so too: `in {r}` and `out {r}`"))
+                }
                 (Ty::Int(_), _) => self.int(k, x.reg),
                 (Ty::Ptr(to), at) if at.region().is_some() => {
                     let home = into(k, x);
@@ -351,7 +367,7 @@ impl Step<'_> {
                 (_, Know::Int(_)) => self.bad("E-PTR", format!("{r} is a number here, but `{name}` takes the pointer `{}` in it", x.name)),
             }
         }
-        let outs: Vec<Know> = c.b.outs.iter().map(|o| into(k, o).map_or(Know::Int(o.reg.1), Know::Near)).collect();
+        let outs: Vec<Know> = c.b.outs.iter().map(|o| if o.reg.0 >= LOGS { k.regs[o.reg.0 as usize] } else { into(k, o).map_or(Know::Int(o.reg.1), Know::Near) }).collect();
         for r in &c.b.clobber {
             k.regs[*r as usize] = Know::Int(0);
         }
@@ -377,6 +393,17 @@ impl Step<'_> {
                 k.regs[r as usize] = Know::Ptr(p);
             }
         }
+    }
+    fn port(&mut self, k: &mut Kinds, i: &Kind, log: u8) {
+        let name = reg_name((log, 64));
+        if !self.trusted {
+            self.bad("E-TRUSTED", "only a `trusted block` can talk to a device; call one".into());
+        }
+        if k.regs[log as usize].region().is_none() {
+            return self.bad("E-PORT", format!("the header does not name this port: it needs `in {name}` and `out {name}`"));
+        }
+        // Moving the place on is not looked at here: it stays a pointer into the log.
+        self.ins(k, &i.logged().unwrap().0);
     }
     fn vector(&mut self, k: &mut Kinds, v: &Vector) {
         self.cpu("this instruction", v.needs());
@@ -466,6 +493,7 @@ impl Step<'_> {
                 None => self.bad("E-STACK", "nothing has been pushed here".into()),
             },
             Kind::Rep { copy } => self.rep(k, *copy),
+            Kind::Port { log, .. } => self.port(k, i, *log),
             Kind::Loop { .. } => k.flags = 0,
             Kind::Label(_) | Kind::Jcc(..) | Kind::Jmp(_) | Kind::Ret => {}
         }
@@ -509,7 +537,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
         }
         at[i] = Some(new.clone());
         let mut k = new;
-        let mut s = Step { rs: &rs, callees, line: 0, cpu: b.cpu.map(|c| c.0), errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: 0, cpu: b.cpu.map(|c| c.0), trusted: b.trusted(), errs: vec![] };
         s.item(&mut k, &b.body[i].kind);
         match &b.body[i].kind {
             Kind::Ret => continue,
@@ -530,7 +558,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     let mut needed = false;
     let mut deepest = 0u64;
     for (it, k) in b.body.iter().zip(&at) {
-        let mut s = Step { rs: &rs, callees, line: it.line, cpu: b.cpu.map(|c| c.0), errs: vec![] };
+        let mut s = Step { rs: &rs, callees, line: it.line, cpu: b.cpu.map(|c| c.0), trusted: b.trusted(), errs: vec![] };
         s.item(&mut k.clone(), &it.kind);
         let saved = 8 * k.stack.len() as u64;
         match &it.kind {
@@ -561,6 +589,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
                 for o in &b.outs {
                     let to = points_into(&rs, &o.ty);
                     match k.regs[o.reg.0 as usize] {
+                        _ if o.reg.0 >= LOGS => {}
                         at if to.is_some() && at.region() == to => {}
                         at if to.is_some() && at.region().is_some() => {
                             s.bad("E-PTR", format!("`{}` would lead into another region", o.name))
@@ -583,6 +612,14 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     }
     if let (Some((_, line)), false) = (b.cpu, needed) {
         errs.push(Diag::new("E-CPU", line, "nothing in this block needs this; leave the line out, or every caller needs it too"));
+    }
+    if b.trusted() && !b.body.iter().any(|i| matches!(i.kind, Kind::Port { .. })) {
+        errs.push(Diag::new("E-TRUSTED", b.line, "nothing in this block needs trust; make it a plain `block`"));
+    }
+    for x in b.ins.iter().filter(|x| x.reg.0 >= LOGS) {
+        if !b.body.iter().any(|i| regs_written(&i.kind, callees).contains(&x.reg.0)) {
+            errs.push(Diag::new("E-PORT", x.line, "nothing in this block uses this port; leave out its `in` and `out` lines"));
+        }
     }
     if wrote_flags != b.clobber_flags {
         let m = if wrote_flags { "the body changes the flags; add `flags`" } else { "the body never changes the flags" };
@@ -619,6 +656,7 @@ fn writes(b: &Block, callees: &Callees, at: &[Kinds], h: usize, end: usize) -> L
                 callees[n].b.ins.iter().filter(mutable).for_each(|x| through(x.reg.0));
             }
             Kind::Rep { .. } => through(RDI),
+            Kind::Port { write: true, log } => through(*log),
             Kind::Vector(Vector::Store(m, _) | Vector::Vstore(m, _)) => through(m.base),
             Kind::Push(_) => {
                 info.slots.insert(at[i].stack.len());

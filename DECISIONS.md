@@ -753,6 +753,7 @@ Changed by D70: `rep movsb` and `rep stosb` come before step 4.
 | Parser, control-flow, register, stack and call-graph checks | `src/syntax.rs`, `src/flow.rs`, `src/calls.rs` |
 | Contract meaning and obligations | `src/contract.rs`, `src/symex.rs` |
 | Secrets | `src/secret.rs` |
+| What a device does: the `assume` lines of trusted blocks, and who approved them | each program and its log (D162) |
 | Verdicts | `src/check.rs` (levels and contract checks) |
 | Approvals, for who may change a header | `src/log.rs`, `src/edit.rs`, `src/keys.rs`, the `ed25519-dalek` crate, the issuer named in `tenon.trust` |
 | Interpreter and input generator, for L1 | `src/interp.rs` |
@@ -1655,3 +1656,23 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Definitions:** the functions and constants of the standard stand once, in `defs fips180`. What speaks of the message, such as its padding, stays in the headers, as a set knows no block's inputs. Five of the eight old blocks keep their `rev`. The headers of the other three had an unused `def` or another order, so their new text went to another agent for approval.
 - **Figures:** `evidence/sha256/README.md`. 2 to 4 times faster than before, 1.2 times the time of Rust's crate on long messages and up to 1.9 times on the shortest.
 - **Tests:** the C program runs with both versions, 8 more mistakes are refused, and 100,000 random messages are compared with the crate.
+
+## D162. Trusted blocks, and a first device: the serial port of a PC
+
+- **Question:** a driver has to talk to a device, and no proof reaches into a device. What may be believed, who says so, and how little can it be?
+- **Ron's decision** (2027-01-02, for the first driver only, the 16550 serial port of a PC; a second one needs a new question to Ron):
+  1. Only blocks marked trusted may talk to a device, and only at the device addresses that they name. Tenon enforces this.
+  2. They get no other freedom. Memory, registers and stack are checked as everywhere else.
+  3. What is believed about the device is written down. Every report lists it and says "proven if this holds", never just "proven".
+  4. A second agent compares each trusted block with the manual of the device and signs it before it counts.
+  5. Still forbidden: devices that write to memory by themselves, interrupts, and switching off any check.
+- **First device:** options were the serial port, the VGA text screen and a network card. The serial port has the smallest manual, needs no memory shared with a device and no interrupts, and every kernel starts with it.
+- **Options for the contract:** (a) a trusted block is believed as a whole, as `unsafe` code is in Rust: then nothing is known about which bytes were sent; (b) a model of the device inside Tenon, as in the [verified Pancake driver](https://arxiv.org/abs/2501.08249): strong statements, but the model is a large thing to trust, and there is one for each device; (c) the bytes that went through each port are part of the contract, as regions that stand for no memory.
+- **Choice:** (c). That the right bytes go to the right port in the right order is proven. Only what the chip does with them is believed, and that is one or two sentences for each block.
+- **How:** each port and direction has a log, a register number that no instruction can name (`src/model.rs`). It holds a pointer to the next place of its region, so `out dx, al` is a store there and one step on, and `in al, dx` a load. Bounds, aliasing, loops, calls and the one-result check needed no new rules. A log of writes starts with zeros, and the contract cannot ask for anything in it on entry. Answers of the device are any bytes at all: no `need` can speak of them.
+- **The port stands in the code:** `mov edx, PORT` right above. So no port is ever computed, and who reads the block sees which one is meant. The eight ports of the first serial port are the only ones that Tenon knows.
+- **Approval:** the header that gets fingerprinted, logged and approved is the whole text for a trusted block. So every rule about headers from D33 holds for its code too, also that callers are checked again after a change.
+- **Level:** `L2-if` is a word of its own, so that nobody who looks for `L2` takes it for a full proof. `ok` stays true, because all that can be proven is proven and the rest was approved.
+- **Not in the contract:** in which order two different ports were used. One log for all ports would say it, but every contract would have to speak of positions in it. The approver reads the order; the blocks are short.
+- **Short reference:** unchanged. `tenon help 10` has it all, and `E-TRUSTED` and `E-PORT` lead there. So nothing that agents read for everyday code is different, and by D160 no agent test is needed.
+- **Tests:** `tests/ports.rs`; planted bugs in `evidence/ports/sabotage.py`. `tests/com1/run.sh` runs the driver on a PC emulated by QEMU 8.2 and compares every byte.

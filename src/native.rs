@@ -162,6 +162,7 @@ pub fn patient<X>(mut f: impl FnMut() -> std::io::Result<X>) -> std::io::Result<
 }
 
 pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
+    assert!(b.ins.iter().all(|x| x.reg.0 < crate::model::LOGS), "this block needs a device");
     let code = Map::code(&image(&link(b, callees)));
     let rs = regions(b);
     let mem: Vec<Guarded> = input.mem.iter().map(|m| Guarded::new(m, end)).collect();

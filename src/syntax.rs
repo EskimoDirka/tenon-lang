@@ -1,7 +1,7 @@
 //! Text to tree and back. `print` gives the one canonical form (SPEC section 9).
 //!
 //! TRUSTED: what is checked is the tree, so a wrong parse would check the wrong program.
-use crate::model::{Cond, Op, ALL_REGS, REGS, XMM0, YMM};
+use crate::model::{log_of, port_of, Cond, Op, LOGS, REGS, XMM0, YMM};
 use crate::term::mask;
 use crate::Diag;
 
@@ -305,10 +305,29 @@ pub enum Kind {
     Pop(u8),
     /// `rep movsb` when true, `rep stosb` when false.
     Rep { copy: bool },
+    /// `out dx, al` when `write`, else `in al, dx`. `log` belongs to the port that the `mov edx, PORT` on the line above names.
+    Port { write: bool, log: u8 },
     Call(String),
     Ret,
     Label(String),
     Loop { name: String, inv: Vec<Clause>, dec: Clause },
+}
+impl Kind {
+    /// What `in` and `out` do with the log of their port: move one byte between al and its next place.
+    /// The place then moves on by one.
+    pub fn logged(&self) -> Option<(Ins, u8)> {
+        let Kind::Port { write, log } = *self else { return None };
+        let (al, next) = (Opnd::Reg((crate::model::RAX, 8)), Opnd::Mem(Mem { size: 1, base: log, index: None, disp: 0 }));
+        let (dst, src) = if write { (next, al) } else { (al, next) };
+        Some((Ins { op: Op::Mov, dst, src }, log))
+    }
+}
+/// The port that `in` and `out` use on the line below this one.
+pub fn names_port(k: &Kind) -> Option<u64> {
+    match k {
+        Kind::Ins(Ins { op: Op::Mov, dst: Opnd::Reg((crate::model::RDX, 32)), src: Opnd::Imm(p) }) => Some(*p),
+        _ => None,
+    }
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
@@ -332,6 +351,8 @@ pub struct Source {
 pub struct Block {
     pub name: String,
     pub line: usize,
+    /// What a `trusted` block takes for granted about the device, in words, with the lines. Empty for any other block.
+    pub assume: Vec<(String, usize)>,
     pub ins: Vec<Bind>,
     pub outs: Vec<Bind>,
     pub clobber: Vec<u8>,
@@ -363,6 +384,9 @@ pub struct Block {
     pub body: Vec<Item>,
 }
 impl Block {
+    pub fn trusted(&self) -> bool {
+        !self.assume.is_empty()
+    }
     pub fn avx2(&self) -> bool {
         self.cpu.is_some_and(|c| c.0 == Cpu::Avx2)
     }
@@ -428,9 +452,14 @@ pub fn reg(name: &str) -> Option<Reg> {
             return Some((i as u8, *w));
         }
     }
+    for (kind, write) in [("rd", false), ("wr", true)] {
+        if let Some(p) = name.strip_prefix(kind).filter(|p| p.len() == 3 && !p.contains(|c: char| c.is_ascii_uppercase() || c == '+')) {
+            return Some((log_of(u64::from_str_radix(p, 16).ok()?, write)?, 64));
+        }
+    }
     for (kind, w) in [("xmm", 128), ("ymm", YMM)] {
         if let Some(n) = name.strip_prefix(kind) {
-            let r = (XMM0..ALL_REGS as u8).find(|r| (r - XMM0).to_string() == n)?;
+            let r = (XMM0..LOGS).find(|r| (r - XMM0).to_string() == n)?;
             return Some((r, w));
         }
     }
@@ -444,6 +473,10 @@ pub fn reg(name: &str) -> Option<Reg> {
     (i >= 8).then_some((i as u8, w))
 }
 pub fn reg_name((r, w): Reg) -> String {
+    if r >= LOGS {
+        let (port, write) = port_of(r);
+        return format!("{}{port:03x}", if write { "wr" } else { "rd" });
+    }
     if r >= XMM0 {
         return format!("{}mm{}", if w == YMM { 'y' } else { 'x' }, r - XMM0);
     }
@@ -468,6 +501,7 @@ enum Tok {
     Num(u64),
     Big(Vec<u64>),
     Sym(&'static str),
+    Text(String),
 }
 const SYMS: [&str; 31] = [
     ">>", "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "=", "<", ">", "+", "-", "*", "!", "(", ")", "[", "]", "{", "}",
@@ -506,6 +540,10 @@ fn lex(no: usize, s: &str) -> R<Line> {
                 toks.push(Tok::Word(w.into()));
             }
             n
+        } else if c == '"' {
+            let Some(n) = rest[1..].find('"') else { return err(no, "this text has no closing `\"`") };
+            toks.push(Tok::Text(rest[1..1 + n].into()));
+            n + 2
         } else if let Some(y) = SYMS.iter().find(|y| rest.starts_with(**y)) {
             toks.push(Tok::Sym(y));
             y.len()
@@ -535,6 +573,7 @@ impl Line {
             Some(Tok::Num(n)) => format!("`{n}`"),
             Some(Tok::Big(_)) => "a number from 2^64 on".into(),
             Some(Tok::Sym(s)) => format!("`{s}`"),
+            Some(Tok::Text(_)) => "a text".into(),
         }
     }
     fn fail<X>(&self, want: &str) -> R<X> {
@@ -582,7 +621,15 @@ impl Line {
         }
         self.fail(what)
     }
+    /// A register that an instruction can name.
     fn reg(&mut self) -> R<Reg> {
+        let no = self.no;
+        match self.reg_or_log()? {
+            r if r.0 >= LOGS => err(no, format!("`{0}` stands for what went through a port; only `in`, `out`, `inv` and `dec` lines can name it", reg_name(r))),
+            r => Ok(r),
+        }
+    }
+    fn reg_or_log(&mut self) -> R<Reg> {
         let w = self.word("a register")?;
         match reg(&w) {
             Some(r) => Ok(r),
@@ -726,7 +773,7 @@ impl Line {
             if let Some(Tok::Word(w)) = self.peek() {
                 if let Some(r) = reg(w) {
                     self.at += 1;
-                    if r.0 >= XMM0 {
+                    if (XMM0..LOGS).contains(&r.0) {
                         return err(self.no, "a contract line cannot name a vector register");
                     }
                     return Ok(Expr::Reg(r));
@@ -833,7 +880,7 @@ impl Line {
         Ok((n, Clause { e: self.expr()?, line: self.no }, params))
     }
     fn bind(&mut self) -> R<Bind> {
-        let reg = self.reg()?;
+        let reg = self.reg_or_log()?;
         self.want("=")?;
         let name = self.name()?;
         self.want(":")?;
@@ -1021,6 +1068,15 @@ impl Line {
                 }
                 return Ok(if m == "push" { Kind::Push(r.0) } else { Kind::Pop(r.0) });
             }
+            "in" | "out" => {
+                let write = m == "out";
+                let want = if write { ["dx", "al"] } else { ["al", "dx"] };
+                if !(self.eat(want[0]) && self.eat(",") && self.eat(want[1])) {
+                    return bad(format!("`{m}` has one form: `{m} {}, {}`", want[0], want[1]));
+                }
+                // `block` fills in the log, since the port is on the line above.
+                return Ok(Kind::Port { write, log: LOGS });
+            }
             "rep" => {
                 let copy = match self.toks.get(1) {
                     Some(Tok::Word(w)) if w == "movsb" => true,
@@ -1041,7 +1097,7 @@ impl Line {
         let Some(op) = OPS.iter().find(|o| o.0 == m).map(|o| o.1) else {
             return bad(format!("`{m}` is not a Tenon instruction"));
         };
-        if self.toks.iter().any(|t| matches!(t, Tok::Word(w) if reg(w).is_some_and(|r| r.0 >= XMM0))) {
+        if self.toks.iter().any(|t| matches!(t, Tok::Word(w) if reg(w).is_some_and(|r| (XMM0..LOGS).contains(&r.0)))) {
             return bad(format!("`{m}` does not take vector registers; see `tenon help vectors`"));
         }
         for t in &self.toks {
@@ -1203,6 +1259,7 @@ impl Block {
         Block {
             name,
             line,
+            assume: vec![],
             ins: vec![],
             outs: vec![],
             clobber: vec![],
@@ -1230,9 +1287,7 @@ impl Block {
 
 fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>, sets: &[&Defs]) -> R<Block> {
     let mut l = it.next().unwrap();
-    if l.is("trusted") {
-        return Err(Diag::new("E-TRUSTED", l.no, "trusted blocks are not in v0.1"));
-    }
+    let trusted = l.eat("trusted");
     l.want("block")?;
     let mut b = Block::empty(l.name()?, l.no);
     l.end()?;
@@ -1248,6 +1303,14 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>, sets: &[&Defs])
         }
         let k = l.word("a header line or `{`")?;
         match k.as_str() {
+            "assume" => {
+                let Some(Tok::Text(t)) = l.peek().cloned() else { return l.fail("a text in quotes") };
+                l.at += 1;
+                if t.trim() != t || t.len() < 10 || !t.chars().all(|c| (' '..='~').contains(&c)) || b.assume.iter().any(|a| a.0 == t) {
+                    return err(l.no, "say in a few plain words what is taken for granted about the device, each thing once");
+                }
+                b.assume.push((t, l.no));
+            }
             "in" => b.ins.push(l.bind()?),
             "out" => b.outs.push(l.bind()?),
             "clobber" => {
@@ -1336,6 +1399,12 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>, sets: &[&Defs])
     if b.clobber_line == 0 || b.stack_line == 0 || b.give.is_empty() {
         return err(last, "the header needs `clobber`, `stack` and at least one `give`");
     }
+    if trusted && b.assume.is_empty() {
+        return Err(Diag::new("E-TRUSTED", b.line, "a trusted block must say what it takes for granted about the device: `assume \"..\"`"));
+    }
+    if let (false, Some((_, line))) = (trusted, b.assume.first()) {
+        return Err(Diag::new("E-TRUSTED", *line, "only a `trusted block` can take something for granted"));
+    }
     loop {
         let mut l = it.next().ok_or(eof_err.clone())?;
         let line = l.no;
@@ -1369,7 +1438,18 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>, sets: &[&Defs])
             }
             Kind::Loop { name, inv, dec: Clause { e: l.expr()?, line: l.no } }
         } else {
-            l.ins()?
+            match l.ins()? {
+                Kind::Port { write, .. } => {
+                    let port = b.body.last().and_then(|i: &Item| names_port(&i.kind));
+                    let Some(log) = port.and_then(|p| log_of(p, write)) else {
+                        let (a, z) = (crate::model::PORTS.start, crate::model::PORTS.end - 1);
+                        let m = format!("the line above must be `mov edx, PORT` with a port from {a:#x} to {z:#x}, written as a number");
+                        return Err(Diag::new("E-PORT", line, m));
+                    };
+                    Kind::Port { write, log }
+                }
+                k => k,
+            }
         };
         l.end()?;
         b.body.push(Item { line, kind });
@@ -1737,6 +1817,7 @@ pub fn print_kind(k: &Kind) -> String {
         Kind::Push(r) => format!("push {}", REGS[*r as usize]),
         Kind::Pop(r) => format!("pop {}", REGS[*r as usize]),
         Kind::Rep { copy } => format!("rep {}", if *copy { "movsb" } else { "stosb" }),
+        Kind::Port { write, .. } => (if *write { "out dx, al" } else { "in al, dx" }).into(),
         Kind::Call(n) => format!("call {n}"),
         Kind::Ret => "ret".into(),
         Kind::Label(n) => format!("@{n}:"),
@@ -1782,11 +1863,17 @@ pub const LISTED: [u8; 31] = [
 ];
 
 /// With all that the contract means, also what comes from sets: what callers rely on, and what gets approved.
+/// Of a trusted block this is the whole block: no change to one goes without another agent's approval.
 pub fn print_header(b: &Block) -> String {
+    header(b, true) + &if b.trusted() { body(b) } else { String::new() }
+}
+/// What the block promises, without its code, also of a trusted block.
+pub fn print_contract(b: &Block) -> String {
     header(b, true)
 }
 fn header(b: &Block, full: bool) -> String {
-    let mut s = format!("block {}\n", b.name);
+    let mut s = format!("{}block {}\n", if b.trusted() { "trusted " } else { "" }, b.name);
+    b.assume.iter().for_each(|a| s += &format!("  assume \"{}\"\n", a.0));
     b.ins.iter().for_each(|x| s += &print_bind("in", x));
     b.outs.iter().for_each(|x| s += &print_bind("out", x));
     let mut c: Vec<String> = LISTED.iter().filter(|r| b.clobber.contains(r)).map(|r| reg_name((*r, 64))).collect();
@@ -1819,11 +1906,12 @@ fn header(b: &Block, full: bool) -> String {
 /// The first line that gives something up and so needs another agent's yes even in a new block.
 pub fn gives_up(b: &Block) -> Option<(usize, &'static str)> {
     let loose = b.loose.first().map(|l| (l.line, "loose"));
-    loose.or(b.reveal.first().map(|x| (x.1, "reveal")))
+    let trusted = b.trusted().then_some((b.line, "trusted"));
+    trusted.or(loose).or(b.reveal.first().map(|x| (x.1, "reveal")))
 }
 /// The block with all that it means, which can be read without the rest of the file.
 pub fn print_block(b: &Block) -> String {
-    print_header(b) + &body(b)
+    header(b, true) + &body(b)
 }
 /// The block as the file has it, with its `use` lines.
 pub fn print_short(b: &Block) -> String {
@@ -1831,12 +1919,16 @@ pub fn print_short(b: &Block) -> String {
 }
 fn body(b: &Block) -> String {
     let mut s = String::from("{\n");
-    for i in &b.body {
+    for (n, i) in b.body.iter().enumerate() {
         s += match i.kind {
             Kind::Label(_) | Kind::Loop { .. } => "",
             _ => "  ",
         };
-        s += &print_kind(&i.kind);
+        // A port in hexadecimal, as in the name of its log.
+        s += &match (names_port(&i.kind), b.body.get(n + 1).map(|i| &i.kind)) {
+            (Some(p), Some(Kind::Port { .. })) => format!("mov edx, {p:#x}"),
+            _ => print_kind(&i.kind),
+        };
         s += "\n";
         if let Kind::Loop { inv, dec, .. } = &i.kind {
             inv.iter().for_each(|c| s += &format!("  inv {}\n", print_expr(&c.e)));

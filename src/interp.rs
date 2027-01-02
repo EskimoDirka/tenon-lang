@@ -3,7 +3,7 @@
 use crate::calls::regs_written;
 use crate::contract::*;
 use crate::flow::{followed, target, Flow};
-use crate::model::{self, Flags, Op};
+use crate::model::{self, Flags, Op, LOGS};
 use crate::syntax::*;
 use crate::term::{as_bool, as_const, b64, bv, zx};
 
@@ -26,7 +26,7 @@ pub enum V {
 pub type Regs = [V; model::ALL_REGS];
 /// These sixteen, and 0 in every vector register.
 pub fn no_vectors(r: [V; 16]) -> Regs {
-    std::array::from_fn(|k| if k < 16 { r[k] } else { V::Vec(0) })
+    std::array::from_fn(|k| if k < 16 { r[k] } else if k < LOGS as usize { V::Vec(0) } else { V::Int(0) })
 }
 #[derive(Clone, Debug)]
 pub struct Fail {
@@ -88,7 +88,9 @@ fn byte_len(r: &Region, ints: &[(String, u64)]) -> Option<usize> {
 pub fn allowed(b: &Block, rs: &[Region], i: &Input) -> Option<()> {
     let ints = |n: &str| i.ints.iter().find(|x| x.0 == n).map(|x| x.1);
     let w = World { b, regions: rs, ints: &ints, reg: &|_| None, now: &i.mem, entry: &i.mem, seqs: &Default::default() };
-    (pointers_fit(b, rs, &i.ints) && b.need.iter().all(|c| w.truth(&c.e) == Ok(true))).then_some(())
+    // Nothing has been sent yet.
+    let empty = rs.iter().zip(&i.mem).all(|(r, m)| !r.sent || m.iter().all(|x| *x == 0));
+    (empty && pointers_fit(b, rs, &i.ints) && b.need.iter().all(|c| w.truth(&c.e) == Ok(true))).then_some(())
 }
 
 /// The `style` of fresh memory: every byte is 0. Chance would not find that.
@@ -99,7 +101,7 @@ pub fn fill(rs: &[Region], ints: &[(String, u64)], rng: &mut Rng, style: u64) ->
     rs.iter()
         .map(|r| {
             let n = byte_len(r, ints)?;
-            if style == ZERO {
+            if style == ZERO || r.sent {
                 return Some(vec![0; n]);
             }
             let mut m: Vec<u8> = (0..n).map(|_| if style % 2 == 0 { rng.next() % 4 } else { rng.next() % 256 } as u8).collect();
@@ -309,7 +311,7 @@ pub fn run_traced(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Op
 }
 fn launch(b: &Block, flow: &Flow, input: &Input, proofs: bool, trace: Option<&mut Vec<Step>>, seqs: &Seqs) -> Option<Result<Done, Box<Fail>>> {
     let mut rng = Rng(input.mem.iter().map(|m| m.len() as u64).sum());
-    let mut start: Regs = std::array::from_fn(|r| if r < 16 { V::Int(rng.next()) } else { V::Vec((rng.next() as u128) << 64 | rng.next() as u128) });
+    let mut start: Regs = std::array::from_fn(|r| if r >= LOGS as usize { V::Int(0) } else if r < 16 { V::Int(rng.next()) } else { V::Vec((rng.next() as u128) << 64 | rng.next() as u128) });
     let rs = regions(b);
     let (mut p, mut n) = (0, 0);
     for x in &b.ins {
@@ -432,6 +434,14 @@ fn enter(
                     return fail(&m, "E-BOUNDS", line, Some(a), Some(String::new()));
                 }
             }
+            k @ Kind::Port { .. } => {
+                let (x, log) = k.logged()?;
+                if let Err(a) = m.step(&x) {
+                    return fail(&m, "E-BOUNDS", line, Some(a), Some(String::new()));
+                }
+                let V::Ptr(r, at) = m.regs[log as usize] else { return None };
+                m.regs[log as usize] = V::Ptr(r, at + 1);
+            }
             Kind::Loop { .. } if !proofs => m.flags = Flags::default(),
             Kind::Loop { inv, dec, .. } => {
                 let (mut skipped, mut wrong) = (false, vec![]);
@@ -545,6 +555,7 @@ impl Machine {
     pub fn int(&self, r: Reg) -> Option<u64> {
         match self.regs[r.0 as usize] {
             V::Int(v) => Some(low(v, r.1)),
+            V::Ptr(_, at) if r.0 >= LOGS => Some(at),
             _ => None,
         }
     }
@@ -790,7 +801,7 @@ impl Machine {
             Vector::Vhalves(d, a, b, n) => (d, fold2(model::vhalves(self.wide(a), self.wide(b), n))),
             Vector::Vpmovmskb(d, s) => (d, V::Int(num(model::vpmovmskb(self.wide(s))))),
             Vector::Vzeroupper => {
-                for r in model::XMM0..model::ALL_REGS as u8 {
+                for r in model::XMM0..LOGS {
                     if let V::Wide(..) = self.regs[r as usize] {
                         self.regs[r as usize] = fold(model::lower(self.wide(r)));
                     }

@@ -3,6 +3,7 @@
 //!
 //! TRUSTED: `resolve` and `Cx`.
 use crate::long::*;
+use crate::model::LOGS;
 use crate::syntax::*;
 use crate::term::*;
 use crate::Diag;
@@ -34,17 +35,25 @@ pub struct Region {
     pub mutable: bool,
     pub elem: u8,
     pub len: Len,
+    /// What the block writes to a port. All zeros on entry.
+    pub sent: bool,
 }
 pub fn regions(b: &Block) -> Vec<Region> {
     b.ins
         .iter()
         .filter_map(|x| match &x.ty {
             Ty::Region { mutable, elem, len } => {
-                Some(Region { name: x.name.clone(), mutable: *mutable, elem: *elem, len: len.clone() })
+                Some(Region { name: x.name.clone(), mutable: *mutable, elem: *elem, len: len.clone(), sent: *mutable && x.reg.0 >= LOGS })
             }
             _ => None,
         })
         .collect()
+}
+
+/// Names of the regions that stand for what goes through a port: for reading, or for writing.
+pub fn logs(b: &Block, write: bool) -> Vec<&str> {
+    let is = |x: &&Bind| x.reg.0 >= LOGS && crate::model::port_of(x.reg.0).1 == write;
+    b.ins.iter().filter(is).map(|x| x.name.as_str()).collect()
 }
 
 /// The region that a `ptr` name points into, by number.
@@ -310,6 +319,15 @@ impl Rs<'_> {
         let Some(r) = self.regions.iter().find(|x| x.name == *region) else {
             return self.bad(format!("`{region}` is not a region"));
         };
+        // What a device will answer is no input that a caller could promise anything about. And a log that is
+        // written starts empty, so nothing but results can speak of it.
+        let write = logs(self.b, true).contains(&region);
+        if write || logs(self.b, false).contains(&region) {
+            let seq = self.place == Place::Seq && !write;
+            if old || !seq && !matches!(self.place, Place::Give | Place::Inv) {
+                return self.bad(format!("`{region}` is what goes through a port; only `give` and `inv` lines can read it, without `old`, and a `seq` line what comes from the device"));
+            }
+        }
         if old && !r.mutable {
             return self.bad(format!("`old {region}[..]`: a read-only region cannot change; drop `old`"));
         }
@@ -346,6 +364,17 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
             if list[..i].iter().any(|y| y.reg.0 == x.reg.0) {
                 return bad(x.line, format!("{r} appears twice in `{what}` lines"));
             }
+            if x.reg.0 >= LOGS {
+                let (write, place) = (crate::model::port_of(x.reg.0).1, &x.ty);
+                let (region, count) = (if write { "&mut [u8; N]" } else { "&[u8; N]" }, format!("out {r} = NAME: u64"));
+                let fits = match what {
+                    "in" => matches!(place, Ty::Region { mutable, elem: 1, .. } if *mutable == write) && b.outs.iter().any(|o| o.reg == x.reg),
+                    _ => *place == Ty::Int(64) && b.ins.iter().any(|i| i.reg == x.reg),
+                };
+                if !fits {
+                    return Err(Diag::new("E-PORT", x.line, format!("a block that uses this port has both lines: `in {r} = NAME: {region}`, the bytes with room for the most that it may pass, and `{count}`, how many it passed")));
+                }
+            }
             match &x.ty {
                 Ty::Region { .. } if what == "out" => {
                     return Err(Diag::new("E-PTR", x.line, "a block cannot return a region; return `ptr REGION`, a pointer into one that it was given"))
@@ -364,7 +393,7 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
                     if x.reg.1 != 64 {
                         return bad(x.line, format!("a pointer needs the 64-bit register {r}"));
                     }
-                    if !b.ins.iter().any(|y| y.name == *to && matches!(y.ty, Ty::Region { .. })) {
+                    if !b.ins.iter().any(|y| y.name == *to && y.reg.0 < LOGS && matches!(y.ty, Ty::Region { .. })) {
                         return bad(x.line, format!("`{to}` is not a region of this block"));
                     }
                 }
@@ -466,6 +495,9 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         let Some(x) = b.ins.iter().find(|x| x.name == *n) else {
             return bad(*line, format!("`{n}` is not an `in` name"));
         };
+        if x.reg.0 >= LOGS {
+            return bad(*line, format!("`{n}` is what goes through a port, and that cannot be secret"));
+        }
         if matches!(x.ty, Ty::Ptr(_)) {
             return bad(*line, format!("`{n}` is a pointer, and an address cannot be secret"));
         }
@@ -475,6 +507,9 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
     }
     for (i, (n, line)) in b.reveal.iter().enumerate() {
         let out = b.outs.iter().any(|o| o.name == *n);
+        if b.ins.iter().chain(&b.outs).any(|x| x.name == *n && x.reg.0 >= LOGS) {
+            return bad(*line, format!("`{n}` is what goes through a port, and that is never secret"));
+        }
         if !out && !b.ins.iter().any(|x| x.name == *n && matches!(x.ty, Ty::Region { mutable: true, .. })) {
             return bad(*line, format!("`{n}` must be an `out` name or a `&mut` region"));
         }

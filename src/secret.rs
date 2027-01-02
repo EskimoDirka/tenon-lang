@@ -15,7 +15,7 @@ use crate::syntax::*;
 use crate::Diag;
 
 /// What may hold something that depends on a secret.
-#[derive(Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq)]
 struct Taint {
     regs: [bool; ALL_REGS],
     flags: bool,
@@ -230,6 +230,12 @@ impl Walk<'_> {
                 t.old[*r as usize] = t.slots.get(t.stack.len()).is_some_and(|s| *s);
             }
             Kind::Rep { copy } => self.rep(k, t, *copy),
+            Kind::Port { write, .. } => {
+                if *write && t.regs[RAX as usize] {
+                    self.bad("this sends a secret to a device".into());
+                }
+                self.ins(k, t, &i.logged().unwrap().0);
+            }
             Kind::Jcc(..) if t.flags => self.bad("this jump depends on a secret".into()),
             Kind::Ret => self.wiped(t),
             Kind::Label(_) | Kind::Loop { .. } | Kind::Jcc(..) | Kind::Jmp(_) => {}
@@ -243,7 +249,8 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
         return vec![];
     }
     let is = |n: &str| b.secret.iter().any(|s| s.0 == n);
-    let mut start = Taint { mem: rs.iter().map(|r| is(&r.name)).collect(), ..Taint::default() };
+    let none = [false; ALL_REGS];
+    let mut start = Taint { regs: none, flags: false, mem: rs.iter().map(|r| is(&r.name)).collect(), stack: vec![], old: none, slots: vec![] };
     for x in b.ins.iter().filter(|x| matches!(x.ty, Ty::Int(_))) {
         start.regs[x.reg.0 as usize] = is(&x.name);
     }
