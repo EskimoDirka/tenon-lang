@@ -1697,3 +1697,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Measured:** the mistake is refused in 27 to 37 s. Of 434 random wrong versions of the library, the samples and the test programs (one or two for each block and seed, without the three slowest blocks), 7 leave a long question open, and all 7 get the same report as before, with the same repairs and the same open lines. The others ask the same questions as before. The reviewer tried 114 more, mostly of SHA-256. The limit acted in 8: 6 got the same verdict and level, and 2 got an answer in 10 and 15 s where there was none after 400 s. An error that only a later question would have shown can move to `undecided`: one `E-GIVE` of a wrong `sha256_schedule` did.
 - **Soundness:** as in D155, it can only turn an answer into "unknown".
 - **Tests:** `a_limit_ends_after_a_long_open_question`, the mistake itself in `tests/sha256.rs`, and four planted bugs in `evidence/speed/sabotage.py`.
+
+## D165. SHA-256 on short messages: the constants come with the rounds
+
+- **Question:** up to 64 bytes `sha256_sha` took 1.2 to 1.4 times as long as Rust's crate (D163). Where does the time go, and does less of it need a language feature?
+- **Measured first,** on the finished code, changed by hand and not proven. (1) About half of it was our benchmark: it cleared `work` before each call, 544 bytes, which neither the code nor the contract needs. Without that the old code took 1.08 to 1.19 times as long. (2) Before the first round the CPU had to take in the 96 instructions that write the table of constants. (3) `work` was wiped 8 bytes at a time. (4) Between two blocks the state goes through memory, about 1 ns for each block.
+- **Options for (2):** (a) constant data in the language; (b) the constants in the code of every block, without a table: as fast up to 119 bytes, but 5 % slower from 1 KB on; (c) only the first block of a message has them in its code, and writes the table for the others.
+- **Choice:** (c), which is as fast as a ready table up to 64 bytes and 1 to 2 % slower above. The CPU loads the constants while it waits for the rounds. `sha256_digest_sha` wipes 16 bytes at a time. The contract of `sha256_sha` is the same. `sha256_table_sha` is gone.
+- **For (4)** a loop or a contract would have to name `xmm` registers. That is a language feature for 3 % on long messages, so not now (GAPS.md).
+- **What the proofs wanted:** the table as a region of its own in `sha256_first_sha`. As a part of `work` the solver had no answer after 6 minutes, apart from it half a minute. And `sha256_open_sha` between that block and the one that knows the message: without it 3 of 4 other solver seeds failed.
+- **Figures:** `evidence/sha256/README.md`.

@@ -74,12 +74,18 @@ fn mistakes_with_the_sha_instructions_are_refused() {
         ("sha256_words_sha", "  mov rax, 0x405060700010203\n", "  mov rax, 0x405060700010302\n", "E-INV"),
         ("sha256_words_sha", "  add r8, 16\n", "  add r8, 15\n", "E-BOUNDS"),
         ("sha256_words_sha", "  add r10, 14\n", "  add r10, 15\n", "E-INV"),
-        ("sha256_table_sha", "  punpcklqdq xmm0, xmm1\n", "  punpcklqdq xmm0, xmm0\n", "E-GIVE"),
+        // The sum is right, but the table that later blocks read is not.
+        ("sha256_first_sha", "  movdqu xmmword [r8 + 48], xmm0\n", "  movdqu xmmword [r8 + 32], xmm0\n", "E-GIVE"),
+        ("sha256_first_sha", "  mov rax, 0x766a0abb650a7354\n", "  mov rax, 0x766a0abb650a7355\n", "E-GIVE"),
+        ("sha256_open_sha", "  lea r8, [rdi + 288]\n", "  lea r8, [rdi + 284]\n", "E-CALL"),
+        ("sha256_digest_sha", "  movdqu xmmword [rdi + 64], xmm0\n", "  movdqu xmmword [rdi + 65], xmm0\n", "E-GIVE"),
         ("sha256_turn_sha", "  palignr xmm7, xmm5, 4\n", "  palignr xmm7, xmm5, 8\n", "E-GIVE"),
         // Long questions about the other claims must not hold up the answer (D164).
         ("sha256_turn_sha", "  paddd xmm1, xmm5\n", "  paddd xmm1, xmm6\n", "E-GIVE"),
         ("sha256_sha", "  lea r13, [rsi + 8]\n", "  lea r13, [rsi + 9]\n", "E-CALL"),
         ("sha256_sha", "  mov rax, 0x510e527f9b05688c\n", "  mov rax, 0x510e527f9b05688d\n", "E-INV"),
+        ("sha256_sha", "  call sha256_begin_sha\n", "", "E-INV"),
+        ("sha256_sha", "  mov r14d, 1\n", "  xor r14d, r14d\n", "E-INV"),
         ("sha256_sha", "  movq xmm2, rax\n", "", "E-SECRET"),
         ("sha256_sha", "  cpu sha\n", "", "E-CPU"),
     ]);

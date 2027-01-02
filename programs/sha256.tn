@@ -950,8 +950,6 @@ block sha256_sha
   lea r13, [rsi + 8]
   shr r13, 6
   add r13, 1
-  lea rdi, [rcx + 288]
-  call sha256_table_sha
   mov rdi, rcx
   mov rax, 0x510e527f9b05688c
   movq xmm0, rax
@@ -965,22 +963,28 @@ block sha256_sha
   movq xmm1, rax
   punpcklqdq xmm0, xmm1
   movdqu xmmword [rdi + 272], xmm0
-  xor r14d, r14d
+  mov rsi, rbx
+  mov rdx, rbp
+  xor ecx, ecx
+  call sha256_begin_sha
+  mov r14d, 1
 loop @next
-  inv r14 < r13
+  inv r14 <= r13
   inv forall i in 0..64: work[72 + i] == key(i)
   inv join(work[70], work[68]) == s[128 * r14]
   inv join(work[71], work[69]) == s[128 * r14 + 1]
   inv join(work[66], work[64]) == s[128 * r14 + 2]
   inv join(work[67], work[65]) == s[128 * r14 + 3]
   dec r13 - r14
+  cmp r14, r13
+  je @end
   mov rsi, rbx
   mov rdx, rbp
   mov rcx, r14
   call sha256_step_sha
   add r14, 1
-  cmp r14, r13
-  jb @next
+  jmp @next
+@end:
   movdqu xmm1, xmmword [rdi + 256]
   movdqu xmm2, xmmword [rdi + 272]
   pshufd xmm0, xmm1, 0xb1
@@ -992,7 +996,7 @@ loop @next
   movdqu xmmword [rdi + 272], xmm0
   movdqu xmmword [rdi + 256], xmm3
   mov rsi, r12
-  call sha256_digest
+  call sha256_digest_sha
   xor eax, eax
   xor ecx, ecx
   xor edx, edx
@@ -1029,113 +1033,6 @@ loop @next
   pop rax
   pop rax
   pop rax
-  ret
-}
-
-block sha256_table_sha
-  in rdi = table: &mut [u32; 64]
-  clobber rax, xmm0, xmm1
-  stack 0
-  use fips180
-  give forall i in 0..64: table[i] == key(i)
-  secret table
-{
-  mov rax, 0x71374491428a2f98
-  movq xmm0, rax
-  mov rax, 0xe9b5dba5b5c0fbcf
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi], xmm0
-  mov rax, 0x59f111f13956c25b
-  movq xmm0, rax
-  mov rax, 0xab1c5ed5923f82a4
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 16], xmm0
-  mov rax, 0x12835b01d807aa98
-  movq xmm0, rax
-  mov rax, 0x550c7dc3243185be
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 32], xmm0
-  mov rax, 0x80deb1fe72be5d74
-  movq xmm0, rax
-  mov rax, 0xc19bf1749bdc06a7
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 48], xmm0
-  mov rax, 0xefbe4786e49b69c1
-  movq xmm0, rax
-  mov rax, 0x240ca1cc0fc19dc6
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 64], xmm0
-  mov rax, 0x4a7484aa2de92c6f
-  movq xmm0, rax
-  mov rax, 0x76f988da5cb0a9dc
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 80], xmm0
-  mov rax, 0xa831c66d983e5152
-  movq xmm0, rax
-  mov rax, 0xbf597fc7b00327c8
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 96], xmm0
-  mov rax, 0xd5a79147c6e00bf3
-  movq xmm0, rax
-  mov rax, 0x1429296706ca6351
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 112], xmm0
-  mov rax, 0x2e1b213827b70a85
-  movq xmm0, rax
-  mov rax, 0x53380d134d2c6dfc
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 128], xmm0
-  mov rax, 0x766a0abb650a7354
-  movq xmm0, rax
-  mov rax, 0x92722c8581c2c92e
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 144], xmm0
-  mov rax, 0xa81a664ba2bfe8a1
-  movq xmm0, rax
-  mov rax, 0xc76c51a3c24b8b70
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 160], xmm0
-  mov rax, 0xd6990624d192e819
-  movq xmm0, rax
-  mov rax, 0x106aa070f40e3585
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 176], xmm0
-  mov rax, 0x1e376c0819a4c116
-  movq xmm0, rax
-  mov rax, 0x34b0bcb52748774c
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 192], xmm0
-  mov rax, 0x4ed8aa4a391c0cb3
-  movq xmm0, rax
-  mov rax, 0x682e6ff35b9cca4f
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 208], xmm0
-  mov rax, 0x78a5636f748f82ee
-  movq xmm0, rax
-  mov rax, 0x8cc7020884c87814
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 224], xmm0
-  mov rax, 0xa4506ceb90befffa
-  movq xmm0, rax
-  mov rax, 0xc67178f2bef9a3f7
-  movq xmm1, rax
-  punpcklqdq xmm0, xmm1
-  movdqu xmmword [rdi + 240], xmm0
   ret
 }
 
@@ -1370,5 +1267,407 @@ block sha256_step_sha
 {
   call sha256_words_sha
   call sha256_turn_sha
+  ret
+}
+
+block sha256_first_sha
+  in rdi = work: &mut [u32; 72]
+  in r8 = table: &mut [u32; 64]
+  clobber rax, xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6, xmm7
+  stack 0
+  cpu sha
+  use fips180
+  seq rk[0] = key(0), rk[k + 1] = key(k + 1), k < 63
+  seq x[0] = work[0], x[k + 1] = if k < 15 then work[k + 1] else expand(x[k - 1], x[k - 6], x[k - 14], x[k - 15]), k < 63
+  seq r[0] = join(work[70], work[68]), r[k + 1] = if k < 1 then join(work[71], work[69]) else if k < 2 then join(work[66], work[64]) else if k < 3 then join(work[67], work[65]) else round(r[k], r[k - 1], r[k - 2], r[k - 3], plus(rk[k - 3], x[k - 3])), k < 67
+  give forall i in 0..64: work[i] == x[i]
+  give forall i in 0..64: table[i] == key(i)
+  give forall i in 0..64: table[i] == rk[i]
+  give work[64] == plus(old work[64], low(r[66]))
+  give work[65] == plus(old work[65], low(r[67]))
+  give work[66] == plus(old work[66], up(r[66]))
+  give work[67] == plus(old work[67], up(r[67]))
+  give work[68] == plus(old work[68], low(r[64]))
+  give work[69] == plus(old work[69], low(r[65]))
+  give work[70] == plus(old work[70], up(r[64]))
+  give work[71] == plus(old work[71], up(r[65]))
+  give join(work[70], work[68]) == sums(r[64], r[0])
+  give join(work[71], work[69]) == sums(r[65], r[1])
+  give join(work[66], work[64]) == sums(r[66], r[2])
+  give join(work[67], work[65]) == sums(r[67], r[3])
+  secret work
+  secret table
+{
+  movdqu xmm1, xmmword [rdi + 256]
+  movdqu xmm2, xmmword [rdi + 272]
+  movdqu xmm3, xmmword [rdi]
+  movdqu xmm4, xmmword [rdi + 16]
+  movdqu xmm5, xmmword [rdi + 32]
+  movdqu xmm6, xmmword [rdi + 48]
+  mov rax, 0x71374491428a2f98
+  movq xmm0, rax
+  mov rax, 0xe9b5dba5b5c0fbcf
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8], xmm0
+  paddd xmm0, xmm3
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm3, xmm4
+  pshufd xmm7, xmm6, 0xe4
+  palignr xmm7, xmm5, 4
+  paddd xmm3, xmm7
+  sha256msg2 xmm3, xmm6
+  movdqu xmmword [rdi + 64], xmm3
+  mov rax, 0x59f111f13956c25b
+  movq xmm0, rax
+  mov rax, 0xab1c5ed5923f82a4
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 16], xmm0
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm4, xmm5
+  pshufd xmm7, xmm3, 0xe4
+  palignr xmm7, xmm6, 4
+  paddd xmm4, xmm7
+  sha256msg2 xmm4, xmm3
+  movdqu xmmword [rdi + 80], xmm4
+  mov rax, 0x12835b01d807aa98
+  movq xmm0, rax
+  mov rax, 0x550c7dc3243185be
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 32], xmm0
+  paddd xmm0, xmm5
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm5, xmm6
+  pshufd xmm7, xmm4, 0xe4
+  palignr xmm7, xmm3, 4
+  paddd xmm5, xmm7
+  sha256msg2 xmm5, xmm4
+  movdqu xmmword [rdi + 96], xmm5
+  mov rax, 0x80deb1fe72be5d74
+  movq xmm0, rax
+  mov rax, 0xc19bf1749bdc06a7
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 48], xmm0
+  paddd xmm0, xmm6
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm6, xmm3
+  pshufd xmm7, xmm5, 0xe4
+  palignr xmm7, xmm4, 4
+  paddd xmm6, xmm7
+  sha256msg2 xmm6, xmm5
+  movdqu xmmword [rdi + 112], xmm6
+  mov rax, 0xefbe4786e49b69c1
+  movq xmm0, rax
+  mov rax, 0x240ca1cc0fc19dc6
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 64], xmm0
+  paddd xmm0, xmm3
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm3, xmm4
+  pshufd xmm7, xmm6, 0xe4
+  palignr xmm7, xmm5, 4
+  paddd xmm3, xmm7
+  sha256msg2 xmm3, xmm6
+  movdqu xmmword [rdi + 128], xmm3
+  mov rax, 0x4a7484aa2de92c6f
+  movq xmm0, rax
+  mov rax, 0x76f988da5cb0a9dc
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 80], xmm0
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm4, xmm5
+  pshufd xmm7, xmm3, 0xe4
+  palignr xmm7, xmm6, 4
+  paddd xmm4, xmm7
+  sha256msg2 xmm4, xmm3
+  movdqu xmmword [rdi + 144], xmm4
+  mov rax, 0xa831c66d983e5152
+  movq xmm0, rax
+  mov rax, 0xbf597fc7b00327c8
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 96], xmm0
+  paddd xmm0, xmm5
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm5, xmm6
+  pshufd xmm7, xmm4, 0xe4
+  palignr xmm7, xmm3, 4
+  paddd xmm5, xmm7
+  sha256msg2 xmm5, xmm4
+  movdqu xmmword [rdi + 160], xmm5
+  mov rax, 0xd5a79147c6e00bf3
+  movq xmm0, rax
+  mov rax, 0x1429296706ca6351
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 112], xmm0
+  paddd xmm0, xmm6
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm6, xmm3
+  pshufd xmm7, xmm5, 0xe4
+  palignr xmm7, xmm4, 4
+  paddd xmm6, xmm7
+  sha256msg2 xmm6, xmm5
+  movdqu xmmword [rdi + 176], xmm6
+  mov rax, 0x2e1b213827b70a85
+  movq xmm0, rax
+  mov rax, 0x53380d134d2c6dfc
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 128], xmm0
+  paddd xmm0, xmm3
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm3, xmm4
+  pshufd xmm7, xmm6, 0xe4
+  palignr xmm7, xmm5, 4
+  paddd xmm3, xmm7
+  sha256msg2 xmm3, xmm6
+  movdqu xmmword [rdi + 192], xmm3
+  mov rax, 0x766a0abb650a7354
+  movq xmm0, rax
+  mov rax, 0x92722c8581c2c92e
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 144], xmm0
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm4, xmm5
+  pshufd xmm7, xmm3, 0xe4
+  palignr xmm7, xmm6, 4
+  paddd xmm4, xmm7
+  sha256msg2 xmm4, xmm3
+  movdqu xmmword [rdi + 208], xmm4
+  mov rax, 0xa81a664ba2bfe8a1
+  movq xmm0, rax
+  mov rax, 0xc76c51a3c24b8b70
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 160], xmm0
+  paddd xmm0, xmm5
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm5, xmm6
+  pshufd xmm7, xmm4, 0xe4
+  palignr xmm7, xmm3, 4
+  paddd xmm5, xmm7
+  sha256msg2 xmm5, xmm4
+  movdqu xmmword [rdi + 224], xmm5
+  mov rax, 0xd6990624d192e819
+  movq xmm0, rax
+  mov rax, 0x106aa070f40e3585
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 176], xmm0
+  paddd xmm0, xmm6
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  sha256msg1 xmm6, xmm3
+  pshufd xmm7, xmm5, 0xe4
+  palignr xmm7, xmm4, 4
+  paddd xmm6, xmm7
+  sha256msg2 xmm6, xmm5
+  movdqu xmmword [rdi + 240], xmm6
+  mov rax, 0x1e376c0819a4c116
+  movq xmm0, rax
+  mov rax, 0x34b0bcb52748774c
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 192], xmm0
+  paddd xmm0, xmm3
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  mov rax, 0x4ed8aa4a391c0cb3
+  movq xmm0, rax
+  mov rax, 0x682e6ff35b9cca4f
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 208], xmm0
+  paddd xmm0, xmm4
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  mov rax, 0x78a5636f748f82ee
+  movq xmm0, rax
+  mov rax, 0x8cc7020884c87814
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 224], xmm0
+  paddd xmm0, xmm5
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  mov rax, 0xa4506ceb90befffa
+  movq xmm0, rax
+  mov rax, 0xc67178f2bef9a3f7
+  movq xmm7, rax
+  punpcklqdq xmm0, xmm7
+  movdqu xmmword [r8 + 240], xmm0
+  paddd xmm0, xmm6
+  sha256rnds2 xmm2, xmm1, xmm0
+  pshufd xmm0, xmm0, 0x0e
+  sha256rnds2 xmm1, xmm2, xmm0
+  movdqu xmm5, xmmword [rdi + 256]
+  movdqu xmm6, xmmword [rdi + 272]
+  paddd xmm1, xmm5
+  paddd xmm2, xmm6
+  movdqu xmmword [rdi + 256], xmm1
+  movdqu xmmword [rdi + 272], xmm2
+  ret
+}
+
+block sha256_open_sha
+  in rdi = work: &mut [u32; 136]
+  clobber rax, r8, xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6, xmm7
+  stack 8
+  cpu sha
+  use fips180
+  seq rk[0] = key(0), rk[k + 1] = key(k + 1), k < 63
+  seq near[0] = work[0], near[k + 1] = if k < 15 then work[k + 1] else expand(near[k - 1], near[k - 6], near[k - 14], near[k - 15]), k < 63
+  seq turned[0] = join(work[70], work[68]), turned[k + 1] = if k < 1 then join(work[71], work[69]) else if k < 2 then join(work[66], work[64]) else if k < 3 then join(work[67], work[65]) else round(turned[k], turned[k - 1], turned[k - 2], turned[k - 3], plus(rk[k - 3], near[k - 3])), k < 67
+  give forall i in 0..64: work[72 + i] == key(i)
+  give forall i in 0..64: work[72 + i] == rk[i]
+  give forall i in 0..64: work[i] == near[i]
+  give join(work[70], work[68]) == sums(turned[64], turned[0])
+  give join(work[71], work[69]) == sums(turned[65], turned[1])
+  give join(work[66], work[64]) == sums(turned[66], turned[2])
+  give join(work[67], work[65]) == sums(turned[67], turned[3])
+  secret work
+{
+  lea r8, [rdi + 288]
+  call sha256_first_sha
+  ret
+}
+
+block sha256_begin_sha
+  in rdi = work: &mut [u32; 136]
+  in rsi = data: &[u8; n]
+  in rdx = n: u64
+  in rcx = j: u64
+  clobber rax, rcx, r8, r9, r10, r11, xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6, xmm7, flags
+  stack 16
+  cpu sha
+  use fips180
+  def size = (n + 8 >> 6) + 1
+  def octet(i) = if i < n then data[i] else if i == n then 128 else if i < 64 * size - 8 then 0 else (8 * n >> 8 * (64 * size - 1 - i)) & 255
+  def entry(i) = octet(4 * i) * 0x1000000 + octet(4 * i + 1) * 0x10000 + octet(4 * i + 2) * 256 + octet(4 * i + 3)
+  need j < size
+  seq part[0] = entry(0), part[k + 1] = entry(k + 1), k < 16 * size - 1
+  seq words[0] = part[0], words[k + 1] = if k + 1 & 63 < 16 then part[16 * (k + 1 >> 6) + (k + 1 & 63)] else expand(words[k - 1], words[k - 6], words[k - 14], words[k - 15]), k < 64 * size - 1
+  seq rk[0] = key(0), rk[k + 1] = key(k + 1), k < 63
+  seq s[0] = start(0), s[k + 1] = if k < 3 then start(k + 1) else if k + 1 & 127 < 4 then sums(s[k - 63], s[k - 127]) else if k + 1 & 127 < 68 then round(s[k], s[k - 1], s[k - 2], s[k - 3], plus(rk[(k + 1 & 127) - 4], words[64 * (k + 1 >> 7) + (k + 1 & 127) - 4])) else 0, k < 128 * size + 3
+  seq near[0] = part[16 * j], near[k + 1] = if k < 15 then part[16 * j + k + 1] else expand(near[k - 1], near[k - 6], near[k - 14], near[k - 15]), k < 63
+  seq turned[0] = join(work[70], work[68]), turned[k + 1] = if k < 1 then join(work[71], work[69]) else if k < 2 then join(work[66], work[64]) else if k < 3 then join(work[67], work[65]) else round(turned[k], turned[k - 1], turned[k - 2], turned[k - 3], plus(rk[k - 3], near[k - 3])), k < 67
+  give forall i in 0..64: work[72 + i] == key(i)
+  give forall i in 0..64: work[72 + i] == rk[i]
+  give forall i in 0..64: work[i] == near[i]
+  give work[0] == near[0] => join(work[70], work[68]) == sums(turned[64], turned[0])
+  give work[0] == near[0] => join(work[71], work[69]) == sums(turned[65], turned[1])
+  give work[0] == near[0] => join(work[66], work[64]) == sums(turned[66], turned[2])
+  give work[0] == near[0] => join(work[67], work[65]) == sums(turned[67], turned[3])
+  give join(work[70], work[68]) == sums(turned[64], turned[0])
+  give join(work[71], work[69]) == sums(turned[65], turned[1])
+  give join(work[66], work[64]) == sums(turned[66], turned[2])
+  give join(work[67], work[65]) == sums(turned[67], turned[3])
+  give forall k in 0..64: near[k] == words[64 * j + k]
+  give join(old work[70], old work[68]) == s[128 * j] && join(old work[71], old work[69]) == s[128 * j + 1] && join(old work[66], old work[64]) == s[128 * j + 2] && join(old work[67], old work[65]) == s[128 * j + 3] => turned[0] == s[128 * j] && turned[1] == s[128 * j + 1] && turned[2] == s[128 * j + 2] && turned[3] == s[128 * j + 3]
+  give join(old work[70], old work[68]) == s[128 * j] && join(old work[71], old work[69]) == s[128 * j + 1] && join(old work[66], old work[64]) == s[128 * j + 2] && join(old work[67], old work[65]) == s[128 * j + 3] => forall k in 4..68: turned[k] == s[128 * j + k]
+  give join(old work[70], old work[68]) == s[128 * j] && join(old work[71], old work[69]) == s[128 * j + 1] && join(old work[66], old work[64]) == s[128 * j + 2] && join(old work[67], old work[65]) == s[128 * j + 3] => turned[64] == s[128 * j + 64] && turned[65] == s[128 * j + 65] && turned[66] == s[128 * j + 66] && turned[67] == s[128 * j + 67]
+  give join(old work[70], old work[68]) == s[128 * j] && join(old work[71], old work[69]) == s[128 * j + 1] && join(old work[66], old work[64]) == s[128 * j + 2] && join(old work[67], old work[65]) == s[128 * j + 3] => join(work[70], work[68]) == s[128 * j + 128]
+  give join(old work[70], old work[68]) == s[128 * j] && join(old work[71], old work[69]) == s[128 * j + 1] && join(old work[66], old work[64]) == s[128 * j + 2] && join(old work[67], old work[65]) == s[128 * j + 3] => join(work[71], work[69]) == s[128 * j + 129]
+  give join(old work[70], old work[68]) == s[128 * j] && join(old work[71], old work[69]) == s[128 * j + 1] && join(old work[66], old work[64]) == s[128 * j + 2] && join(old work[67], old work[65]) == s[128 * j + 3] => join(work[66], work[64]) == s[128 * j + 130]
+  give join(old work[70], old work[68]) == s[128 * j] && join(old work[71], old work[69]) == s[128 * j + 1] && join(old work[66], old work[64]) == s[128 * j + 2] && join(old work[67], old work[65]) == s[128 * j + 3] => join(work[67], work[65]) == s[128 * j + 131]
+  secret work
+  secret data
+{
+  call sha256_words_sha
+  call sha256_open_sha
+  ret
+}
+
+block sha256_digest_sha
+  in rdi = work: &mut [u32; 136]
+  in rsi = out: &mut [u8; 32]
+  clobber rax, xmm0, flags
+  stack 0
+  give forall i in 0..32: out[i] == (old work[64 + (i >> 2)] >> 24 - 8 * (i & 3)) & 255
+  give forall i in 0..72: work[i] == 0
+  give forall i in 72..136: work[i] == old work[i]
+  secret work
+  secret out
+{
+  mov eax, dword [rdi + 256]
+  bswap eax
+  mov dword [rsi], eax
+  mov eax, dword [rdi + 260]
+  bswap eax
+  mov dword [rsi + 4], eax
+  mov eax, dword [rdi + 264]
+  bswap eax
+  mov dword [rsi + 8], eax
+  mov eax, dword [rdi + 268]
+  bswap eax
+  mov dword [rsi + 12], eax
+  mov eax, dword [rdi + 272]
+  bswap eax
+  mov dword [rsi + 16], eax
+  mov eax, dword [rdi + 276]
+  bswap eax
+  mov dword [rsi + 20], eax
+  mov eax, dword [rdi + 280]
+  bswap eax
+  mov dword [rsi + 24], eax
+  mov eax, dword [rdi + 284]
+  bswap eax
+  mov dword [rsi + 28], eax
+  xor eax, eax
+  movq xmm0, rax
+  movdqu xmmword [rdi], xmm0
+  movdqu xmmword [rdi + 16], xmm0
+  movdqu xmmword [rdi + 32], xmm0
+  movdqu xmmword [rdi + 48], xmm0
+  movdqu xmmword [rdi + 64], xmm0
+  movdqu xmmword [rdi + 80], xmm0
+  movdqu xmmword [rdi + 96], xmm0
+  movdqu xmmword [rdi + 112], xmm0
+  movdqu xmmword [rdi + 128], xmm0
+  movdqu xmmword [rdi + 144], xmm0
+  movdqu xmmword [rdi + 160], xmm0
+  movdqu xmmword [rdi + 176], xmm0
+  movdqu xmmword [rdi + 192], xmm0
+  movdqu xmmword [rdi + 208], xmm0
+  movdqu xmmword [rdi + 224], xmm0
+  movdqu xmmword [rdi + 240], xmm0
+  movdqu xmmword [rdi + 256], xmm0
+  movdqu xmmword [rdi + 272], xmm0
   ret
 }
