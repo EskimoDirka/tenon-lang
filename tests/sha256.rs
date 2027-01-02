@@ -71,14 +71,25 @@ fn mistakes_in_the_hash_are_refused() {
 #[test]
 fn mistakes_with_the_sha_instructions_are_refused() {
     refused(&[
-        ("sha256_words_sha", "  mov rax, 0x405060700010203\n", "  mov rax, 0x405060700010302\n", "E-GIVE"),
-        ("sha256_words_sha", "  add r8, 64\n", "  add r8, 63\n", "E-BOUNDS"),
-        ("sha256_schedule_sha", "  palignr xmm7, xmm5, 4\n", "  palignr xmm7, xmm5, 8\n", "E-INV"),
-        ("sha256_next_sha", "  call sha256_words_sha\n  call sha256_schedule_sha\n", "  call sha256_schedule_sha\n  call sha256_words_sha\n", "E-JUNK"),
+        ("sha256_words_sha", "  mov rax, 0x405060700010203\n", "  mov rax, 0x405060700010302\n", "E-INV"),
+        ("sha256_words_sha", "  add r8, 16\n", "  add r8, 15\n", "E-BOUNDS"),
+        ("sha256_words_sha", "  add r10, 14\n", "  add r10, 15\n", "E-INV"),
+        ("sha256_table_sha", "  punpcklqdq xmm0, xmm1\n", "  punpcklqdq xmm0, xmm0\n", "E-GIVE"),
+        ("sha256_turn_sha", "  palignr xmm7, xmm5, 4\n", "  palignr xmm7, xmm5, 8\n", "E-GIVE"),
         ("sha256_sha", "  lea r13, [rsi + 8]\n", "  lea r13, [rsi + 9]\n", "E-CALL"),
-        ("sha256_sha", "  mov dword [rdi + 256], 0x6a09e667\n", "  mov dword [rdi + 256], 0x6a09e668\n", "E-INV"),
+        ("sha256_sha", "  mov rax, 0x510e527f9b05688c\n", "  mov rax, 0x510e527f9b05688d\n", "E-INV"),
         ("sha256_sha", "  movq xmm2, rax\n", "", "E-SECRET"),
         ("sha256_sha", "  cpu sha\n", "", "E-CPU"),
+    ]);
+}
+
+/// These take a minute or more each.
+#[test]
+fn a_wrong_length_or_order_with_the_sha_instructions_is_refused() {
+    refused(&[
+        // Right for messages below 512 MB.
+        ("sha256_words_sha", "  shr rax, 29\n", "  xor eax, eax\n", "E-GIVE"),
+        ("sha256_step_sha", "  call sha256_words_sha\n  call sha256_turn_sha\n", "  call sha256_turn_sha\n  call sha256_words_sha\n", "E-GIVE"),
     ]);
 }
 

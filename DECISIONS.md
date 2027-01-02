@@ -1677,3 +1677,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Not in the contract:** in which order two different ports were used. One log for all ports would say it, but every contract would have to speak of positions in it. The approver reads the order; the blocks are short.
 - **Short reference:** unchanged. `tenon help 10` has it all, and `E-TRUSTED` and `E-PORT` lead there. So nothing that agents read for everyday code is different, and by D160 no agent test is needed.
 - **Tests:** `tests/ports.rs`; planted bugs in `evidence/ports/sabotage.py`. `tests/com1/run.sh` runs the driver on a PC emulated by QEMU 8.2 and compares every byte.
+
+## D163. SHA-256 about as fast as Rust, without a new language feature
+
+- **Question:** `sha256_sha` took 1.2 to 1.9 times as long as Rust's crate with the same instructions. Does it need contracts that can name `xmm` registers, or constant data, or is there another way?
+- **Measured first:** versions of the finished code, changed by hand and not proven, against the crate. Three things cost the most, none of them a limit of the language. (1) All 64 words of the schedule came first, then the rounds, so the CPU filled up with rounds that wait for each other. (2) The constants and the first state were written 4 or 8 bytes at a time and read 16 at a time, and the CPU has to wait for that. (3) The last block of a message was made word by word.
+- **Options:** (a) `xmm` registers in contracts, which would save one trip of the state through memory for each block: a language feature, an agent test, for a few percent; (b) constant data in the language, the same for short messages only; (c) write the code better.
+- **Choice:** (c). `sha256_turn_sha` does schedule and rounds side by side, as the crate does. The state stays in the order of the CPU's instructions between blocks. `sha256_table_sha` writes 16 bytes at a time. `sha256_words_sha` takes whole pieces of 16 bytes as long as there are any, then words, then zeros.
+- **The contract** of `sha256_sha` is the same as before. Its helpers have new names, as their contracts differ.
+- **What the proofs wanted:** in `sha256_turn_sha` the lines about the schedule have to stand before those about the rounds: then the block is proven in half a minute, else not in five. In `sha256_step_sha` four lines stand twice, once with `work[0] == near[0] =>` before them. Without these the checker does not find that the callee's sequence is its own (GAPS.md).
+- **Figures:** `evidence/sha256/README.md`.
