@@ -1,12 +1,12 @@
 block list_has
   in rdi = next: &[u64; n]
-  in rsi = rank: &[u64; n]
-  in rdx = n: u64
-  in rcx = head: u64
-  in r8 = key: &[u64; n]
-  in r9 = want: u64
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = key: &[u64; n]
+  in r8 = want: u64
+  in ghost0 = rank: &[u64; n]
   out rax = r: u64
-  clobber rcx, flags
+  clobber rdx, flags
   stack 0
   need head == MAX || head < n
   need head != MAX => rank[head] != 0
@@ -20,18 +20,18 @@ block list_has
   give r == 0 => forall i in 0..n: rank[i] != 0 => key[i] != want
 {
   xor eax, eax
-  cmp rcx, rdx
+  cmp rdx, rsi
   jae @done
 loop @next
   inv rax == 0
-  inv rcx < n
-  inv rank[rcx] != 0
-  inv forall i in 0..n: rank[i] > rank[rcx] => key[i] != want
-  dec rank[rcx]
-  cmp qword [r8 + rcx*8], r9
+  inv rdx < n
+  inv rank[rdx] != 0
+  inv forall i in 0..n: rank[i] > rank[rdx] => key[i] != want
+  dec rank[rdx]
+  cmp qword [rcx + rdx*8], r8
   je @found
-  mov rcx, qword [rdi + rcx*8]
-  cmp rcx, rdx
+  mov rdx, qword [rdi + rdx*8]
+  cmp rdx, rsi
   jb @next
   ret
 @found:
@@ -42,11 +42,11 @@ loop @next
 
 block list_push
   in rdi = next: &mut [u64; n]
-  in rsi = rank: &mut [u64; n]
-  in rdx = n: u64
-  in rcx = head: u64
-  in r8 = x: u64
-  clobber rax, flags
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = x: u64
+  in ghost0 = rank: &mut [u64; n]
+  clobber none
   stack 0
   need head == MAX || head < n
   need head != MAX => rank[head] != 0
@@ -68,24 +68,19 @@ block list_push
   give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
   give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
 {
-  mov eax, 1
-  cmp rcx, rdx
-  jae @first
-  add rax, qword [rsi + rcx*8]
-@first:
-  mov qword [rdi + r8*8], rcx
-  mov qword [rsi + r8*8], rax
+  mov qword [rdi + rcx*8], rdx
+  ghost rank[rcx] = if rdx == MAX then 1 else rank[rdx] + 1
   ret
 }
 
 block list_remove_after
   in rdi = next: &mut [u64; n]
-  in rsi = rank: &mut [u64; n]
-  in rdx = n: u64
-  in rcx = head: u64
-  in r8 = a: u64
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = a: u64
+  in ghost0 = rank: &mut [u64; n]
   out rax = b: u64
-  clobber r9, flags
+  clobber r8, flags
   stack 0
   need head == MAX || head < n
   need head != MAX => rank[head] != 0
@@ -109,12 +104,12 @@ block list_remove_after
   give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
   give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
 {
-  mov rax, qword [rdi + r8*8]
-  cmp rax, rdx
+  mov rax, qword [rdi + rcx*8]
+  cmp rax, rsi
   jae @done
-  mov r9, qword [rdi + rax*8]
-  mov qword [rdi + r8*8], r9
-  mov qword [rsi + rax*8], 0
+  mov r8, qword [rdi + rax*8]
+  mov qword [rdi + rcx*8], r8
+  ghost rank[rax] = 0
 @done:
   ret
 }
@@ -149,13 +144,13 @@ loop @next
 
 block list_insert_after
   in rdi = next: &mut [u64; n]
-  in rsi = rank: &mut [u64; n]
-  in rdx = n: u64
-  in rcx = head: u64
-  in r8 = a: u64
-  in r9 = x: u64
-  clobber rax, r10, flags
-  stack 8
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = a: u64
+  in r8 = x: u64
+  in ghost0 = rank: &mut [u64; n]
+  clobber rax
+  stack 0
   need head == MAX || head < n
   need head != MAX => rank[head] != 0
   need forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
@@ -177,11 +172,10 @@ block list_insert_after
   give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
   give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
 {
-  mov r10, qword [rsi + r8*8]
-  call rank_shift
-  mov qword [rsi + r9*8], r10
-  mov rax, qword [rdi + r8*8]
-  mov qword [rdi + r9*8], rax
-  mov qword [rdi + r8*8], r9
+  mov rax, qword [rdi + rcx*8]
+  mov qword [rdi + r8*8], rax
+  mov qword [rdi + rcx*8], r8
+  ghost rank[r8] = rank[rcx]
+  ghost forall i in 0..n: rank[i] = if i != r8 && rank[i] >= rank[r8] then rank[i] + 1 else rank[i]
   ret
 }
