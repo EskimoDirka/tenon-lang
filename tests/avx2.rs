@@ -372,6 +372,17 @@ fn more_accepted_programs() {
             "a rotation",
             block(&WORDS.replace("$", "((a[i] ^ b[i]) * 128 & 0xffffffff) + ((a[i] ^ b[i]) >> 25)"), &format!("{TWO} / vpxor ymm0, ymm0, ymm1 / vpslld ymm1, ymm0, 7 / vpsrld ymm0, ymm0, 25 / vpor ymm0, ymm0, ymm1 / {STORE}")),
         ),
+        (
+            "two xmm registers joined, whose upper halves are junk",
+            block(&WORDS.replace("$", "(if i < 4 then a[i] else b[i - 4])"), &format!("movdqu xmm0, xmmword [rsi] / movdqu xmm1, xmmword [rdx] / vperm2i128 ymm0, ymm0, ymm1, 0x20 / {STORE}")),
+        ),
+        (
+            "one xmm register twice, and the upper half of another",
+            block(
+                &WORDS.replace("$", "(if i < 4 then a[i + 4] else b[i - 4])"),
+                &format!("movdqu xmm1, xmmword [rdx] / vmovdqu ymm0, ymmword [rsi] / vperm2i128 ymm1, ymm1, ymm1, 0x00 / vperm2i128 ymm0, ymm1, ymm0, 0x03 / {STORE}"),
+            ),
+        ),
         ("each number one place on in its half", block(&WORDS.replace("$", "a[(i & 4) + (i + 1 & 3)]"), &format!("{TWO} / vpshufd ymm0, ymm0, 0x39 / {STORE}"))),
         ("the upper half of `a`, then the lower one of `b`", block(&WORDS.replace("$", "(if i < 4 then a[i + 4] else b[i - 4])"), &format!("{TWO} / vperm2i128 ymm0, ymm0, ymm1, 0x21 / {STORE}"))),
         (
@@ -469,6 +480,11 @@ fn rejected_programs() {
         ("junk is added", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vpaddd ymm1, ymm0, ymm2 / vzeroupper / ret"), "E-JUNK"),
         ("junk is shifted", NONE.replace("none", "xmm3"), s("vpslld ymm3, ymm4, 7 / vzeroupper / ret"), "E-JUNK"),
         ("junk is halved", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vperm2i128 ymm1, ymm0, ymm2, 0x01 / vzeroupper / ret"), "E-JUNK"),
+        ("the upper half of an xmm load is picked", s(COPY), s("movdqu xmm0, xmmword [rsi] / vperm2i128 ymm0, ymm0, ymm0, 0x10 / vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret"), "E-JUNK"),
+        ("the same with the other number for it", s(COPY), s("movdqu xmm0, xmmword [rsi] / vperm2i128 ymm0, ymm0, ymm0, 0x30 / vmovdqu ymmword [rdi], ymm0 / vzeroupper / ret"), "E-JUNK"),
+        ("the junk half of the second is picked", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / movdqu xmm1, xmmword [rsi] / vperm2i128 ymm1, ymm1, ymm0, 0x21 / vzeroupper / ret").replace(&both, load), "E-JUNK"),
+        ("the junk half of the third is picked", COPY.replace("xmm0", "xmm0, xmm1"), format!("movdqu xmm1, xmmword [rsi] / {load} / vperm2i128 ymm1, ymm0, ymm1, 0x30 / vzeroupper / ret"), "E-JUNK"),
+        ("no half of a whole junk register is picked", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vperm2i128 ymm1, ymm0, ymm2, 0x00 / vzeroupper / ret"), "E-JUNK"),
         ("junk picks bytes", COPY.replace("xmm0", "xmm0, xmm1"), format!("{both} / vpshufb ymm1, ymm0, ymm2 / vzeroupper / ret"), "E-JUNK"),
         ("a mask of junk", NONE.replace("none", "rax"), s("vpmovmskb eax, ymm15 / vzeroupper / ret"), "E-JUNK"),
         ("junk is spread", NONE.replace("none", "xmm3"), s("vpbroadcastb ymm3, xmm4 / vzeroupper / ret"), "E-JUNK"),

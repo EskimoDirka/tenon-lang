@@ -477,6 +477,11 @@ pub fn vwords(op: Words, a: Wide, n: u8) -> Wide {
         Words::Shuffle => a.word(k & 4 | (n >> (2 * (k & 3)) & 3) as usize),
     })
 }
+/// Whether `vperm2i128` with this number reads the upper half of its second and of its third register.
+pub fn upper_halves(n: u8) -> (bool, bool) {
+    let digits = [n & 15, n >> 4];
+    (digits.contains(&1), digits.contains(&3))
+}
 /// `vperm2i128`: the two digits of `n` pick the lower and the upper half from: `a` lower, `a` upper, `b` lower, `b` upper.
 pub fn vhalves(a: Wide, b: Wide, n: u8) -> Wide {
     let from = |k: usize| (n >> (k * 4) & 3) as usize;
@@ -494,6 +499,11 @@ pub fn vpmovmskb(a: Wide) -> T {
 /// `vzeroupper` for one register: the upper half becomes 0, which nothing reads after it.
 pub fn lower(a: Wide) -> Bytes {
     std::array::from_fn(|k| a.bytes[k])
+}
+
+/// 32 bytes from both halves.
+pub fn with_upper(lower: Bytes, upper: Bytes) -> Wide {
+    std::array::from_fn(|k| if k < 16 { lower[k] } else { upper[k - 16] }).into()
 }
 
 /// New 64-bit register value after writing `v` to its low bits.

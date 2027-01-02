@@ -458,7 +458,17 @@ impl Step<'_> {
                 self.int(k, (a, YMM));
                 (d, YMM)
             }
-            Vector::Vlanes(_, d, a, b) | Vector::Vhalves(d, a, b, _) => {
+            Vector::Vhalves(d, a, b, n) => {
+                // A half that it does not pick may be junk, but not a whole register.
+                let (upper_a, upper_b) = crate::model::upper_halves(n);
+                let all = |upper: bool| if upper { YMM } else { 128 };
+                self.int(k, (a, all(upper_a || a == b && upper_b)));
+                if b != a {
+                    self.int(k, (b, all(upper_b)));
+                }
+                (d, YMM)
+            }
+            Vector::Vlanes(_, d, a, b) => {
                 self.int(k, (a, YMM));
                 if b != a {
                     self.int(k, (b, YMM));

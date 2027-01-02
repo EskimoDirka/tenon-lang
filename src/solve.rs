@@ -1072,8 +1072,10 @@ impl Solver {
             // First without what is said about other elements and other memory, which can use up the budget.
             let ours = elements_of(m);
             let near: Vec<Fact> = facts.iter().filter(|f| !reads_memory(f.f.m) || !ours.is_disjoint(&elements_of(f.f.m))).cloned().collect();
-            let tries: [&[Fact]; 2] = [&near, facts];
-            tries.iter().any(|facts| self.holds_there(SHORT, facts, m, &places(m)))
+            // Least of all the results of a callee, one by one.
+            let few: Vec<Fact> = near.iter().filter(|f| !f.f.vars.is_empty() || !reads_memory(f.f.m)).cloned().collect();
+            let tries: [&[Fact]; 3] = [&few, &near, facts];
+            tries[usize::from(few.len() == near.len())..].iter().any(|facts| self.holds_there(SHORT, facts, m, &places(m)))
         })
     }
     /// A claim about every element of a sequence in a range, by complete induction: it holds at `t` if it holds
@@ -2283,7 +2285,7 @@ fn comparisons(terms: &[T]) -> Vec<T> {
 }
 /// Are there elements in the goal that lead back to known ones in more than one step? A look at the terms alone.
 fn leads_back(goal: T, known: &HashSet<T>, most: usize, one: bool) -> bool {
-    const MOST: usize = 400;
+    const MOST: usize = 700;
     let mut seen = known.clone();
     let mut now = elements(&[goal], &mut seen);
     let mut count = 0;

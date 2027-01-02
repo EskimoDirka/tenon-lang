@@ -261,6 +261,13 @@ impl Exec<'_> {
             _ => panic!("flow analysis let an unknown upper half be read"),
         }
     }
+    /// The same where nothing reads the upper half: it is any bytes if it is not known.
+    fn some_wide(&self, st: &State, r: u8) -> model::Wide {
+        match st.regs[r as usize] {
+            Val::Vec(v) => model::with_upper(v, std::array::from_fn(|_| var(8))),
+            _ => self.wide(st, r),
+        }
+    }
     /// Region and offset of a pointer that has been shown not to be null, or never could be.
     fn at(&self, st: &State, r: u8) -> (usize, T) {
         match st.regs[r as usize] {
@@ -558,7 +565,11 @@ impl Exec<'_> {
             Vector::Vlanes(_, d, ..) if v.zeroing() => (d, Val::Wide([bv(8, 0); 32].into())),
             Vector::Vlanes(op, d, a, b) => (d, Val::Wide(model::vlanes(op, self.wide(st, a), self.wide(st, b)))),
             Vector::Vwords(op, d, a, n) => (d, Val::Wide(model::vwords(op, self.wide(st, a), n))),
-            Vector::Vhalves(d, a, b, n) => (d, Val::Wide(model::vhalves(self.wide(st, a), self.wide(st, b), n))),
+            Vector::Vhalves(d, a, b, n) => {
+                let (upper_a, upper_b) = model::upper_halves(n);
+                let of = |r: u8, upper: bool| if upper { self.wide(st, r) } else { self.some_wide(st, r) };
+                (d, Val::Wide(model::vhalves(of(a, upper_a), of(b, upper_b), n)))
+            }
             Vector::Vpmovmskb(d, s) => (d, Val::Int(model::write_reg(b64(0), model::vpmovmskb(self.wide(st, s))))),
             Vector::Vzeroupper => {
                 for v in &mut st.regs {
