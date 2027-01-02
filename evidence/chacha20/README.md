@@ -35,6 +35,23 @@ So up to one block it is as fast as the crate, and for long messages about three
 | 4096 | 2809 | 2333 | 1.20 | 0.40 |
 | 65536 | 44642 | 37059 | 1.20 | 0.40 |
 
+**All rounds in one piece (D167), 2027-01-02.** The state went through memory between two double rounds, and at the start 32 bytes were read right after they had been written in small pieces, for which the CPU waits. Now `chacha20_rounds_avx2` has all 20 rounds in a row and its state in registers from the start, and `xor_four` takes 256 bytes without a loop. The same benchmark on one Intel Xeon, old and new code in turn, two runs of each; 100,000 random messages gave the same bytes as the crate:
+
+| Bytes | Old code, ns | New code, ns | Crate, AVX2, ns | Old / crate | New / crate |
+|---|---|---|---|---|---|
+| 16 | 127, 117 | 116, 167 | 123 to 146 | 0.99 to 1.04 | 1.02, 1.23 |
+| 64 | 128, 117 | 118, 167 | 114 to 133 | 1.06 to 1.13 | 1.07, 1.31 |
+| 256 | 186, 176 | 161, 198 | 155 to 187 | 1.11 to 1.18 | 1.04, 1.06 |
+| 1024 | 675, 675 | 563, 706 | 562 to 697 | 1.18, 1.19 | 1.00, 1.01 |
+| 4096 | 2608, 2593 | 2193, 2195 | 2203 to 2213 | 1.18 | 0.99 |
+| 65536 | 41514, 41190 | 34791, 34707 | 34993 to 35154 | 1.18 | 0.99 |
+
+Up to 64 bytes the code is the same as before. In the second run of the new code the clock changed while the short messages were timed, as the crate's times show. Three more runs of the new code later that day gave 0.94 to 1.00 times the crate's time for 16 bytes, 1.06 for 64, 1.00 to 1.15 for 256, 1.00 to 1.04 for 1024, 0.96 to 1.01 for 4096 and 0.99 for 65536.
+
+- **Proven** like the rest, by both solvers; `chacha20_rounds_avx2` also with four other Z3 seeds and `chacha20_four_near` with two.
+- **Checked by the second agent** on a real CPU: both new blocks on 300 inputs each against its own ChaCha20, also where the block number wraps, 840 messages of all lengths up to 799, and 3,000 rounds of seal and open against Python's `cryptography`.
+- The rounds take 1700 changed versions to test and 640 steps of the contract to follow for each block. Checking them takes about 35 s.
+
 ## What got in the way
 
 - A step of a sequence could use only the element just before it, so no contract could state the rounds. Now it may use all earlier ones (D143).

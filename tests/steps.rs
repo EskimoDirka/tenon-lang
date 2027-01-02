@@ -179,14 +179,14 @@ fn a_table_is_right_at_every_place() {
 /// Twenty rounds of a cipher in one piece, 640 steps for each of four blocks, and a block that calls it and says at which
 /// places of a longer sequence its results are.
 fn cipher(block: &str, from: &str, to: &str) -> (Option<Level>, Checked) {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/cipher_rounds.tn")).unwrap();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/programs/chacha20.tn")).unwrap();
     let at = src.find(&format!("block {block}\n")).unwrap();
     assert!(src[at..].contains(from), "{from}");
     level(&format!("{}{}", &src[..at], src[at..].replacen(from, to, 1)), block)
 }
 #[test]
 fn rounds_of_a_cipher_in_one_piece_are_proven() {
-    for block in ["chacha20_rounds_avx2", "chacha20_four"] {
+    for block in ["chacha20_rounds_avx2", "chacha20_four_near"] {
         let (l, c) = cipher(block, "", "");
         assert_eq!(l, Some(Level::Proven), "{}", c.json);
     }
@@ -197,10 +197,10 @@ fn mistakes_in_the_rounds_of_a_cipher_are_refused() {
         // The wrong half of the key, a rotation in the first round, a counter without what the caller adds.
         ("chacha20_rounds_avx2", "  vperm2i128 ymm13, ymm0, ymm0, 0x31\n", "  vperm2i128 ymm13, ymm0, ymm0, 0x21\n"),
         ("chacha20_rounds_avx2", "  vpsrld ymm1, ymm1, 25\n", "  vpsrld ymm1, ymm1, 24\n"),
-        ("chacha20_four", "  add ecx, r8d\n", ""),
+        ("chacha20_four_near", "  add ecx, r8d\n", ""),
         // Wrong only for one `j`, so no test run shows it: what the nearer sequence starts from, and how far apart the places are.
-        ("chacha20_four", "  give forall k in 0..4096: near[k] == x[1024 * j + k]\n", "  give forall k in 0..4096: near[k] == x[(if j == 0x12345678 then 1023 else 1024) * j + k]\n"),
-        ("chacha20_four", "seq near[0] = given_here(0), near[k + 1] = if k + 1 & 1023 < 16 then", "seq near[0] = given_here(0), near[k + 1] = if k + 1 & 1023 < (if j == 0x12345678 then 17 else 16) then"),
+        ("chacha20_four_near", "  give forall k in 0..4096: near[k] == x[1024 * j + k]\n", "  give forall k in 0..4096: near[k] == x[(if j == 0x12345678 then 1023 else 1024) * j + k]\n"),
+        ("chacha20_four_near", "seq near[0] = given_here(0), near[k + 1] = if k + 1 & 1023 < 16 then", "seq near[0] = given_here(0), near[k + 1] = if k + 1 & 1023 < (if j == 0x12345678 then 17 else 16) then"),
     ] {
         let (l, c) = cipher(block, from, to);
         well_formed(&c);

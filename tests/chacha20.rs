@@ -124,17 +124,21 @@ fn claims_beside_a_shown_mistake_are_left_open() {
 #[test]
 fn mistakes_in_the_avx2_versions_are_refused() {
     refused(&[
-        // One rotation, a shuffle that turns by the wrong number of bytes, the wrong lanes, and a round left out.
-        ("chacha20_four", "  vpsrld ymm1, ymm1, 20\n", "  vpsrld ymm1, ymm1, 21\n", "E-GIVE"),
-        ("chacha20_four", "  vpshufb ymm3, ymm3, ymm9\n", "  vpshufb ymm3, ymm3, ymm10\n", "E-GIVE"),
-        ("chacha20_four", "  vpshufd ymm1, ymm1, 0x39\n", "  vpshufd ymm1, ymm1, 0x93\n", "E-GIVE"),
-        ("chacha20_four", "  cmp rax, 10\n", "  cmp rax, 9\n", "E-INV"),
-        // Two blocks with the same number, and two that change places.
-        ("chacha20_four", "  add ecx, 1\n", "", "E-INV"),
-        ("chacha20_four", "  vperm2i128 ymm8, ymm0, ymm1, 0x31\n", "  vperm2i128 ymm8, ymm0, ymm1, 0x20\n", "E-GIVE"),
+        // One rotation, a shuffle that turns by the wrong number of bytes, the wrong lanes, and a sum left out.
+        ("chacha20_rounds_avx2", "  vpsrld ymm1, ymm1, 20\n", "  vpsrld ymm1, ymm1, 21\n", "E-GIVE"),
+        ("chacha20_rounds_avx2", "  vpshufb ymm3, ymm3, ymm9\n", "  vpshufb ymm3, ymm3, ymm10\n", "E-GIVE"),
+        ("chacha20_rounds_avx2", "  vpshufd ymm1, ymm1, 0x39\n", "  vpshufd ymm1, ymm1, 0x93\n", "E-GIVE"),
+        ("chacha20_rounds_avx2", "  vpaddd ymm2, ymm2, ymm3\n", "", "E-GIVE"),
+        // Two blocks with the same number, one that is not the caller's, and two that change places.
+        ("chacha20_rounds_avx2", "  add ecx, 1\n", "", "E-GIVE"),
+        ("chacha20_four_near", "  add ecx, r8d\n", "", "E-GIVE"),
+        ("chacha20_rounds_avx2", "  vperm2i128 ymm14, ymm0, ymm1, 0x20\n", "  vperm2i128 ymm14, ymm1, ymm0, 0x20\n", "E-GIVE"),
         // 32 bytes where fewer are left.
         ("xor_four", "  cmp rcx, 32\n", "  cmp rcx, 31\n", "E-INV"),
         ("xor_four", "  vpxor ymm0, ymm0, ymm1\n", "  vpor ymm0, ymm0, ymm1\n", "E-INV"),
+        // All 256 bytes at once where fewer are left, and 32 of them not at all.
+        ("xor_four", "  mov eax, 256\n", "  mov eax, 255\n", "E-BOUNDS"),
+        ("xor_four", "  vmovdqu ymmword [rdx + 224], ymm0\n", "", "E-GIVE"),
         // One block where four are needed, and key stream that stays in a register, its upper half, or the buffer.
         ("chacha20_xor_avx2", "  lea rax, [r14 + 64]\n", "  lea rax, [r14 + 65]\n", "E-CALL"),
         ("chacha20_xor_avx2", "  vpxor ymm7, ymm7, ymm7\n", "", "E-SECRET"),
