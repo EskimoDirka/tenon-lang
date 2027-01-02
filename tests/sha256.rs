@@ -76,6 +76,8 @@ fn mistakes_with_the_sha_instructions_are_refused() {
         ("sha256_words_sha", "  add r10, 14\n", "  add r10, 15\n", "E-INV"),
         ("sha256_table_sha", "  punpcklqdq xmm0, xmm1\n", "  punpcklqdq xmm0, xmm0\n", "E-GIVE"),
         ("sha256_turn_sha", "  palignr xmm7, xmm5, 4\n", "  palignr xmm7, xmm5, 8\n", "E-GIVE"),
+        // Long questions about the other claims must not hold up the answer (D164).
+        ("sha256_turn_sha", "  paddd xmm1, xmm5\n", "  paddd xmm1, xmm6\n", "E-GIVE"),
         ("sha256_sha", "  lea r13, [rsi + 8]\n", "  lea r13, [rsi + 9]\n", "E-CALL"),
         ("sha256_sha", "  mov rax, 0x510e527f9b05688c\n", "  mov rax, 0x510e527f9b05688d\n", "E-INV"),
         ("sha256_sha", "  movq xmm2, rax\n", "", "E-SECRET"),

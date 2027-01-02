@@ -540,6 +540,30 @@ fn a_limit_on_questions_proves_nothing() {
     assert_eq!((sv.left, sv.queries), (Some(0), n));
 }
 
+/// Where questions are limited, a long one without an answer is the last. Not a short one, nor one that is too long to ask,
+/// and a long one with an answer neither.
+#[test]
+fn a_limit_ends_after_a_long_open_question() {
+    let (x, y, m) = (var(64), var(64), arr_var());
+    let long = |n: u64, k: u64| (0..1000).fold(sel(m, x), |t, j| xor(t, sel(m, add(mul(x, b64(1000 * k + j + 3 + n)), y))));
+    let all = |n: u64, parts: u64| (0..parts).map(|k| eq(long(n, k), bv(8, 1))).collect::<Vec<T>>();
+    let hard = [eq(mul(x, y), b64(0xffff_ffff_ffff_ffc5)), ult(x, b64(1 << 32)), ult(y, b64(1 << 32)), ult(b64(1), x)];
+    let mut sv = Solver::new().unwrap();
+    let mut left = |q: &[T], most: u64, left: Option<usize>| {
+        (sv.most, sv.left) = (most, left);
+        let n = sv.queries;
+        (matches!(sv.sat(q, &[]), Verdict::Unknown(_)), sv.left, sv.queries - n)
+    };
+    assert_eq!(left(&all(0, 3), 1000, Some(8)), (true, Some(0), 1));
+    assert_eq!(left(&all(1, 3), 1000, None), (true, None, 2));
+    let (open, still, _) = left(&hard, 1000, Some(8));
+    assert!(open && still > Some(4));
+    let (open, still, asked) = left(&all(2, 20), 1000, Some(8));
+    assert!(open && still > Some(4) && asked == 0);
+    let no = [all(3, 3), vec![ult(x, b64(5)), not(ult(x, b64(6)))]].concat();
+    assert_eq!(left(&no, tenon::solve::RLIMIT, Some(8)), (false, Some(7), 1));
+}
+
 /// A solver that is told to stop gives no more proofs, and one that is not told answers as always.
 #[test]
 fn a_halted_solver_proves_nothing() {

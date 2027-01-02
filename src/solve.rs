@@ -25,6 +25,8 @@ const MOVES: usize = 32;
 pub const RLIMIT: u64 = 20_000_000;
 /// The longest question. The budget does not count the time to read one: 8 MB took minutes, and gave no answer.
 const LARGEST: usize = 2_000_000;
+/// Where the solver has no answer to a question as long as this, the next one about the same claim can take minutes.
+const LARGE: usize = 100_000;
 /// More remainders of long numbers than this mostly use up the budget.
 const RESTS: usize = 2;
 /// The same for remainders of sums of numbers that are no products.
@@ -189,6 +191,8 @@ pub struct Solver {
     pub most: u64,
     /// How many more questions there are answers for, if that is limited. It can only turn an answer into "unknown".
     pub left: Option<usize>,
+    /// Whether the last question was a long one, but not too long to ask.
+    large: bool,
     /// How many questions ran out of the whole budget.
     pub dry: usize,
     /// How many ran out in the first of their two forms.
@@ -247,7 +251,7 @@ impl Solver {
     pub fn new() -> Result<Solver, String> {
         let path = find("z3", "TENON_Z3")?;
         pinned("Z3", &path, 2, Z3_VERSION)?;
-        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, one: false, rests: RESTS })
+        Ok(Solver { path, second: None, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed: None, halt: None, server: None, line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, large: false, dry: 0, hard: 0, odd: None, again: true, closed: false, one: false, rests: RESTS })
     }
     /// Two solvers that must agree on every answer, for `build`.
     pub fn both() -> Result<Solver, String> {
@@ -278,7 +282,7 @@ impl Solver {
     /// A solver process of its own, so that one block's questions cannot affect another's answers.
     pub fn fresh(&self) -> Solver {
         let (seed, second) = (self.seed, self.second.clone());
-        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, dry: 0, hard: 0, odd: None, again: true, closed: false, one: false, rests: RESTS }
+        Solver { path: self.path.clone(), second, proc: None, seen: HashMap::new(), before: Arc::default(), queries: 0, time: Duration::ZERO, seed, halt: None, server: self.server.clone(), line: None, remembered: 0, steps: RLIMIT, most: RLIMIT, left: None, large: false, dry: 0, hard: 0, odd: None, again: true, closed: false, one: false, rests: RESTS }
     }
 
     /// A `fresh` solver that also knows every answer so far.
@@ -358,7 +362,9 @@ impl Solver {
         }
         // Bytes as an array are mostly the quicker question, but not always: ring buffers need the other one.
         let mut v = self.sat_with(asserts, show, false);
-        if v == Verdict::out_of_steps() {
+        if matches!(v, Verdict::Unknown(_)) && self.left.is_some() && self.large {
+            self.left = Some(0);
+        } else if v == Verdict::out_of_steps() {
             self.hard += (self.steps >= self.most) as usize;
             v = self.sat_with(asserts, show, true);
         }
@@ -385,6 +391,7 @@ impl Solver {
         }
         let steps = self.steps.min(self.most);
         let (mut text, names) = smt(&asserts, &show, steps);
+        self.large = (LARGE..=LARGEST).contains(&text.len());
         if text.len() > LARGEST {
             self.left = self.left.map(|n| n.saturating_sub(1));
             return Verdict::out_of_steps();
