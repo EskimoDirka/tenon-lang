@@ -1197,8 +1197,8 @@ fn hold_back(blocks: &[Block], reports: &mut [Report]) {
     }
 }
 
-/// What is taken for granted about a device by this block and all that it calls, each with the trusted block that says so.
-pub fn granted(b: &Block, all: &[Block]) -> Vec<String> {
+/// This block and all that it calls, directly or not.
+fn reached<'a>(b: &'a Block, all: &'a [Block]) -> Vec<&'a Block> {
     let mut reached: Vec<&Block> = vec![b];
     let mut k = 0;
     while let Some(b) = reached.get(k).copied() {
@@ -1210,7 +1210,23 @@ pub fn granted(b: &Block, all: &[Block]) -> Vec<String> {
         }
         k += 1;
     }
-    reached.iter().flat_map(|b| b.assume.iter().map(|a| format!("{}: {}", b.name, a.0))).collect()
+    reached
+}
+/// What is taken for granted about a device by this block and all that it calls, each with the trusted block that says so.
+pub fn granted(b: &Block, all: &[Block]) -> Vec<String> {
+    reached(b, all).iter().flat_map(|b| b.assume.iter().map(|a| format!("{}: {}", b.name, a.0))).collect()
+}
+/// A trusted block counts only as another agent approved it, also where this run does not check it but a caller of it.
+fn hold_unapproved(blocks: &[Block], all: &[Block], log: Option<&State>, reports: &mut [Report]) {
+    for (b, r) in blocks.iter().zip(reports) {
+        let approved = |c: &Block| log.is_some_and(|l| l.header(&c.name) == Some(&print_header(c)));
+        for c in reached(b, all).into_iter().skip(1).filter(|c| c.trusted() && !approved(c)) {
+            r.level = r.level.min(if r.tested { Level::Tested } else { Level::Safe });
+            if !r.held_back_by.contains(&c.name) {
+                r.held_back_by.push(c.name.clone());
+            }
+        }
+    }
 }
 
 /// The approval log, and whether `src` is the whole file or one block of it.
@@ -1237,8 +1253,8 @@ fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, erro
     for (b, r) in blocks.iter().zip(reports) {
         let head = print_header(b);
         if log.header(&b.name) != Some(&head) {
-            let m = "this header is not the approved one; submit the change with `tenon edit --why`";
-            cap(r, Diag::new(if b.trusted() { "E-TRUSTED" } else { "E-APPROVAL" }, b.line, m).into());
+            let (code, what) = if b.trusted() { ("E-TRUSTED", "trusted block, with its code,") } else { ("E-APPROVAL", "header") };
+            cap(r, Diag::new(code, b.line, format!("this {what} is not the approved one; submit the change with `tenon edit --why`")).into());
         }
         for (n, c) in log.open_challenges(&b.name).filter(|x| x.1.header == head) {
             let mut p = Problem::from(Diag::new("C-CHALLENGED", b.line, c.why.clone()));
@@ -1306,11 +1322,13 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
         r
     });
     solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), false));
+    let log = logged.map(|l| l.log);
     if !blocks.is_empty() {
         let logged = logged.map(|l| Logged { log: l.log, whole: l.whole && left.is_empty() });
         audit(&picked, &mut reports, logged.as_ref(), &mut errors);
     }
     hold_back(&picked, &mut reports);
+    hold_unapproved(&picked, &all, log, &mut reports);
     let ok = errors.is_empty() && reports.iter().all(|r| r.problems.is_empty() && r.level == Level::Proven);
     let names = |v: &[String]| J::Arr(v.iter().map(s).collect());
     let block = |r: &Report| {

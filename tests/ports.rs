@@ -193,6 +193,13 @@ fn a_port_is_named_right_above_and_in_the_header() {
         let all = refusals(&check(&swap(ONE, from, to)));
         assert!(all.iter().any(|(c, _)| ["E-PORT", "E-PARSE"].contains(&c.as_str())), "{from} -> {to}: {all:?}");
     }
+    // Also where no other line names them, and a pointer into what was sent.
+    let quiet = ALL.replace("  out wr3f8 = sent: u64\n", "").replace("  give sent == n\n", "");
+    refused(&quiet, "E-PORT", "has both lines");
+    for (from, to) in [("  in rsi = n: u64\n", "  in rsi = n: u64\n  in r8 = p: ptr tx\n"), ("  out wr3f8 = sent: u64\n", "  out wr3f8 = sent: u64\n  out r8 = p: ptr tx\n")] {
+        refused(&swap(ALL, from, to), "E-PARSE", "`tx` is not a region of this block");
+    }
+    refused(&swap(ALL, "  inv wr3f8 == rcx\n", "  inv wr3f8 == rcx\n  inv wr3f9 == 0\n"), "E-PORT", "the header has no line `in wr3f9`");
     for other in ["wr060", "wr3f7", "wr400", "wr3F8", "wr03f8", "wr+f8", "wr3f"] {
         refused(&ONE.replace("wr3f8", other), "E-PARSE", "");
     }
@@ -219,7 +226,7 @@ fn what_goes_through_a_port_is_proven() {
         ("give tx[0] == (if r == 1 then b else 0)", "give tx[0] == b", "E-GIVE"),
         // Nothing is known about an answer.
         ("give r <= 1 && sent == r", "give r == 1 && sent == r", "E-GIVE"),
-        ("clobber rdx, flags", "clobber flags", "E-CLOBBER"),
+        ("clobber rdx", "clobber flags", "E-CLOBBER"),
     ] {
         let src = swap(ONE, from, to);
         let all = refusals(&check(&src));
@@ -283,6 +290,99 @@ fn callers_carry_the_ports_of_what_they_call() {
     refused(&other, "E-GIVE", "");
 }
 
+/// `in` changes al and nothing else, and every block that holds one says so.
+#[test]
+fn reading_a_port_changes_rax() {
+    let three = r#"trusted block three
+  assume "the port leads to a serial port"
+  in rd3fd = st: &[u8; 3]
+  out rax = r: u64
+  out rd3fd = asked: u64
+  clobber rcx, rdx, flags
+  stack 0
+  give asked == 3
+  give r == st[2]
+{
+  xor ecx, ecx
+  mov eax, 7
+loop @next
+  inv rcx < 3
+  inv rd3fd == rcx
+  inv rax < 256
+  dec 3 - rcx
+  mov edx, 0x3fd
+  in al, dx
+  add rcx, 1
+  cmp rcx, 3
+  jb @next
+  ret
+}
+"#;
+    let c = check(three);
+    assert_eq!(refusals(&c), [], "{}", c.json);
+    refused(&swap(three, "give r == st[2]", "give r == 7"), "E-GIVE", "");
+    refused(&swap(&swap(three, "give r == st[2]", "give r == 7"), "inv rax < 256", "inv rax == 7"), "E-INV", "");
+    // Without the line about rax, the loop has forgotten it.
+    refused(&swap(three, "  inv rax < 256\n", ""), "E-GIVE", "");
+    let quiet = swap(&swap(three, "  out rax = r: u64\n", ""), "  give r == st[2]\n", "");
+    refused(&quiet, "E-CLOBBER", "rax");
+    assert_eq!(refusals(&check(&swap(&quiet, "clobber rcx", "clobber rax, rcx"))), []);
+}
+
+/// Port 0x3f9 switches the chip's interrupts on.
+#[test]
+fn no_interrupts() {
+    let set = |value: &str| {
+        format!("trusted block set\n  assume \"the port leads to a serial port\"\n  in dil = b: u8\n  in wr3f9 = tx: &mut [u8; 1]\n  out wr3f9 = sent: u64\n  clobber rax, rdx, flags\n  stack 0\n{value}  mov edx, 0x3f9\n  out dx, al\n  ret\n}}\n")
+    };
+    let c = check(&set("  give sent == 1 && tx[0] == 0\n{\n  xor eax, eax\n"));
+    assert_eq!(refusals(&c), [], "{}", c.json);
+    let why = "only 0 may be written to port 0x3f9";
+    refused(&set("  give sent == 1 && tx[0] == 1\n{\n  xor eax, eax\n  mov eax, 1\n"), "E-PORT", why);
+    refused(&set("  give sent == 1 && tx[0] == 128\n{\n  xor eax, eax\n  mov eax, 128\n"), "E-PORT", why);
+    refused(&set("  give sent == 1 && tx[0] == b\n{\n  xor eax, eax\n  mov al, dil\n"), "E-PORT", why);
+    let t = check(&set("  give sent == 1 && tx[0] == b\n{\n  xor eax, eax\n  mov al, dil\n")).json.to_string();
+    assert!(t.contains(r#""kind":"run","in":{"b":"#), "{t}");
+    let c = check(&set("  need b == 0\n  give sent == 1 && tx[0] == 0\n{\n  xor eax, eax\n  mov al, dil\n"));
+    assert_eq!(refusals(&c), [], "{}", c.json);
+}
+
+/// Claims about what was not sent, in all forms: the solver must never see memory that is one byte everywhere.
+#[test]
+fn what_was_not_sent_is_zero() {
+    let src = |len: &str, give: &str, extra: &str| {
+        format!("trusted block t\n  assume \"the port leads to a serial port\"\n  in dil = b: u8\n  in rsi = m: u64\n  in wr3f8 = tx: &mut [u8; {len}]\n  out wr3f8 = sent: u64\n  clobber rax, rdx, flags\n  stack 0\n  need m > {extra}\n  give sent == 1 && tx[0] == b\n  give {give}\n{{\n  xor eax, eax\n  mov al, dil\n  mov edx, 0x3f8\n  out dx, al\n  ret\n}}\n")
+    };
+    for (len, give, extra) in [("m", "forall i in 1..m: tx[i] == 0", "0"), ("400", "forall i in 1..400: tx[i] == 0", "0"), ("m", "forall i in sent..m: tx[i] == 0", "0"), ("m", "forall i in 1..m: tx[i] < 1", "9")] {
+        let c = check(&src(len, give, extra));
+        assert_eq!(refusals(&c), [], "{}", c.json);
+        refused(&src(len, &give.replace("== 0", "== 1").replace("< 1", "> 0"), extra), "E-GIVE", "");
+    }
+    // Through a call, with the callee's claim about the rest of its part.
+    let call = "block u\n  in dil = b: u8\n  in rsi = m: u64\n  in wr3f8 = tx: &mut [u8; m]\n  out wr3f8 = sent: u64\n  clobber rax, rdx, flags\n  stack 8\n  need m > 0\n  give sent == 1 && tx[0] == b\n  give forall i in 1..m: tx[i] == 0\n{\n  call t\n  ret\n}\n";
+    let t = src("m", "forall i in 1..m: tx[i] == 0", "0");
+    let c = check(&format!("{t}\n{call}"));
+    assert_eq!(refusals(&c), [], "{}", c.json);
+    refused(&format!("{t}\n{}", call.replace("tx[i] == 0", "tx[i] == 1")), "E-GIVE", "");
+}
+
+/// A callee with a secret of its own sends nothing of it, so the port stays usable after the call.
+#[test]
+fn a_port_is_public_after_a_call_with_a_secret() {
+    let sec = "trusted block sec\n  assume \"the port leads to a serial port\"\n  in rdi = key: u64\n  in wr3f8 = tx: &mut [u8; 1]\n  out rax = r: u64\n  out wr3f8 = sent: u64\n  clobber rdx\n  stack 0\n  give sent == 1\n  give tx[0] == 9\n  give r == key\n  secret key\n{\n  mov eax, 9\n  mov edx, 0x3f8\n  out dx, al\n  mov rax, rdi\n  ret\n}\n";
+    let top = "block top\n  in rdi = key: u64\n  in wr3f8 = tx: &mut [u8; 2]\n  out rax = r: u64\n  out wr3f8 = sent: u64\n  clobber rdx\n  stack 8\n  give sent == 2 && tx[0] == 9 && tx[1] == 9\n  give r == key\n  secret key\n{\n  call sec\n  call sec\n  ret\n}\n";
+    let c = check(&format!("{sec}\n{top}"));
+    assert_eq!(refusals(&c), [], "{}", c.json);
+    // And for an `out` of the caller's own.
+    let own = "trusted block own\n  assume \"the port leads to a serial port\"\n  in rdi = key: u64\n  in wr3f8 = tx: &mut [u8; 2]\n  out wr3f8 = sent: u64\n  clobber rax, rdx\n  stack 8\n  give sent == 2\n  give tx[0] == 9 && tx[1] == 9\n  secret key\n{\n  call sec\n  mov eax, 9\n  mov edx, 0x3f8\n  out dx, al\n  ret\n}\n";
+    let c = check(&format!("{sec}\n{own}"));
+    assert_eq!(refusals(&c), [], "{}", c.json);
+    // Its result is still secret.
+    let leak = swap(&swap(sec, "  mov eax, 9\n", "  mov rax, rdi\n"), "tx[0] == 9", "tx[0] == key & 255");
+    refused(&leak, "E-SECRET", "");
+    refused(&format!("{sec}\n{}", swap(&swap(top, "clobber rdx", "clobber rdx, flags"), "  call sec\n  call sec\n", "  call sec\n  test rax, rax\n  je @end\n@end:\n  call sec\n")), "E-SECRET", "");
+}
+
 /// The model of a run, byte for byte.
 #[test]
 fn a_run_on_the_model() {
@@ -325,6 +425,14 @@ fn names_numbers_and_bytes() {
         }
     }
     assert_eq!(ports, [false, true]);
+    // `build` notices an `in` in the place of an `out`, and the other way round.
+    let parts = || encode::link(b, &Default::default());
+    assert!(tenon::decode::confirm(&[b], &parts()).is_ok());
+    for (i, _) in b.body.iter().enumerate().filter(|(_, i)| matches!(i.kind, Kind::Port { .. })) {
+        let mut p = parts();
+        p[0].items[i][0] ^= 0xec ^ 0xee;
+        assert_eq!(tenon::decode::confirm(&[b], &p).unwrap_err().code, "E-INTERNAL");
+    }
 }
 
 #[test]
@@ -332,6 +440,10 @@ fn the_header_for_c_says_what_is_believed() {
     let h = cabi::header(&parse(&both()).unwrap());
     assert!(h.contains("\nuint64_t one(uint8_t b);\n") && h.contains("\nuint64_t two(uint64_t b);\n"), "{h}");
     assert_eq!(h.matches("Proven only if this holds, which Tenon cannot check: one: the port leads to a serial port\n").count(), 2);
+    // With TENON_CHECK: the room, and no `return` where C gets nothing.
+    let h = cabi::header(&parse(ALL).unwrap());
+    assert!(h.contains("\nvoid all(const uint8_t *buf, uint64_t n);\n") && h.contains("    all(buf, n);\n"), "{h}");
+    assert!(h.contains("if (!((uint64_t)n <= UINT64_C(72057594037927936))) TENON_FAIL(\"all\", \"tx has at most 2^56 elements\");"), "{h}");
     let sly = ONE.replace("the port leads to a serial port", "the port */ int x; /* is there");
     let h = cabi::header(&parse(&sly).unwrap());
     assert!(!h.contains("*/ int x"), "{h}");
@@ -390,6 +502,8 @@ fn another_agent_approves_every_line() {
 
     let all = d.tenon("check", "");
     assert!(is(&all, "ok", true), "{all}");
+    let part = d.tenon("check two", "").to_string();
+    assert!(part.contains(r#""ok":true"#) && part.contains("L2-if") && !part.contains("held_back_by"), "{part}");
     let t = all.to_string();
     // Never plain `L2`, for the block and for its caller.
     assert_eq!((t.matches(r#""level":"L2-if""#).count(), t.matches(r#""level":"L2""#).count()), (2, 0), "{t}");
@@ -401,7 +515,14 @@ fn another_agent_approves_every_line() {
     let same = swap(ONE, "  and eax, 1\n  je @busy\n", "  and eax, 1\n  test eax, eax\n  je @busy\n");
     std::fs::write(d.0.join("p.tn"), format!("{same}\n{TWO}")).unwrap();
     let t = d.tenon("check", "").to_string();
-    assert!(t.contains(r#""code":"E-TRUSTED""#) && !t.contains("L2"), "{t}");
+    assert!(t.contains(r#""code":"E-TRUSTED""#) && t.contains("with its code, is not the approved one") && !t.contains("L2"), "{t}");
+    // Also where only its caller is checked, or edited.
+    let j = d.tenon("check two", "");
+    let t = j.to_string();
+    assert!(is(&j, "ok", false) && t.contains(r#""held_back_by":["one"]"#) && !t.contains("L2"), "{t}");
+    let base = tenon::edit::rev(&parse(&both()).unwrap()[1]);
+    let t = d.tenon(&format!("edit two --id ann.key --base {base} --why order"), &swap(TWO, "  mov rcx, rax\n", "  mov rcx, rax\n  mov rcx, rax\n")).to_string();
+    assert!(t.contains(r#""held_back_by":["one"]"#) && !t.contains("L2"), "{t}");
     std::fs::write(d.0.join("p.tn"), both()).unwrap();
     let rev = |id: &str| tenon::edit::rev(parse(&d.src()).unwrap().iter().find(|b| b.name == id).unwrap());
     let p = d.tenon(&format!("edit one --id ann.key --base {} --why shorter", rev("one")), &same);

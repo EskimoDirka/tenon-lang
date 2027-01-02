@@ -34,6 +34,19 @@ BUGS = [
     ("src/interp.rs", "m.regs[log as usize] = V::Ptr(r, at + 1);", "m.regs[log as usize] = V::Ptr(r, at);", PORTS, "a run does not count what went through"),
     ("src/cabi.rs", "taken.replace(\"*/\", \"* /\")", "taken", PORTS, "a text can end the comment in the C header"),
     ("src/challenge.rs", "if print_contract(c) != print_contract(b) {", "if print_header(c) != print_header(b) {", PORTS, "no attack on a trusted block is possible"),
+    ("src/calls.rs", "vec![crate::model::RAX, *log]", "vec![*log]", PORTS, "`in` does not change rax"),
+    ("src/decode.rs", "(Kind::Port { write, .. }, Code::Port(out)) => write == out,", "(Kind::Port { .. }, Code::Port(_)) => true,", PORTS, "`build` does not see the wrong direction"),
+    ("src/contract.rs", "y.name == *to && y.reg.0 < LOGS && ", "y.name == *to && ", PORTS, "a pointer into what was sent"),
+    ("src/flow.rs", "_ if r.0 >= LOGS => self.bad(\"E-PORT\"", "_ if r.0 >= LOGS && false => self.bad(\"E-PORT\"", PORTS, "`inv` counts a port that the header does not name"),
+    ("src/contract.rs", "elem: 1, .. } if *mutable == write) && b.outs.iter().any(|o| o.reg == x.reg)", "elem: 1, .. } if *mutable == write)", PORTS, "the `out` line may be missing"),
+    ("src/cabi.rs", "    for r in &logs {", "    for r in logs.iter().take(0) {", PORTS, "TENON_CHECK does not look at the room"),
+    ("src/cabi.rs", "if b.outs.iter().all(|o| o.reg.0 >= LOGS) {", "if b.outs.is_empty() {", PORTS, "a checked function returns what does not exist"),
+    ("src/term.rs", "N::Splice(..) | N::Fill(_) => true,", "N::Splice(..) => true,", PORTS, "the solver gets memory that is one byte everywhere"),
+    ("src/check.rs", "    hold_unapproved(&picked, &all, log, &mut reports);\n", "", PORTS, "a caller alone passes on trust that nobody approved"),
+    ("src/secret.rs", "            if x.reg.0 >= LOGS {\n                continue;", "            if false {\n                continue;", PORTS, "what a callee with a secret sends counts as secret"),
+    ("src/secret.rs", ".filter(|r| *r < LOGS)", "", PORTS, "how much a callee with a secret sends counts as secret"),
+    ("src/symex.rs", "if model::only_zero(log) {", "if false {", PORTS, "a block may switch interrupts on, if no run shows it"),
+    ("src/interp.rs", "if model::only_zero(log) && ", "if false && ", PORTS, "no run shows that interrupts are switched on"),
 ]
 
 

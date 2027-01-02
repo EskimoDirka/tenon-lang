@@ -10,7 +10,7 @@
 use crate::calls::Callees;
 use crate::contract::Region;
 use crate::flow::{target, Kinds};
-use crate::model::{Op, ALL_FLAGS, ALL_REGS, RAX, RCX, RDI, RDX, RSI, XMM0};
+use crate::model::{Op, ALL_FLAGS, ALL_REGS, LOGS, RAX, RCX, RDI, RDX, RSI, XMM0};
 use crate::syntax::*;
 use crate::Diag;
 
@@ -113,6 +113,10 @@ impl Walk<'_> {
         let mut any = false;
         let mut written = vec![];
         for x in &c.b.ins {
+            // What goes through a port is never secret, nor is how much: the callee was refused otherwise.
+            if x.reg.0 >= LOGS {
+                continue;
+            }
             let r = x.reg.0 as usize;
             let mut hot = t.regs[r];
             if let (Ty::Region { mutable, .. }, Some(p)) = (&x.ty, k.regs[r].region()) {
@@ -129,7 +133,7 @@ impl Walk<'_> {
             }
             any |= hot;
         }
-        for r in c.b.clobber.iter().copied().chain(c.b.outs.iter().map(|o| o.reg.0)) {
+        for r in c.b.clobber.iter().copied().chain(c.b.outs.iter().map(|o| o.reg.0)).filter(|r| *r < LOGS) {
             t.regs[r as usize] = any;
             // Without `wipe`, a callee may have left a register of its `clobber` list as it was, or
             // moved any other there, given to it or not. Of an `out` it sets the named part.

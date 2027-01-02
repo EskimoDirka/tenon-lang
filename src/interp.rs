@@ -365,7 +365,7 @@ fn enter(
     let mut active: Vec<(usize, u64)> = vec![];
     let mut i = 0;
     let fail = |m: &Machine, code: &'static str, line, access, place: Option<String>| {
-        let l0 = ["E-BOUNDS", "E-CLOBBER", "E-DIV", "E-JUNK", "E-NULL", "E-OUT"].contains(&code);
+        let l0 = ["E-BOUNDS", "E-CLOBBER", "E-DIV", "E-JUNK", "E-NULL", "E-OUT", "E-PORT"].contains(&code);
         Some(Err(Box::new(Fail { code, line, regs: m.regs, access, l0, place, with: vec![], callee: None })))
     };
     while *fuel > 0 {
@@ -436,6 +436,9 @@ fn enter(
             }
             k @ Kind::Port { .. } => {
                 let (x, log) = k.logged()?;
+                if model::only_zero(log) && m.num((model::RAX, 8)) != 0 {
+                    return fail(&m, "E-PORT", line, None, Some(model::NO_INTERRUPTS.into()));
+                }
                 if let Err(a) = m.step(&x) {
                     return fail(&m, "E-BOUNDS", line, Some(a), Some(String::new()));
                 }

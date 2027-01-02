@@ -413,6 +413,11 @@ impl Exec<'_> {
                 Kind::Ins(x) => self.ins(&mut st, x, line),
                 k @ Kind::Port { .. } => {
                     let (x, log) = k.logged().unwrap();
+                    if model::only_zero(log) {
+                        let al = (model::RAX, 8);
+                        let goal = Formula::plain(eq(self.int(&st, al), bv(8, 0)));
+                        self.ob(&st, true, Diag::new("E-PORT", line, model::NO_INTERRUPTS), goal, &[al]);
+                    }
                     self.ins(&mut st, &x, line);
                     let (r, at) = self.at(&st, log);
                     st.regs[log as usize] = Val::Ptr(r, add(at, b64(1)));

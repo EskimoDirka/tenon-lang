@@ -111,7 +111,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Plan |
 |---|---|
-| The serial driver ran on an emulated PC (QEMU), never on a real serial port. `in` and `out` are the only instructions that were not compared with a real CPU: a program may use them only with special rights. Another decoder reads their bytes the same way (D162) | When a machine with a serial port is at hand |
+| The serial driver ran on an emulated PC (QEMU), never on a real serial port. `in` and `out` were not compared with the model on a real CPU by our tests, since a program needs special rights for them. The reviewer ran 19 random drivers on a real CPU with each of the two caught by a signal handler, and all 2,280 runs kept their contracts (D162) | When a machine with a serial port is at hand |
 | GitHub picks the CPU of each online run, so one change may be tested on Intel only or AMD only (D14) | Accepted: over many runs both come up, and each log names its CPU |
 | Tenon and Zero were too close to rank on success when Zero proves only memory safety: 45 and 42 of 48 (D45) | Accepted: measured on eight tasks that Tenon was not tuned on. Larger tasks come with the real routines |
 | Error reports do not always lead to a repair: of 18 full-comparison runs refused at first, 11 were right within two more tries, 4 within five, and 3 never (D45). Of 11 such runs in December's second test all became right, 8 within two more tries, the slowest after 6 (D109) | Reduced: two of the three slow ones met a refusal of a true line, which D109 mends for simple loops. Again when agents are next measured |

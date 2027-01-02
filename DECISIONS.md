@@ -1449,7 +1449,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested, one machine with four cores): the complete cipher for messages of any length is proven in 8 to 11 s, before not in 4 minutes. Wrong code is refused in about 2 s with an example, a wrong line of the contract in 5 to 50 s. The programs in this repository get the same verdicts. 250 checks of them, half with one edit, took 629 s, before 643. Some wrong edits take longer: `http_chunk_size` with `add rdx, 3` for `add rdx, 1` 25 s, before 8 (found by the reviewer).
 - **Found by the reviewer:** if the steps end at a known element, a claim about a stretch still needs induction, so that is tried next. The first version refused such a right program. Test: `a_known_element_does_not_end_the_search`.
 - **Found on the way:** the cipher was proven, but a loop of plain quarter rounds, `tests/programs/quarter_rounds.tn`, was not, because it counts down and its places had two spellings. Planted bugs that no test noticed led to it.
-- **Tests:** `steps_back_miss_no_case`, whose mistakes lie where no test run gets to, `every_narrow_form_is_proven`, `every_index_of_an_element_is_proven`, and 22 planted bugs, all caught.
+- **Tests:** `steps_back_miss_no_case`, whose mistakes lie where no test run gets to, `every_narrow_form_is_proven`, `every_index_of_an_element_is_proven`, and 35 planted bugs, all caught.
 
 ## D145. A run shows every line that a mistake makes false
 
@@ -1673,6 +1673,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **The port stands in the code:** `mov edx, PORT` right above. So no port is ever computed, and who reads the block sees which one is meant. The eight ports of the first serial port are the only ones that Tenon knows.
 - **Approval:** the header that gets fingerprinted, logged and approved is the whole text for a trusted block. So every rule about headers from D33 holds for its code too, also that callers are checked again after a change.
 - **Level:** `L2-if` is a word of its own, so that nobody who looks for `L2` takes it for a full proof. `ok` stays true, because all that can be proven is proven and the rest was approved.
+- **Interrupts:** the chip has a switch for them, port 0x3f9. Tenon refuses to write anything but 0 there, as it refuses an access out of bounds. The same port takes the upper half of the speed divisor, which is 0 from 450 baud on, so nothing useful is lost.
 - **Not in the contract:** in which order two different ports were used. One log for all ports would say it, but every contract would have to speak of positions in it. The approver reads the order; the blocks are short.
 - **Short reference:** unchanged. `tenon help 10` has it all, and `E-TRUSTED` and `E-PORT` lead there. So nothing that agents read for everyday code is different, and by D160 no agent test is needed.
 - **Tests:** `tests/ports.rs`; planted bugs in `evidence/ports/sabotage.py`. `tests/com1/run.sh` runs the driver on a PC emulated by QEMU 8.2 and compares every byte.

@@ -384,11 +384,12 @@ trusted block com1_try
 - **What goes through a port is in the contract.** `wr3f8` stands for the bytes written to port 0x3f8, `rd3fd` for those read from port 0x3fd. Each needs two lines: `in wr3f8 = tx: &mut [u8; N]` or `in rd3fd = st: &[u8; N]`, the bytes, with `N` the most that may pass, and `out wr3f8 = sent: u64`, how many did. So `tx[0]` is the first byte written. One more than `N` is `E-BOUNDS`. At the end, places of `tx` that were not written are 0.
 - These names are no registers and use no memory: no instruction can name them, C does not see them, and only `inv` and `dec` can use `wr3f8` itself, for how many bytes went so far.
 - **Nothing is known about an answer.** A block must be right for every byte that the device could give, so `st` may be read in `give`, `inv` and `seq` only, `tx` in `give` and `inv` only, both without `old`.
+- **Only 0 may be written to port 0x3f9,** proven like a bound, else `E-PORT`: any other byte can switch on the chip's interrupts.
 - The order of writes to the same port is in the contract. The order between two ports is not: whoever approves the block reads that.
 - A block that calls one of these has the same pairs of lines for its ports, with room for all calls together. It is a plain `block`.
 - What is written to a port is public: a `secret` there is `E-SECRET`.
 - **Approval:** a new trusted block, and **any** change to one, also of its code alone, needs another agent's approval (section 9). Whoever approves compares each line with the manual of the device. Until then it is `E-TRUSTED`.
-- **The level is `L2-if`,** never `L2`, for this block and for all that call it: proven if the `assume` lines hold. The report lists them under `if`, and all trusted blocks under `trusted`.
+- **The level is `L2-if`,** never `L2`, for this block and for all that call it: proven if the `assume` lines hold. A caller of a trusted block that is not approved as it stands gets at most L1, with the block under `held_back_by`, also when only the caller is checked. The report lists them under `if`, and all trusted blocks under `trusted`.
 - `tenon run` refuses such a block, because an operating system stops a program that uses a port. `--trace` works, with `tx=0x00 st=0x20`. What `build` writes runs without an operating system, or where that allows the ports.
 - Still not allowed: devices that read or write memory by themselves, interrupts, other ports, and switching off any check.
 
@@ -446,7 +447,7 @@ One JSON object. Same input, same output. No timings or paths unless asked.
 | `E-LOG` `E-FILE` | the approval log is damaged, forged or from another issuer; a file cannot be read or written | restore the log and `tenon.trust` from version control |
 | `E-INTERNAL` | Tenon's own checks disagree | a Tenon bug; report it |
 | `E-TRUSTED` | a trusted block that another agent has not approved as it stands, or without need; `in` or `out` in a plain block (section 10) | `tenon edit --why`, then another agent approves; call a trusted block |
-| `E-PORT` | no `mov edx, PORT` right above `in` or `out`, a port that is not allowed, or the header lacks its two lines or has them without need | section 10 |
+| `E-PORT` | no `mov edx, PORT` right above `in` or `out`, a port that is not allowed, the header lacks its two lines or has them without need, or a byte other than 0 for port 0x3f9 | section 10 |
 | `C-VACUOUS` `C-UNDEF` `C-WEAK` `C-LOOSE` `C-MUTANT` `C-CHALLENGED` | contract checks, section 7 | propose a header change |
 
 ## 12. More examples

@@ -25,6 +25,12 @@ pub fn log_of(port: u64, write: bool) -> Option<u8> {
 pub fn port_of(log: u8) -> (u16, bool) {
     (PORTS.start + (log - LOGS) as u16 / 2, (log - LOGS) % 2 == 1)
 }
+/// Only 0 may go through this log. Port 0x3f9 switches the interrupts of the serial port on, and those are not allowed.
+/// While the speed is set it takes the upper half of the divisor, which is 0 from 450 baud on.
+pub fn only_zero(log: u8) -> bool {
+    log >= LOGS && port_of(log) == (0x3f9, true)
+}
+pub const NO_INTERRUPTS: &str = "only 0 may be written to port 0x3f9, since anything else can switch on interrupts, which are not allowed";
 pub const XMM0: u8 = 16;
 /// The width of a ymm register, which is 256 bits, where a width is a `u8`: 256 does not fit.
 pub const YMM: u8 = 255;
