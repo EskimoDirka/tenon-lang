@@ -305,8 +305,8 @@ fn files() -> Vec<String> {
 #[test]
 fn runs_of_real_programs_stay_within_the_walk() {
     let mut blocks: Vec<(Block, Vec<Block>)> = files().iter().filter_map(|t| parse(t).ok()).flat_map(|all| all.clone().into_iter().map(move |b| (b, all.clone()))).collect();
-    // It has the instructions of `sha256_block_sha` and `sha256_schedule_sha` in `tests/programs`, and would take half an hour.
-    blocks.retain(|(b, _)| b.name != "sha256_turn_sha");
+    // They have the instructions of `sha256_block_sha` and `sha256_schedule_sha` in `tests/programs`, and would take half an hour.
+    blocks.retain(|(b, _)| !["sha256_turn_sha", "sha256_first_sha"].contains(&b.name.as_str()));
     let found = in_parallel(blocks.len(), |k| {
         let (b, all) = &blocks[k];
         let Ok(flow) = flow_of(b, all) else { return 0 };

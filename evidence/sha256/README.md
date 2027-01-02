@@ -14,26 +14,28 @@ The length of the message is not a secret. It shows in the running time.
 
 ## Speed
 
-Two versions with the same contract: `sha256` runs on every x86-64 CPU, `sha256_sha` only on one with the SHA instructions (D161, D163). `python3 bench/sha256/run.py`, one Intel Xeon at 2.1 GHz on a shared machine, best of 25 rounds taken in turn, nanoseconds for one message. The crate is `sha2` 0.11.3, once with its plain Rust (`--cfg sha2_backend="soft"`) and once as it is, where it uses the SHA instructions.
+Two versions with the same contract: `sha256` runs on every x86-64 CPU, `sha256_sha` only on one with the SHA instructions (D161, D163, D165). `python3 bench/sha256/run.py`, one Intel Xeon at 2.1 GHz on a shared machine, best of 25 rounds taken in turn, nanoseconds for one message, with `work` at a multiple of 16 bytes and not cleared. The crate is `sha2` 0.11.3, once with its plain Rust (`--cfg sha2_backend="soft"`) and once as it is, where it uses the SHA instructions.
 
 | Bytes | `sha256` | Crate, plain Rust | Ratio | `sha256_sha` | Crate, SHA instructions | Ratio |
 |---|---|---|---|---|---|---|
-| 0 | 254 to 257 | 224 | 1.15 | 93 to 113 | 71 to 78 | 1.3 to 1.4 |
-| 32 | 235 to 256 | 212 | 1.11 | 89 to 102 | 71 to 77 | 1.25 to 1.4 |
-| 64 | 427 to 466 | 420 | 1.02 | 130 to 165 | 103 to 117 | 1.2 to 1.4 |
-| 256 | 1095 to 1099 | 1069 | 1.02 | 260 to 312 | 228 to 255 | 1.1 to 1.2 |
-| 1024 | 3609 to 3638 | 3659 | 0.99 | 801 to 899 | 745 to 797 | 1.07 to 1.13 |
-| 4096 | 13664 to 13665 | 13815 | 0.99 | 2934 to 3183 | 2695 to 3062 | 1.04 to 1.09 |
-| 65536 | 213586 to 214822 | 219924 | 0.98 | 45075 to 50397 | 43454 to 47516 | 1.02 to 1.06 |
+| 0 | 253 to 254 | 213 to 215 | 1.18 to 1.19 | 71 to 72 | 67 | 1.06 to 1.07 |
+| 32 | 234 to 236 | 214 | 1.09 to 1.10 | 66 | 66 to 67 | 0.98 to 1.00 |
+| 64 | 463 to 464 | 400 to 403 | 1.15 | 102 to 103 | 96 to 97 | 1.06 to 1.07 |
+| 256 | 1075 to 1079 | 998 to 1005 | 1.07 to 1.08 | 232 to 233 | 214 to 215 | 1.08 to 1.09 |
+| 1024 | 3489 to 3525 | 3375 to 3385 | 1.03 to 1.04 | 735 to 738 | 695 to 700 | 1.05 to 1.06 |
+| 4096 | 13071 to 13341 | 12880 to 12908 | 1.01 to 1.03 | 2737 to 2750 | 2626 to 2646 | 1.04 |
+| 65536 | 207337 to 207867 | 202941 to 203319 | 1.02 | 42701 to 43076 | 41126 to 41140 | 1.04 to 1.05 |
 
-Without the SHA instructions it is as fast as plain Rust from 64 bytes on. With them it takes 1.02 to 1.06 times as long as the crate at 64 KB, 1.1 to 1.2 times at 256 bytes and 1.2 to 1.4 times up to 64 (D163; four runs on 2027-01-02, the left half of the table is from the day before). The first version with these instructions took 1.2 to 1.9 times as long. Three things were slow in it, found by changing the finished code by hand: the schedule came before the rounds and not beside them, constants were written 8 bytes at a time and read 16 at a time, and the last block was made word by word.
+Four runs on 2027-01-02 for the SHA instructions, three for plain Rust (D165). At other times of that day, when the machine was busier, the same code of `sha256` came out between 2 % faster than the crate and 2 % slower from 64 bytes on.
 
-What is left at short lengths is likely the table of constants, which each call writes, and the scratch memory, which the test clears before each call. `work` should lie at a multiple of 16 bytes: with the first version, other places cost up to a third more.
+The first version with these instructions took 1.2 to 1.9 times as long as the crate. These things were slow in it, found by changing the finished code by hand: the schedule came before the rounds and not beside them, constants were written 8 bytes at a time and read 16 at a time, the last block was made word by word (D163), and the first round waited until the whole table of constants was written (D165). Our benchmark was unfair to Tenon, too: until D165 it cleared `work` before each call, which the code does not need. That alone made up to 0.2 of the ratio for short messages.
+
+What is left is mostly the state, which goes through memory between two blocks. `work` should lie at a multiple of 16 bytes: with the first version, other places cost up to a third more.
 
 ## What got in the way
 
 - The checker could not prove eight rounds in one pass, nor that the words of one block are those of the whole message. Both came with D156.
-- Tenon has no constant data, so `sha256_table` writes the constants into the scratch memory (D157).
+- Tenon has no constant data, so `sha256_table` writes the constants into the scratch memory (D157). With the SHA instructions the first block of each message does it while it computes (D165).
 - A `def` belonged to one block, so the same lines stood in several headers. With `defs fips180` (D159) the file has 37 KB in place of 51.
 
 ## Use from C

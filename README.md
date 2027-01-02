@@ -122,7 +122,7 @@ The goal is to match or beat Rust on small, critical routines. Measured, not pro
 |---|---|---|
 | Reading the head of an HTTP request | `httparse` | 0.93 to 1.28 |
 | ChaCha20-Poly1305, AVX2 | the crates with AVX2 | 0.17 to 0.84 up to 4 KB, 1.12 at 64 KB |
-| SHA-256, SHA instructions | `sha2` with SHA instructions | 1.2 to 1.4 up to 64 bytes, 1.02 to 1.06 at 64 KB |
+| SHA-256, SHA instructions | `sha2` with SHA instructions | 0.98 to 1.07 up to 64 bytes, 1.04 to 1.09 above |
 
 [HTTP](evidence/http/README.md), [ChaCha20-Poly1305](evidence/chacha20poly1305/README.md) and [SHA-256](evidence/sha256/README.md) have the details, also for CPUs without these instructions. The byte routines, on one Intel and one AMD machine:
 

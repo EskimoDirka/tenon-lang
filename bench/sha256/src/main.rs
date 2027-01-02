@@ -4,6 +4,7 @@
 use sha2::{Digest, Sha256};
 use std::arch::global_asm;
 use std::hint::black_box;
+use std::mem::MaybeUninit;
 use std::time::Instant;
 
 global_asm!(include_str!(env!("TENON_S")), options(att_syntax));
@@ -11,11 +12,15 @@ extern "sysv64" {
     fn sha256(data: *const u8, n: u64, out: *mut [u8; 32], work: *mut [u32; 136]);
     fn sha256_sha(data: *const u8, n: u64, out: *mut [u8; 32], work: *mut [u32; 136]);
 }
+/// At a multiple of 16 bytes, as evidence/sha256/README.md advises.
+#[repr(C, align(16))]
+struct Work([u32; 136]);
 fn tenon(m: &[u8]) -> [u8; 32] {
-    let (mut out, mut work) = ([0; 32], [0; 136]);
+    // Both blocks write `work` before they read it, so nobody has to clear it first.
+    let (mut out, mut work) = ([0; 32], MaybeUninit::<Work>::uninit());
     // Each version beside the crate with the same instructions. `main` asks the CPU.
     let hash = if cfg!(sha2_backend = "soft") { sha256 } else { sha256_sha };
-    unsafe { hash(m.as_ptr(), m.len() as u64, &mut out, &mut work) };
+    unsafe { hash(m.as_ptr(), m.len() as u64, &mut out, work.as_mut_ptr().cast()) };
     out
 }
 fn rust(m: &[u8]) -> [u8; 32] {
