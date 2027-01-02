@@ -81,7 +81,7 @@ A timeout or an unknown answer is never a pass.
 - [alloc.tn](programs/alloc.tn) and [heap.tn](programs/heap.tn) are memory allocators: an arena, a pool of 64-byte blocks, and one for blocks of any size.
 - [bytes.tn](programs/bytes.tn) is a library that copies, fills, searches, compares and reverses bytes, and inserts one. [bytes_avx2.tn](programs/bytes_avx2.tn) has faster versions of four of them for CPUs with AVX2.
 - [chacha20.tn](programs/chacha20.tn) has ChaCha20, Poly1305 and the two combined (RFC 8439): seal encrypts a message and adds a tag, open checks the tag and only then decrypts. No jump or address depends on the key or the message. Each has a second version for CPUs with AVX2. [Seal and open, with figures](evidence/chacha20poly1305/README.md), [the cipher alone](evidence/chacha20/README.md).
-- [sha256.tn](programs/sha256.tn) is the hash SHA-256 (FIPS 180-4) for a message of any length, in constant time for each length. [How to use it, and figures](evidence/sha256/README.md).
+- [sha256.tn](programs/sha256.tn) is the hash SHA-256 (FIPS 180-4) for a message of any length, in constant time for each length, with a second version for CPUs with SHA instructions. [How to use it, and figures](evidence/sha256/README.md).
 - [http.tn](programs/http.tn) reads the request line, headers and chunks of HTTP/1.1 and decides how long the body is, for callers in C. [How to use it, and figures](evidence/http/README.md).
 
 **What such a proof rests on.** It is only as good as the parts below, and they are tested, **not proven**:

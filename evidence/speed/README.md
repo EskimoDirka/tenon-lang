@@ -223,6 +223,17 @@ Tasks without vectors were not run again: agents see the same text byte for byte
 
 Negative numbers in `other_calls` are agents that ran two commands in one call.
 
+60 agent runs, two per task, model and version (D160; rows in `sha-defs-agents.jsonl`, where `tenon` is the version before D158 and D159, `tenon-sha` the one with the SHA instructions, and `tenon-defs` the one with shared definitions). `python3 bench/ratio.py tenon-defs tenon evidence/speed/sha-defs-agents.jsonl --tasks TASK,TASK`. All 60 programs are right on the hidden cases.
+
+| Model | Tasks | Right at the first attempt, without / with | Tokens, with / without |
+|---|---|---|---|
+| `claude-opus-5-6` | the SHA instructions | 5 of 6 | |
+| `claude-haiku-5-5` | the SHA instructions | 6 of 6 | |
+| `claude-opus-5-6` | everyday, before and after shared definitions | 6 / 6 of 6 | 0.99 (0.96 to 1.03) |
+| `claude-haiku-5-5` | everyday, before and after shared definitions | 1 / 4 of 6 | 1.12 (0.65 to 1.95) |
+| `claude-opus-5-6` | a file with definitions in a header / in a set | 6 / 6 of 6 | 0.94 (0.70 to 1.25) |
+| `claude-haiku-5-5` | a file with definitions in a header / in a set | 5 / 6 of 6 | 1.07 (0.71 to 1.60) |
+
 ## Time to check an edit
 
 `python3 evidence/speed/scale.py`: one small block in a file of similar blocks.

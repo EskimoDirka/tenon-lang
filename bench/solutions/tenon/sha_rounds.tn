@@ -1,0 +1,39 @@
+block sha_rounds
+  in rdi = s: &mut [u32; 8]
+  in rsi = kw: &[u32; 4]
+  clobber xmm0, xmm1, xmm2
+  stack 0
+  cpu sha
+  def low(w) = w & 0xffffffff
+  def plus(v, w) = low(low(v) + low(w))
+  def turn(w, m) = low(low(w) * 0x100000001 >> m)
+  def big1(e) = turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)
+  def big0(a) = turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)
+  def choose(e, f, g) = (e & f) ^ ((e ^ 0xffffffff) & g)
+  def most(a, b, c) = (a & b) ^ (a & c) ^ (b & c)
+  def first(e, f, g, h, w) = plus(plus(plus(h, big1(e)), choose(e, f, g)), w)
+  def next_e(d, t) = plus(d, t)
+  def next_a(t, a, b, c) = plus(t, plus(big0(a), most(a, b, c)))
+  def t1 = first(s[1], s[0], s[5], s[4], kw[0])
+  def e1 = plus(s[6], t1)
+  def a1 = next_a(t1, s[3], s[2], s[7])
+  def t2 = first(e1, s[1], s[0], s[5], kw[1])
+  def e2 = plus(s[7], t2)
+  def a2 = next_a(t2, a1, s[3], s[2])
+  give s[1] == e2
+  give s[3] == a2
+  give s[0] == e1
+  give s[2] == a1
+  give s[5] == old s[1]
+  give s[7] == old s[3]
+  give s[4] == old s[0]
+  give s[6] == old s[2]
+{
+  movdqu xmm1, xmmword [rdi]
+  movdqu xmm2, xmmword [rdi + 16]
+  movdqu xmm0, xmmword [rsi]
+  sha256rnds2 xmm2, xmm1, xmm0
+  movdqu xmmword [rdi], xmm2
+  movdqu xmmword [rdi + 16], xmm1
+  ret
+}

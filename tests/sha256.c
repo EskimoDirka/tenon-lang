@@ -1,10 +1,15 @@
 /* Runs the blocks of programs/sha256.tn from C: the examples of FIPS 180-4, and messages of every length up to 300 beside
-   a plain version that is written from the standard. Each message ends where a page ends, so one byte too many is a crash. */
+   a plain version that is written from the standard. With -DSHA the version for CPUs with the SHA instructions. Each message ends where a page ends, so one byte too many is a crash. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include "sha256.h"
+#ifdef SHA
+#define HASH sha256_sha
+#else
+#define HASH sha256
+#endif
 
 static uint32_t rot(uint32_t x, int n) { return x >> n | x << (32 - n); }
 /* The first 32 bits of the fraction of a root, found with whole numbers: the largest r with r^k <= p * 2^(32 k). */
@@ -59,7 +64,7 @@ static void is(const char *what, const uint8_t *d, size_t n, const char *hex) {
     uint8_t out[32];
     char text[65];
     memset(work, 0xff, sizeof work);
-    sha256(d, n, out, work);
+    HASH(d, n, out, work);
     for (int i = 0; i < 32; i++) sprintf(text + 2 * i, "%02x", out[i]);
     if (strcmp(text, hex)) { printf("%s: %s\n", what, text); exit(1); }
     for (int i = 0; i < 72; i++) if (work[i]) { printf("%s: word %d of the work space is left\n", what, i); exit(1); }
@@ -79,7 +84,7 @@ int main(void) {
         size_t len = n < 300 ? n : (size_t)rand() % 3000;
         uint8_t *d = p + room - len, x[32], y[32];
         for (size_t i = 0; i < len; i++) d[i] = (uint8_t)(rand() >> 8);
-        sha256(d, len, x, work);
+        HASH(d, len, x, work);
         plain(d, len, y);
         if (memcmp(x, y, 32)) { printf("another result for %zu bytes\n", len); return 1; }
     }

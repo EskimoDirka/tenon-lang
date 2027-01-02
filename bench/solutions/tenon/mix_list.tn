@@ -1,0 +1,50 @@
+defs words
+  def low(c) = c & 0xffffffff
+  def plus(a, c) = low(low(a) + low(c))
+  def turn(c) = low(low(c) * 0x100000001 >> 25)
+  def mix(a, b) = plus(turn(a ^ b), b)
+
+block mix_list
+  in rdi = d: &mut [u32; n]
+  in rsi = n: u64
+  in rdx = k: u64
+  clobber rax, rcx, flags
+  stack 0
+  use words
+  give forall i in 0..n: d[i] == mix(old d[i], k)
+{
+  xor ecx, ecx
+  test rsi, rsi
+  je @done
+loop @next
+  inv rcx < n
+  inv forall i in 0..rcx: d[i] == mix(old d[i], k)
+  inv forall i in rcx..n: d[i] == old d[i]
+  dec n - rcx
+  mov eax, dword [rdi + rcx*4]
+  xor eax, edx
+  rol eax, 7
+  add eax, edx
+  mov dword [rdi + rcx*4], eax
+  add rcx, 1
+  cmp rcx, rsi
+  jb @next
+@done:
+  ret
+}
+
+block mix_one
+  in edi = v: u32
+  in esi = k: u32
+  out eax = r: u32
+  clobber flags
+  stack 0
+  use words
+  give r == mix(v, k)
+{
+  mov eax, edi
+  xor eax, esi
+  rol eax, 7
+  add eax, esi
+  ret
+}

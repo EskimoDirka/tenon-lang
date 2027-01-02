@@ -1,0 +1,33 @@
+block big_endian
+  in rdi = d: &mut [u32; n]
+  in rsi = n: u64
+  clobber rax, rcx, xmm1, xmm2, flags
+  stack 0
+  cpu sha
+  def turned(w) = (w & 255) * 0x1000000 + ((w >> 8) & 255) * 0x10000 + ((w >> 16) & 255) * 256 + (w >> 24)
+  need n % 4 == 0
+  give forall i in 0..n: d[i] == turned(old d[i])
+{
+  mov rax, 0x405060700010203
+  mov rcx, 0xc0d0e0f08090a0b
+  movq xmm2, rax
+  movq xmm1, rcx
+  punpcklqdq xmm2, xmm1
+  xor ecx, ecx
+  test rsi, rsi
+  je @done
+loop @next
+  inv rcx < n
+  inv rcx & 3 == 0
+  inv forall i in 0..rcx: d[i] == turned(old d[i])
+  inv forall i in rcx..n: d[i] == old d[i]
+  dec n - rcx
+  movdqu xmm1, xmmword [rdi + rcx*4]
+  pshufb xmm1, xmm2
+  movdqu xmmword [rdi + rcx*4], xmm1
+  add rcx, 4
+  cmp rcx, rsi
+  jb @next
+@done:
+  ret
+}

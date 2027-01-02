@@ -1,0 +1,67 @@
+defs hex
+  def digit(x) = x >= 48 && x <= 57
+  def small(x) = x >= 97 && x <= 102
+  def large(x) = x >= 65 && x <= 70
+  def is_hex(x) = digit(x) || small(x) || large(x)
+  def value(x) = if digit(x) then x - 48 else if small(x) then x - 87 else if large(x) then x - 55 else 255
+
+block hex_end
+  in rdi = s: &[u8; n]
+  in rsi = n: u64
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  use hex
+  give r <= n
+  give forall i in 0..r: is_hex(s[i])
+  give r < n => !is_hex(s[r])
+{
+  xor eax, eax
+  test rsi, rsi
+  je @done
+loop @next
+  inv rax < n
+  inv forall i in 0..rax: is_hex(s[i])
+  dec n - rax
+  movzx ecx, byte [rdi + rax]
+  sub ecx, 48
+  cmp ecx, 10
+  jb @good
+  movzx ecx, byte [rdi + rax]
+  or ecx, 32
+  sub ecx, 97
+  cmp ecx, 6
+  jae @done
+@good:
+  add rax, 1
+  cmp rax, rsi
+  jb @next
+@done:
+  ret
+}
+
+block hex_value
+  in dil = c: u8
+  out eax = r: u32
+  clobber rcx, flags
+  stack 0
+  use hex
+  give r == value(c)
+{
+  movzx eax, dil
+  mov ecx, 255
+  sub eax, 48
+  cmp eax, 10
+  jb @done
+  movzx eax, dil
+  or eax, 32
+  sub eax, 97
+  cmp eax, 6
+  jae @none
+  add eax, 10
+  jmp @done
+@none:
+  mov eax, ecx
+@done:
+  ret
+}

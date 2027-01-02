@@ -50,6 +50,7 @@ class Task:
     points: str | None = None  # the region that the result leads into; its value here is an element's index, or MAX for null
     lib: dict = field(default_factory=dict)  # Tenon only: {file: blocks} that stand behind the agent's code
     calls: dict = field(default_factory=dict)  # Tenon only: {block or "own": how many calls of it the code needs}
+    shared: str = ""  # Tenon only: the file in bench/shared with a block that stands behind the agent's code, and what both speak of
     uses: list = field(default_factory=list)  # Tenon only: instructions that the code must have
 
     def cases(self, seed, count):
@@ -1261,6 +1262,154 @@ task(
     uses=["vmovdqu"],
 )
 
+# ---- a new block beside one that speaks of the same things (D160)
+
+
+def rol32(x, n):
+    return (x << n | x >> 32 - n) % 2**32
+
+
+def mixed_by(v, k):
+    return (rol32(v ^ k, 7) + k) % 2**32
+
+
+def days_in(y, m):
+    return 29 if m == 2 and y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28 if m == 2 else 30 if m in (4, 6, 9, 11) else 31
+
+
+def gen_date(r):
+    y = r.choice([r.randrange(1800, 2500), r.randrange(20) * 100, r.randrange(2**64)])
+    return {"y": y, "m": r.choice([2, r.randrange(14)]), "d": r.choice([r.randrange(28, 32), r.randrange(33), r.randrange(2**64)])}
+
+
+def days_left(c):
+    y, m, d = c["y"], c["m"], c["d"]
+    return days_in(y, m) - d if 1 <= m <= 12 and 1 <= d <= days_in(y, m) else MAX
+
+
+def hex_end(c):
+    return next((i for i, x in enumerate(c["s"]) if x not in b"0123456789abcdefABCDEF"), c["n"])
+
+
+def gen_hex_end(r):
+    n = length(r)
+    s = bytearray(r.choice(b"0123456789abcdefABCDEF") for _ in range(n))
+    if n and r.random() < 0.8:
+        s[r.randrange(n)] = r.choice(b"/:@G`g\x00\xb0\xff")
+    return {"s": bytes(s), "n": n}
+
+
+task(
+    id="mix_list",
+    group="shared",
+    text="Replace each of the n numbers v of d by the mix of v and k: xor v with k, rotate the result left by 7 bits, and add k, all "
+    "with 32 bits. Only the lower 32 bits of k count. n may be 0.",
+    params=[region("d", "n", 4, mut=True), num("n"), num("k")],
+    ret=None,
+    model=lambda c: (None, {"d": bytes32(mixed_by(v, c["k"] % 2**32) for v in words32(c["d"]))}),
+    gen=lambda r: (lambda n: {"d": r.randbytes(4 * n), "n": n, "k": r.choice([r.randrange(2**32), r.randrange(2**64)])})(r.randrange(20)),
+    edges=[{"d": x * n, "n": n, "k": k} for n in (0, 1, 3) for x in (b"\xff" * 4, b"\x01\x00\x00\x80") for k in (0, 2**32 - 1, MAX, 2**32)],
+    examples=[{"d": bytes32([1, 2]), "n": 2, "k": 3}, {"d": b"", "n": 0, "k": 1}],
+    shared="mix.tn",
+)
+task(
+    id="hex_end",
+    group="shared",
+    text="Return the index of the first of the n characters of s that is not a hexadecimal digit (0 to 9, a to f, A to F), or n if "
+    "all are. n may be 0.",
+    params=[region("s", "n"), num("n")],
+    ret="r",
+    model=lambda c: (hex_end(c), {}),
+    gen=gen_hex_end,
+    edges=[{"s": bytes([x]), "n": 1} for x in range(256)] + [{"s": b"", "n": 0}],
+    examples=[{"s": b"1fG0", "n": 4}, {"s": b"", "n": 0}],
+    shared="hex.tn",
+)
+task(
+    id="days_left",
+    group="shared",
+    text="y, m and d are a year, a month and a day of the Gregorian calendar, whose leap years are those that 4 divides, without "
+    "those that 100 divides, but with those that 400 divides. Return how many days of the month come after this day. If m is not 1 to 12, "
+    "or the month has no day d, return 0xffffffffffffffff. All three can be any 64-bit numbers.",
+    params=[num("y"), num("m"), num("d")],
+    ret="r",
+    model=lambda c: (days_left(c), {}),
+    gen=gen_date,
+    edges=[{"y": y, "m": m, "d": d} for y in (1900, 2000, 2023, 2024) for m in range(14) for d in (0, 1, 28, 29, 30, 31, 32)],
+    examples=[{"y": 2024, "m": 2, "d": 27}, {"y": 2023, "m": 2, "d": 29}],
+    shared="dates.tn",
+)
+
+# ---- the CPU's SHA-256 instructions (D160)
+
+SHA = "Work with the CPU's instructions for SHA-256 (`helper help sha`). The code only has to run on CPUs that have them."
+
+
+def ror32(x, n):
+    return rol32(x, 32 - n)
+
+
+def two_rounds(c):
+    f, e, b, a, h, g, d, cc = words32(c["s"])
+    for kw in words32(c["kw"])[:2]:
+        t1 = h + (ror32(e, 6) ^ ror32(e, 11) ^ ror32(e, 25)) + (e & f ^ ~e & g) + kw
+        t2 = (ror32(a, 2) ^ ror32(a, 13) ^ ror32(a, 22)) + (a & b ^ a & cc ^ b & cc)
+        a, b, cc, d, e, f, g, h = (t1 + t2) % 2**32, a, b, cc, (d + t1) % 2**32, e, f, g
+    return None, {"s": bytes32([f, e, b, a, h, g, d, cc])}
+
+
+def next_words(c):
+    w = words32(c["w"])
+    for t in range(16, 20):
+        x, y = w[t - 15], w[t - 2]
+        w.append((w[t - 16] + (ror32(x, 7) ^ ror32(x, 18) ^ x >> 3) + w[t - 7] + (ror32(y, 17) ^ ror32(y, 19) ^ y >> 10)) % 2**32)
+    return None, {"d": bytes32(w[16:])}
+
+
+task(
+    id="sha_rounds",
+    group="sha",
+    text="Do two rounds of SHA-256 (FIPS 180-4, 6.2.2, step 3). s holds the working variables in the order f, e, b, a, h, g, d, c, before "
+    "and after. kw[0] is the sum of the round constant and the message word for the first round, kw[1] that for the second; kw[2] and "
+    "kw[3] do not count. " + SHA,
+    params=[region("s", 8, 4, mut=True), region("kw", 4, 4)],
+    ret=None,
+    model=two_rounds,
+    gen=lambda r: {"s": r.randbytes(32), "kw": r.randbytes(16)},
+    edges=[{"s": x * 32, "kw": y * 16} for x in (b"\0", b"\xff") for y in (b"\0", b"\xff")],
+    examples=[{"s": bytes32([0x9B05688C, 0x510E527F, 0xBB67AE85, 0x6A09E667, 0x5BE0CD19, 0x1F83D9AB, 0xA54FF53A, 0x3C6EF372]), "kw": bytes32([0xA3EC9318, 0x71374491, 0, 0])}],
+    uses=["sha256rnds2"],
+)
+task(
+    id="sha_words",
+    group="sha",
+    text="w holds the 16 words W[0] to W[15] of a block of SHA-256 (FIPS 180-4, 6.2.2, step 1). Store the next four words of the "
+    "message schedule, W[16] to W[19], in d. " + SHA,
+    params=[region("w", 16, 4), region("d", 4, 4, mut=True)],
+    ret=None,
+    model=next_words,
+    gen=lambda r: {"w": r.randbytes(64), "d": r.randbytes(16)},
+    edges=[{"w": b"\xff" * 64, "d": bytes(16)}, {"w": b"\0" * 64, "d": b"\xff" * 16}],
+    examples=[{"w": bytes32(range(16)), "d": bytes(16)}],
+    uses=["sha256msg1", "sha256msg2"],
+)
+task(
+    id="big_endian",
+    group="sha",
+    text="Reverse the order of the four bytes in each of the n numbers of d. n is a multiple of 4 and may be 0. Work with 16 bytes at a "
+    "time and `pshufb` (`helper help sha`). The code only has to run on CPUs that have the instructions for SHA-256.",
+    params=[region("d", "n", 4, mut=True), num("n")],
+    ret=None,
+    model=lambda c: (None, {"d": bytes32(int.from_bytes(x.to_bytes(4, "little"), "big") for x in words32(c["d"]))}),
+    gen=lambda r: (lambda n: {"d": r.randbytes(4 * n), "n": n})(4 * r.randrange(9)),
+    edges=[{"d": bytes(range(4 * n)), "n": n} for n in (0, 4, 8, 16)],
+    examples=[{"d": bytes(range(16)), "n": 4}, {"d": b"", "n": 0}],
+    needs=["n % 4 == 0"],
+    uses=["pshufb"],
+)
+
+SHA256 = ["sha_rounds", "sha_words", "big_endian"]
+SHARED = ["mix_list", "hex_end", "days_left"]
 WIDTH16 = ["all_same_16", "find_either_16", "swap_16"]
 WIDTH32 = ["all_same_32", "find_either_32", "swap_32"]
 WORD_TASKS = ["mix_words", "reverse_words", "look_up"]

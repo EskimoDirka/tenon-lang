@@ -50,6 +50,12 @@ WRONG = [
     ("tenon", "all_same_16", "  xor eax, 65535\n  jne @no\n  mov eax, 1\n", "  xor eax, 32767\n  jne @no\n  mov eax, 1\n", "tool"),
     ("tenon", "find_either_32", "  vpor ymm2, ymm2, ymm3\n", "  vpand ymm2, ymm2, ymm3\n", "tool"),
     ("tenon", "swap_32", "  vzeroupper\n", "", "tool"),
+    ("tenon", "mix_list", "  rol eax, 7\n", "  rol eax, 8\n", "tool"),
+    ("tenon", "hex_end", "  cmp ecx, 6\n", "  cmp ecx, 7\n", "tool"),
+    ("tenon", "days_left", "  call is_leap\n", "  mov eax, 1\n", "tool"),
+    ("tenon", "sha_rounds", "  movdqu xmmword [rdi], xmm2\n  movdqu xmmword [rdi + 16], xmm1\n", "  movdqu xmmword [rdi], xmm1\n  movdqu xmmword [rdi + 16], xmm2\n", "tool"),
+    ("tenon", "sha_words", "  palignr xmm7, xmm5, 4\n", "  palignr xmm7, xmm5, 8\n", "tool"),
+    ("tenon", "big_endian", "  mov rcx, 0xc0d0e0f08090a0b\n", "  mov rcx, 0xc0d0e0f0b0a0908\n", "tool"),
     ("zero", "insert_sorted", "76 09 ", "72 09 ", "examples"),
     ("zero-proof", "take_slot", "c6 04 07 01", "c6 04 07 02", "tool"),
     ("zero-proof", "take_slot", "rank 07: n - reg(rax:u64)", "rank 07: n", "tool"),
@@ -94,9 +100,10 @@ WRONG += [
 
 def source(lang, name):
     text = next((SOL / ("tenon" if lang in FORMS else lang)).glob(name + ".*")).read_text()
-    for block in LANGS["tenon"].library(TASKS[name]):  # a submission is without these
+    given = LANGS["tenon"]
+    for block in given.sets(TASKS[name]) + given.library(TASKS[name]):  # a submission is without these
         assert block in text
-        text = text.replace(block, "").rstrip("\n") + "\n"
+        text = text.replace(block, "").strip("\n") + "\n"
     return FORMS[lang](text, name) if lang in FORMS else text
 
 
