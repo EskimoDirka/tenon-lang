@@ -892,7 +892,7 @@ There are no pointers in memory. A link is a number: nodes are 0 to `n - 1`, `ne
 - `rank[i]` is 0 for a node outside the list. Inside it, ranks differ and fall from each node to the next. So there is no circle, and `dec rank[rcx]` shows that a walk ends.
 - No rank lies between those of two neighbours. So a walk meets every node: at each step all nodes with a higher rank have been seen.
 
-`list_has` from `programs/list.tn`, which also adds, inserts and removes. Its six `need` lines are the list. The blocks that change it have the same six as `give` lines, so calls can follow each other.
+`list_has` from `programs/list.tn`, which also adds, inserts and removes. Its seven `need` lines are the list. The blocks that change it have the same seven as `give` lines, so calls can follow each other.
 
 ```tenon
 block list_has

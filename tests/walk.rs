@@ -323,6 +323,51 @@ fn runs_of_real_programs_stay_within_the_walk() {
     assert!(found.iter().sum::<usize>() > 2000 && found.iter().filter(|n| **n > 0).count() > 30, "{found:?}");
 }
 
+/// Numbers drawn at random are almost never a list, so the blocks that take one get lists made for them.
+#[test]
+fn runs_of_lists_stay_within_the_walk() {
+    let all = parse(&std::fs::read_to_string(format!("{}/programs/list.tn", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    let names = ["list_has", "list_push", "list_remove_after", "list_insert_after"];
+    let found = in_parallel(names.len(), |k| {
+        let b = all.iter().find(|b| b.name == names[k]).unwrap();
+        let mut r = Rng(k as u64);
+        let inputs: Vec<Input> = (0..8)
+            .map(|t| {
+                // The first `len` of these nodes are the list, in this order.
+                let n = 2 + t % 4;
+                let len = if t == 0 && k < 2 { 0 } else { 1 + r.next() as usize % (n - 1) };
+                let mut order: Vec<usize> = (0..n).collect();
+                (1..n).for_each(|i| order.swap(i, r.next() as usize % (i + 1)));
+                let (mut next, mut rank) = (vec![u64::MAX; n], vec![0; n]);
+                for i in 0..len {
+                    rank[order[i]] = (len - i) as u64 * 3;
+                    if i + 1 < len {
+                        next[order[i]] = order[i + 1] as u64;
+                    }
+                }
+                let key: Vec<u64> = (0..n).map(|_| r.next() % 4).collect();
+                let value = |x: &str| match x {
+                    "n" => n as u64,
+                    "head" => if len > 0 { order[0] as u64 } else { u64::MAX },
+                    "want" => r.next() % 4,
+                    "a" => order[r.next() as usize % len] as u64,
+                    "x" => order[len] as u64,
+                    _ => panic!("{x}"),
+                };
+                let ints = b.ins.iter().filter(|x| x.ty.number().is_some()).map(|x| x.name.clone()).collect::<Vec<_>>();
+                let ints: Vec<_> = ints.iter().map(|x| x.as_str()).map(value).zip(&ints).map(|(v, x)| (x.clone(), v)).collect();
+                let bytes = |v: &Vec<u64>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+                let mem = [&next, &rank, &key].into_iter().take(if k == 0 { 3 } else { 2 }).map(bytes).collect();
+                let i = Input { ints, mem };
+                assert!(interp::allowed(b, &tenon::contract::regions(b), &i).is_some(), "{}: {i:?}", b.name);
+                i
+            })
+            .collect();
+        compare(b, &flow_of(b, &all).unwrap_or_else(|d| panic!("{}", d[0].msg)), &inputs, 8, &mut r, &mut Solver::new().unwrap())
+    });
+    assert!(found.iter().all(|n| *n > 20), "{found:?}");
+}
+
 /// Random instructions of every form, on registers and on a small region.
 #[test]
 fn runs_of_random_code_stay_within_the_walk() {
