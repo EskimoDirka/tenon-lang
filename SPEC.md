@@ -349,7 +349,7 @@ Some things cannot be proven: what a device does with the bytes it gets. A `trus
 
 ```tenon
 trusted block com1_try
-  assume "once `com1_start` has run, a byte written to port 0x3f8 after bit 5 of port 0x3fd was read as 1 is sent, after all bytes written before it"
+  assume "once `com1_start` has run, a byte written to port 0x3f8 after bit 5 of port 0x3fd was read as 1 is sent, after all bytes that `com1_try` wrote before it, unless `com1_start` runs again first"
   in dil = b: u8
   in wr3f8 = tx: &mut [u8; 1]
   in rd3fd = st: &[u8; 1]
