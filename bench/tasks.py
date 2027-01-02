@@ -51,6 +51,8 @@ class Task:
     lib: dict = field(default_factory=dict)  # Tenon only: {file: blocks} that stand behind the agent's code
     calls: dict = field(default_factory=dict)  # Tenon only: {block or "own": how many calls of it the code needs}
     shared: str = ""  # Tenon only: the file in bench/shared with a block that stands behind the agent's code, and what both speak of
+    gives: list = field(default_factory=list)  # Tenon only: lines that the contract must have
+    ghost: str = ""  # Tenon only: the last parameter, which only the proof needs. A ghost where the language has them, else memory, and its contents afterwards are the agent's choice
     uses: list = field(default_factory=list)  # Tenon only: instructions that the code must have
 
     def cases(self, seed, count):
@@ -1413,3 +1415,118 @@ SHARED = ["mix_list", "hex_end", "days_left"]
 WIDTH16 = ["all_same_16", "find_either_16", "swap_16"]
 WIDTH32 = ["all_same_32", "find_either_32", "swap_32"]
 WORD_TASKS = ["mix_words", "reverse_words", "look_up"]
+
+# ---- a list whose ranks only the proof needs (D170)
+
+
+def is_list(head):
+    """The seven lines of SPEC.md section 18."""
+    return [
+        f"{head} == MAX || {head} < n",
+        f"{head} != MAX => rank[{head}] != 0",
+        f"forall i in 0..n: rank[i] != 0 => {head} != MAX && rank[i] <= rank[{head}]",
+        "forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]",
+        "forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0",
+        "forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]",
+        "forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j",
+    ]
+
+
+def made_list(r, n, size):
+    """next, rank and the nodes in order, for a list of `size` of the n nodes. Links outside the list are junk."""
+    order = r.sample(range(n), n)
+    nxt, rank = [r.choice([MAX, r.randrange(n), r.randrange(2**64)]) for _ in range(n)], [0] * n
+    top = size + r.randrange(5)
+    for i in range(size):
+        nxt[order[i]] = order[i + 1] if i + 1 < size else MAX
+        rank[order[i]] = top + 1 - i
+    return {"next": words(*nxt), "rank": words(*rank), "n": n, "head": order[0] if size else MAX}, order
+
+
+def gen_take(r):
+    n = r.randrange(1, 12)
+    return made_list(r, n, r.randrange(n + 1))[0]
+
+
+def gen_put(r):
+    n = r.randrange(1, 12)
+    size = r.randrange(n)
+    c, order = made_list(r, n, size)
+    return c | {"a": r.choice([MAX] + order[:size]), "x": r.choice(order[size:])}
+
+
+def gen_cut(r):
+    n = r.randrange(1, 12)
+    size = r.randrange(1, n + 1)
+    c, order = made_list(r, n, size)
+    return c | {"a": r.choice(order[:size])}
+
+
+def put(c):
+    nxt, a, x = unwords(c["next"]), c["a"], c["x"]
+    if a == MAX:
+        nxt[x] = c["head"]
+        return x, {"next": words(*nxt)}
+    nxt[x], nxt[a] = nxt[a], x
+    return c["head"], {"next": words(*nxt)}
+
+
+def cut(c):
+    nxt, a = unwords(c["next"]), c["a"]
+    b = nxt[a]
+    if b != MAX:
+        nxt[a] = nxt[b]
+    return b, {"next": words(*nxt)}
+
+
+LIST = (
+    "A linked list stands in the array next, whose links are indices of nodes: head is the first node, next[i] the node after node i, and "
+    "MAX (2^64 - 1) ends the list. head is MAX if the list is empty. The `need` lines say so with a rank for each node, 0 for a node outside "
+    "the list (`helper help 18`). "
+)
+RANKS = " next must have no other change. What the ranks are afterwards is up to you, as long as the given `give` lines hold."
+two = {"next": words(1, MAX, 7), "rank": words(2, 1, 0), "n": 3, "head": 0}
+none = {"next": words(5, 5, 5), "rank": words(0, 0, 0), "n": 3, "head": MAX}
+for name, text, model, gen, more, needs, examples in (
+    (
+        "list_take",
+        "Take the first node out of the list and return the node that is the first one then, or MAX if there is none. If the list is empty, it stays as it is.",
+        lambda c: (unwords(c["next"])[c["head"]] if c["head"] != MAX else MAX, {}),
+        gen_take,
+        [],
+        [],
+        [two, none],
+    ),
+    (
+        "list_put",
+        "Put node x, which is outside the list, into the list after its node a, or in front of all others if a is MAX. Return the node that is the first one then.",
+        put,
+        gen_put,
+        ["a", "x"],
+        ["a == MAX || a < n", "a != MAX => rank[a] != 0", "x < n", "rank[x] == 0", "forall i in 0..n: rank[i] < MAX"],
+        [two | {"a": 0, "x": 2}, none | {"a": MAX, "x": 1}],
+    ),
+    (
+        "list_cut",
+        "a is a node of the list. Take the node after it out of the list and return that node, or MAX if a is the last one. Then the list stays as it is.",
+        cut,
+        gen_cut,
+        ["a"],
+        ["a < n", "rank[a] != 0"],
+        [two | {"a": 0}, two | {"a": 1}],
+    ),
+):
+    task(
+        id=name,
+        group="lists",
+        text=LIST + text + RANKS,
+        params=[region("next", "n", 8, mut=name != "list_take"), num("n"), num("head"), *map(num, more), region("rank", "n", 8, mut=True)],
+        ret="r",
+        model=model,
+        gen=gen,
+        edges=[],
+        examples=examples,
+        needs=is_list("head") + needs,
+        gives=is_list("head" if name == "list_cut" else "r"),
+        ghost="rank",
+    )

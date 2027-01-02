@@ -1751,3 +1751,13 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Left out:** ghosts as results or for single numbers (a region of one element does that), elements other than `u64`, moving a ghost to another register, and `ghost` lines among the lines that mutation tests change: another proof of the same code is no wrong code.
 - **Measured** (`evidence/ghosts/README.md`): the four list blocks are proven in about 7 s. Insert and remove in the middle take 3.0 ns at 10 and at 1000 nodes, as in safe Rust; with ranks in memory it was 11 and 341 ns.
 - **Waits for:** an agent test, since this is a feature for speed. It is not merged before.
+
+## D170. The agent test for ghost regions (the rules were written before its runs)
+
+- **The rule** (D60): a feature that is there for speed stays only if tests show that everyday Tenon does not get harder for agents to write. Ron set 3.5 million tokens for this one test on 2027-01-02.
+- Two versions: **old** is main with D168, **ghost** is old with D169. Models: `claude-opus-5-6` and `claude-haiku-5-5`. Every run is a fresh agent with one task, as in D152.
+- **Everyday code:** passes if the prompts of all older tasks, the short reference and `tenon help` 1 to 17, `vectors`, `avx2`, `pointers` and `sha` are the same byte for byte, and if both answer every program that we have without a ghost with the same report. Then there is nothing that an agent could notice, and no runs are needed. Section 18 has one sentence more, which the tasks below cover.
+- **Ghosts in use:** `list_take`, `list_put` and `list_cut` take out the first node, put one in anywhere, and take out the one after a given node. The header has the seven lines that say what a list is, as `need` and as `give`; the agent writes the rest of the contract, the code and the proof. In the old version the ranks are in memory, in the new one a ghost. Versions old and ghost, twice each, both models: 24 runs. **Passes if** no accepted run is wrong and ghost has at most one failed run more than old. Tokens and attempts are reported.
+- The tasks were chosen because their solutions are proven with five Z3 seeds. A fourth, moving a node to the front, was left out before any run: two of its four other seeds gave no answer.
+- The hidden cases compare `next` and the result. They do not look at the ranks, which a caller from C could not see as a ghost; what the contract says about them is proven.
+- The runs stop before 3.5 million tokens, and then what is missing is written here. Order: the first run of everything, then the second. A run is repeated only if the session broke it.
