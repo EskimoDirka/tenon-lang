@@ -45,6 +45,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | Gap | Plan |
 |---|---|
 | The only device is the first serial port of a PC, and only without interrupts (D162) | A second device needs a new decision by Ron about what may be trusted |
+| A block that calls a driver several times is refused with `E-CALL` unless the driver's own `give` says, on a line of its own, how many bytes it passed at most, such as `give sent <= 1`. L0 proves that bound for every driver, but callers are not told (D162) | Tell callers by themselves, when the checker is next changed |
 | The serial driver only sends. Receiving was left out, because it would need a rule for bytes that are lost when nobody reads in time | When a program needs input |
 | A callee's promise about all elements is used at the places that the claim and the code name, also when the two see the memory in elements of different size (D103). A claim that needs it anywhere else is refused, although it is true | When a real routine hits it: a step of the caller that reads the place is enough |
 | The table of all headers of a request, with every rule about each line, is too much for one contract: the check for one result gave no answer in 100 s (D132) | Return one line for each call, as the HTTP parser does, or say where entries start by the bytes before them. Simple lists work since D132 |
