@@ -2,7 +2,7 @@
 
 Tenon is a typed, verified assembly language for x86-64, written by AI agents for AI agents. You write real machine instructions together with a contract that says what the code must do. The tool proves that the code keeps the contract and stays inside its memory, or refuses it and shows an input that breaks it. It never adds, removes, reorders or replaces an instruction.
 
-Today it is for small, critical routines: parsers, encryption, checksums, arithmetic on big numbers, hot loops. Programs in other languages can call them through C.
+Today it is for small, critical routines: parsers, encryption, checksums, arithmetic on big numbers, hot loops, and a first driver. Programs in other languages can call them through C.
 
 **Status: an early research project (v0.1 in progress). Do not rely on it in production.** The language still changes. AI agents wrote the compiler, the contracts, the proofs and these documents. A person sets the goals and the trust rules. No outside expert has audited it.
 
@@ -15,7 +15,7 @@ When two goals conflict, the one higher up wins.
 | Goal | Today |
 |---|---|
 | **Soundness:** never accept an unsafe program as safe | The first rule for every change. The checker is tested, reviewed and signed by a second agent, not proven. Reviews have found holes, and there may be more |
-| **Control of the machine:** each instruction is the one that was written, with memory safety and a stated level of proof | Done for the 71 instructions that Tenon knows. Others are refused. A proof about the encoded bytes is planned, not built |
+| **Control of the machine:** each instruction is the one that was written, with memory safety and a stated level of proof | Done for the 73 instructions that Tenon knows. Others are refused. A proof about the encoded bytes is planned, not built |
 | **Agents get programs right,** in few tries and with few tokens | They mostly do, but C and Rust take fewer tokens in our benchmark ([below](#do-agents-write-better-code-in-it)) |
 | **Fast feedback:** an answer in under 1 second after an edit | Reached for small blocks. Hard blocks take seconds, the slowest about 2 minutes |
 | **Speed:** match or beat Rust on small, critical routines | Reached for some, close for others ([below](#speed)) |
@@ -98,6 +98,12 @@ A timeout or an unknown answer is never a pass.
 - [sha256.tn](programs/sha256.tn) is the hash SHA-256 (FIPS 180-4) for a message of any length, in constant time for each length, with a second version for CPUs with SHA instructions. [How to use it, and figures](evidence/sha256/README.md).
 - [http.tn](programs/http.tn) reads the request line, headers and chunks of HTTP/1.1 and decides how long the body is, for callers in C. [How to use it, and figures](evidence/http/README.md).
 
+**Proven only if something about a device holds:** [com1.tn](programs/com1.tn) is a driver for the first serial port of a PC. It sets the port up and sends bytes, without an operating system and without interrupts. It does not receive.
+
+- Proven by both solvers: which bytes go to which port, that no byte is lost, doubled or swapped on the way there, that the code asks the chip before each byte, and that it stops after the number of tries it was given.
+- Assumed: that the port leads to a 16550 chip or one like it, that the settings mean what its manual says, and that the chip sends what it accepted. Three sentences in the code say so. Every report repeats them and says `L2-if` instead of `L2`. The order in which different ports are set up is not proven either, only reviewed. A second agent compared the code with the manual and signed it.
+- Tested on a PC emulated by QEMU, where 275 bytes arrived as sent. **Not tried on a real serial port.**
+
 **What such a proof rests on.** It is only as good as the parts below, and they are tested, **not proven**:
 
 - Our model of the instructions. The tests compare it with real processors, and have passed on Intel and on AMD.
@@ -135,9 +141,9 @@ A feature that is only there for speed goes in only if agents do not find everyd
 
 The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
 
-- Whole applications are not possible yet: there are no linked structures, threads, recursion, hardware access or floating point, and no way to call the operating system.
+- Whole applications are not possible yet: there are no linked structures, threads, recursion or floating point, and no way to call the operating system. The only device is the serial port of a PC.
 - Tenon reports use after free where an allocator's contract says which memory is in use, but not a pointer kept until its block was handed out again. The allocator for blocks of any size looks for room from the start each time, so with many blocks it is much slower than `malloc`.
-- 71 instructions: 45 for whole numbers, jumps and calls, 5 for vectors of 16 bytes, 14 for vectors of 32 bytes (AVX2), and 7 for SHA-256. Vectors can be searched, compared, shuffled and added, but not multiplied.
+- 73 instructions: 45 for whole numbers, jumps and calls, 2 for a device, 5 for vectors of 16 bytes, 14 for vectors of 32 bytes (AVX2), and 7 for SHA-256. Vectors can be searched, compared, shuffled and added, but not multiplied.
 - Some correct programs are refused, because the solver runs out of steps.
 - Small blocks take under a second to check. Hard ones take 5 to 40 seconds, and the slowest, one step of SHA-256, about 2 minutes. Some wrong versions take minutes too, and a few had no answer after 15.
 - `secret` keeps chosen data out of jumps and addresses. It does not cover speculation or power use, and it relies on the CPU for equal instruction timing.

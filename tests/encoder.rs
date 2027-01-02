@@ -219,6 +219,12 @@ fn our_decoder_reads_no_more_than_iced() {
             // The encoder's own test already ties the text of a form to its bytes.
             Code::Plain(Kind::Ins(i)) => assert_eq!(encode(&i), bytes[..len], "{}", print_ins(&i)),
             Code::Plain(k) => assert_eq!(bytes_of(&k), bytes[..len], "{}", print_kind(&k)),
+            Code::Port(out) => {
+                let mut s = String::new();
+                f.format(&x, &mut s);
+                let want = if out { ("outdx,al", 0xee) } else { ("inal,dx", 0xec) };
+                assert_eq!((s.replace(' ', "").as_str(), &bytes[..len]), (want.0, &[want.1][..]));
+            }
             Code::Jcc(_, far) | Code::Jmp(far) | Code::Call(far) => {
                 assert_eq!(x.near_branch64(), (len as i64 + far) as u64);
                 let mut s = String::new();

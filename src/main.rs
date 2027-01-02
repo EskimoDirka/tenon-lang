@@ -542,6 +542,9 @@ fn run(file: &str, block: &str, args: &[&str]) {
         die("these inputs do not satisfy every `need` line");
     }
     linked(&b, &f);
+    if b.ins.iter().any(|x| x.reg.0 >= tenon::model::LOGS) {
+        die("this block talks to a device, which no program may do under an operating system; `--trace` steps through it on the model");
+    }
     if let Some((c, _)) = b.cpu.filter(|c| !c.0.here()) {
         die(&format!("this CPU does not have what the header asks for with `cpu {}`", c.word()));
     }

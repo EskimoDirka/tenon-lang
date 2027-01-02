@@ -581,11 +581,6 @@ fn rejected_cases() {
     println!("{} rejected", cases.len());
 }
 
-#[test]
-fn trusted_blocks_are_refused() {
-    assert!(check("trusted block x\n").json.to_string().contains("E-TRUSTED"));
-}
-
 /// Copies written by agents that saw only the reference, and the same copies
 /// with the last jump changed so that they go one byte too far.
 #[test]
@@ -719,6 +714,7 @@ fn spec_examples() {
         ("copy", None),
         ("add_words", None), // with a set of definitions
         ("same_u64", Some("E-APPROVAL")), // `reveal`, as nobody has approved it here
+        ("com1_try", Some("E-TRUSTED")), // nobody has approved it here
         ("find_byte", None),
         ("read_msg", None),
         ("copy_over", Some("E-BOUNDS")),
@@ -729,7 +725,7 @@ fn spec_examples() {
     ];
     assert_eq!(programs.len(), want.len());
     for (p, (name, code)) in programs.iter().zip(want) {
-        assert!(format!("\n{p}").contains(&format!("\nblock {name}\n")));
+        assert!(format!("\n{p}").replace("\ntrusted block", "\nblock").contains(&format!("\nblock {name}\n")));
         // The readers call `copy`, which the first example defines.
         let c = check(&if name.starts_with("read") { format!("{}\n{p}", programs[0]) } else { p.to_string() });
         assert_eq!(c.ok, code.is_none(), "{name}: {}", c.json);
@@ -739,7 +735,7 @@ fn spec_examples() {
     }
     // The error report shown is the real one, apart from the fingerprints and line breaks.
     let shown = spec.split("```json\n").nth(1).unwrap().split("```").next().unwrap();
-    let r = &check(programs[5]);
+    let r = &check(programs[6]);
     let real = r.json.to_string().replace(&r.reports[0].crev, "<16 hex>").replace(&r.reports[0].rev, "<16 hex>");
     assert_eq!(shown.lines().map(str::trim).collect::<String>(), real);
 }

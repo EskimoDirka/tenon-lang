@@ -116,7 +116,7 @@ BUGS = [
     ("src/check.rs", "let others: Vec<&Loose> = b.loose.iter().filter(|x| !std::ptr::eq(*x, l)).collect();", "let others: Vec<&Loose> = b.loose.iter().collect();", NAMES, "every `loose` line counts as unneeded"),
     ("src/check.rs", "if without.all(", "if false && without.all(", PROG, "unneeded `loose` lines pass"),
     ("src/log.rs", ' || l.starts_with("  reveal ")', "", NAMES, "`reveal` needs no approval in a log"),
-    ("src/syntax.rs", "loose.or(b.reveal.first().map(|x| (x.1, \"reveal\")))", "loose", LANG, "`reveal` needs no approval without a log"),
+    ("src/syntax.rs", "trusted.or(loose).or(b.reveal.first().map(|x| (x.1, \"reveal\")))", "trusted.or(loose)", LANG, "`reveal` needs no approval without a log"),
     ("src/secret.rs", "        if !copy && t.regs[RAX as usize] {", "        if false {", REP, "a fill with a secret byte"),
     ("src/secret.rs", "            t.flags = c.b.wipe.is_none();", "            t.flags = false;", LANG, "a callee leaves its flags"),
     ("src/secret.rs", "            *s = n > 0 && (*s || c.b.wipe.is_none());", "            *s = n > 0 && *s;", LANG, "a callee leaves its stack"),

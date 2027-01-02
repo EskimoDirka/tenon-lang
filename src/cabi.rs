@@ -5,6 +5,7 @@
 //! calling convention is the System V one for x86-64.
 use crate::contract::{points_into, regions};
 use crate::encode::Placed;
+use crate::model::LOGS;
 use crate::syntax::*;
 
 /// Registers of the integer arguments, in order: rdi, rsi, rdx, rcx, r8, r9.
@@ -38,13 +39,15 @@ pub fn prototype(b: &Block) -> Result<String, String> {
         return Err(format!("C compilers call `{}` on their own and expect their library's", b.name));
     }
     let rs = regions(b);
-    let used: Vec<u8> = b.ins.iter().map(|x| x.reg.0).collect();
+    // What goes through a port is no argument and no result of the code.
+    let used: Vec<u8> = b.ins.iter().map(|x| x.reg.0).filter(|r| *r < LOGS).collect();
+    let outs: Vec<&Bind> = b.outs.iter().filter(|o| o.reg.0 < LOGS).collect();
     let order = ARGS.get(..used.len()).filter(|a| a.iter().all(|r| used.contains(r)));
     let Some(order) = order else {
         return Err("C passes arguments in rdi, rsi, rdx, rcx, r8, r9, in this order and without gaps".into());
     };
     let pointer = |t: &Ty| format!("uint{}_t *", 8 * points_into(&rs, t).map_or(1, |k| rs[k].elem));
-    let ret = match &b.outs[..] {
+    let ret = match outs[..] {
         [] => "void ".into(),
         // Without `const`, as `strchr` does: whether C may write there is up to C.
         [o] if o.reg.0 == crate::model::RAX && matches!(o.ty, Ty::Ptr(_)) => pointer(&o.ty),
@@ -106,7 +109,8 @@ pub fn header(blocks: &[Block]) -> String {
     );
     for b in blocks {
         if let Ok(p) = prototype(b) {
-            out += &format!("\n/*\n{}*/\n{p}\n", print_header(b).replace("*/", "* /"));
+            let taken: String = crate::check::granted(b, blocks).iter().map(|g| format!("\nProven only if this holds, which Tenon cannot check: {g}\n")).collect();
+            out += &format!("\n/*\n{}{}*/\n{p}\n", print_header(b).replace("*/", "* /"), taken.replace("*/", "* /"));
         }
     }
     out += "\n#ifdef TENON_CHECK\n";
@@ -204,7 +208,8 @@ fn checked(b: &Block) -> String {
     let mut out = format!("static inline {}\n{{\n", p.replacen(&format!("{}(", b.name), &format!("tenon_checked_{}(", b.name), 1));
     let fail = |what: &str| format!("TENON_FAIL(\"{}\", \"{what}\")", b.name);
     let mut need = |test: String, what: &str| out += &format!("    if (!({test})) {};\n", fail(what));
-    let rs = regions(b);
+    let all = regions(b);
+    let (logs, rs): (Vec<_>, Vec<_>) = all.into_iter().partition(|r| b.ins.iter().any(|x| x.name == r.name && x.reg.0 >= LOGS));
     let len = |l: &Len| match l {
         Len::Num(n) => format!("UINT64_C({n})"),
         Len::Name(n) => format!("(uint64_t){}", c_name(n)),
@@ -218,6 +223,10 @@ fn checked(b: &Block) -> String {
             Cpu::Sha => "tenon_cpu_sha()",
         };
         need(test.into(), &format!("cpu {}", c.word()));
+    }
+    // The room for what goes through a port: no memory, but the proof counts on its length.
+    for r in &logs {
+        need(format!("{} <= UINT64_C({})", len(&r.len), crate::model::MAX_REGION), &format!("{} has at most 2^56 elements", r.name));
     }
     for (k, r) in rs.iter().enumerate() {
         let (n, most) = (len(&r.len), (1u64 << 56) / r.elem as u64);
@@ -239,7 +248,7 @@ fn checked(b: &Block) -> String {
             None => format!("    /* Not checked: {text} */\n"),
         };
     }
-    let names: Vec<String> = ARGS[..b.ins.len()].iter().map(|r| c_name(&b.ins.iter().find(|x| x.reg.0 == *r).unwrap().name)).collect();
-    let back = if b.outs.is_empty() { "" } else { "return " };
+    let names: Vec<String> = ARGS[..b.ins.iter().filter(|x| x.reg.0 < LOGS).count()].iter().map(|r| c_name(&b.ins.iter().find(|x| x.reg.0 == *r).unwrap().name)).collect();
+    let back = if b.outs.iter().all(|o| o.reg.0 >= LOGS) { "" } else { "return " };
     out + &format!("    {back}{}({});\n}}\n", b.name, names.join(", "))
 }

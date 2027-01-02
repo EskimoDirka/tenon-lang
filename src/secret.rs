@@ -10,12 +10,12 @@
 use crate::calls::Callees;
 use crate::contract::Region;
 use crate::flow::{target, Kinds};
-use crate::model::{Op, ALL_FLAGS, ALL_REGS, RAX, RCX, RDI, RDX, RSI, XMM0};
+use crate::model::{Op, ALL_FLAGS, ALL_REGS, LOGS, RAX, RCX, RDI, RDX, RSI, XMM0};
 use crate::syntax::*;
 use crate::Diag;
 
 /// What may hold something that depends on a secret.
-#[derive(Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq)]
 struct Taint {
     regs: [bool; ALL_REGS],
     flags: bool,
@@ -113,6 +113,10 @@ impl Walk<'_> {
         let mut any = false;
         let mut written = vec![];
         for x in &c.b.ins {
+            // What goes through a port is never secret, nor is how much: the callee was refused otherwise.
+            if x.reg.0 >= LOGS {
+                continue;
+            }
             let r = x.reg.0 as usize;
             let mut hot = t.regs[r];
             if let (Ty::Region { mutable, .. }, Some(p)) = (&x.ty, k.regs[r].region()) {
@@ -129,7 +133,7 @@ impl Walk<'_> {
             }
             any |= hot;
         }
-        for r in c.b.clobber.iter().copied().chain(c.b.outs.iter().map(|o| o.reg.0)) {
+        for r in c.b.clobber.iter().copied().chain(c.b.outs.iter().map(|o| o.reg.0)).filter(|r| *r < LOGS) {
             t.regs[r as usize] = any;
             // Without `wipe`, a callee may have left a register of its `clobber` list as it was, or
             // moved any other there, given to it or not. Of an `out` it sets the named part.
@@ -230,6 +234,12 @@ impl Walk<'_> {
                 t.old[*r as usize] = t.slots.get(t.stack.len()).is_some_and(|s| *s);
             }
             Kind::Rep { copy } => self.rep(k, t, *copy),
+            Kind::Port { write, .. } => {
+                if *write && t.regs[RAX as usize] {
+                    self.bad("this sends a secret to a device".into());
+                }
+                self.ins(k, t, &i.logged().unwrap().0);
+            }
             Kind::Jcc(..) if t.flags => self.bad("this jump depends on a secret".into()),
             Kind::Ret => self.wiped(t),
             Kind::Label(_) | Kind::Loop { .. } | Kind::Jcc(..) | Kind::Jmp(_) => {}
@@ -243,7 +253,8 @@ pub fn check(b: &Block, rs: &[Region], callees: &Callees, at: &[Kinds]) -> Vec<D
         return vec![];
     }
     let is = |n: &str| b.secret.iter().any(|s| s.0 == n);
-    let mut start = Taint { mem: rs.iter().map(|r| is(&r.name)).collect(), ..Taint::default() };
+    let none = [false; ALL_REGS];
+    let mut start = Taint { regs: none, flags: false, mem: rs.iter().map(|r| is(&r.name)).collect(), stack: vec![], old: none, slots: vec![] };
     for x in b.ins.iter().filter(|x| matches!(x.ty, Ty::Int(_))) {
         start.regs[x.reg.0 as usize] = is(&x.name);
     }

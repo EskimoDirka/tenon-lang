@@ -53,6 +53,11 @@ jobs:
       - run: cargo build --locked --release
       - name: every real program is proven by both solvers
         run: for f in programs/*.tn; do [ ! -e "$f" ] || target/release/tenon build "$f" "/tmp/$(basename "$f")" || exit 1; done
+      - name: the serial port driver sends the right bytes on an emulated PC
+        if: hashFiles('programs/com1.tn') != ''
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends qemu-system-x86
+          mkdir /tmp/com1 && target/release/tenon build programs/com1.tn /tmp/com1/com1 && tests/com1/run.sh /tmp/com1
   commits:
     runs-on: ubuntu-latest
     steps:

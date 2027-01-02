@@ -244,7 +244,9 @@ fn run_tests(b: &Block, all: &[Block], i: &Inputs, o: &Opts, ran: Vec<Run>, r: &
             break;
         }
     }
-    let enough = t.passed >= MIN_TESTS || (b.ins.is_empty() && t.passed > 0);
+    // What a block will write to a port is no choice of the caller, so it is no input.
+    let no_inputs = regions(b).iter().filter(|r| r.sent).count() == b.ins.len();
+    let enough = t.passed >= MIN_TESTS || (no_inputs && t.passed > 0);
     if t.failed.is_none() && t.unfinished == 0 && enough {
         r.tested = true;
         r.level = r.level.max(Level::Tested);
@@ -1195,6 +1197,38 @@ fn hold_back(blocks: &[Block], reports: &mut [Report]) {
     }
 }
 
+/// This block and all that it calls, directly or not.
+fn reached<'a>(b: &'a Block, all: &'a [Block]) -> Vec<&'a Block> {
+    let mut reached: Vec<&Block> = vec![b];
+    let mut k = 0;
+    while let Some(b) = reached.get(k).copied() {
+        let more = called(b).into_iter().filter_map(|n| all.iter().find(|x| x.name == n));
+        for c in more {
+            if !reached.iter().any(|r| r.name == c.name) {
+                reached.push(c);
+            }
+        }
+        k += 1;
+    }
+    reached
+}
+/// What is taken for granted about a device by this block and all that it calls, each with the trusted block that says so.
+pub fn granted(b: &Block, all: &[Block]) -> Vec<String> {
+    reached(b, all).iter().flat_map(|b| b.assume.iter().map(|a| format!("{}: {}", b.name, a.0))).collect()
+}
+/// A trusted block counts only as another agent approved it, also where this run does not check it but a caller of it.
+fn hold_unapproved(blocks: &[Block], all: &[Block], log: Option<&State>, reports: &mut [Report]) {
+    for (b, r) in blocks.iter().zip(reports) {
+        let approved = |c: &Block| log.is_some_and(|l| l.header(&c.name) == Some(&print_header(c)));
+        for c in reached(b, all).into_iter().skip(1).filter(|c| c.trusted() && !approved(c)) {
+            r.level = r.level.min(if r.tested { Level::Tested } else { Level::Safe });
+            if !r.held_back_by.contains(&c.name) {
+                r.held_back_by.push(c.name.clone());
+            }
+        }
+    }
+}
+
 /// The approval log, and whether `src` is the whole file or one block of it.
 pub struct Logged<'a> {
     pub log: &'a State,
@@ -1210,7 +1244,8 @@ fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, erro
     let Some(Logged { log, whole }) = logged else {
         for (b, r) in blocks.iter().zip(reports) {
             if let Some((line, word)) = gives_up(b) {
-                cap(r, Diag::new("E-APPROVAL", line, format!("`{word}` needs another agent's approval; submit the block with `tenon edit`")).into());
+                let code = if word == "trusted" { "E-TRUSTED" } else { "E-APPROVAL" };
+                cap(r, Diag::new(code, line, format!("`{word}` needs another agent's approval; submit the block with `tenon edit`")).into());
             }
         }
         return;
@@ -1218,8 +1253,8 @@ fn audit(blocks: &[Block], reports: &mut [Report], logged: Option<&Logged>, erro
     for (b, r) in blocks.iter().zip(reports) {
         let head = print_header(b);
         if log.header(&b.name) != Some(&head) {
-            let m = "this header is not the approved one; submit the change with `tenon edit --why`";
-            cap(r, Diag::new("E-APPROVAL", b.line, m).into());
+            let (code, what) = if b.trusted() { ("E-TRUSTED", "trusted block, with its code,") } else { ("E-APPROVAL", "header") };
+            cap(r, Diag::new(code, b.line, format!("this {what} is not the approved one; submit the change with `tenon edit --why`")).into());
         }
         for (n, c) in log.open_challenges(&b.name).filter(|x| x.1.header == head) {
             let mut p = Problem::from(Diag::new("C-CHALLENGED", b.line, c.why.clone()));
@@ -1287,14 +1322,17 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
         r
     });
     solvers.into_iter().for_each(|x| sv.learn(x.into_inner().unwrap(), false));
+    let log = logged.map(|l| l.log);
     if !blocks.is_empty() {
         let logged = logged.map(|l| Logged { log: l.log, whole: l.whole && left.is_empty() });
         audit(&picked, &mut reports, logged.as_ref(), &mut errors);
     }
     hold_back(&picked, &mut reports);
+    hold_unapproved(&picked, &all, log, &mut reports);
     let ok = errors.is_empty() && reports.iter().all(|r| r.problems.is_empty() && r.level == Level::Proven);
     let names = |v: &[String]| J::Arr(v.iter().map(s).collect());
     let block = |r: &Report| {
+        let granted = picked.iter().find(|b| b.name == r.id).map_or(vec![], |b| granted(b, &all));
         let mut kv = vec![
             ("id", s(r.id.clone())),
             ("rev", s(r.rev.clone())),
@@ -1305,6 +1343,8 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
                     Level::None => J::Null,
                     Level::Safe => s("L0"),
                     Level::Tested => s("L1"),
+                    // Never plain L2: what the device does is believed and not proven.
+                    Level::Proven if !granted.is_empty() => s("L2-if"),
                     Level::Proven => s("L2"),
                 },
             ),
@@ -1312,7 +1352,7 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
             ("tests", r.tests.as_ref().map_or(J::Null, |t| tests_json(r, t, &blocks))),
             ("mutants", r.mutants.as_ref().map_or(J::Null, |m| m.json())),
         ];
-        for (k, v) in [("held_back_by", &r.held_back_by), ("assumes", &r.assumes)] {
+        for (k, v) in [("if", &granted), ("held_back_by", &r.held_back_by), ("assumes", &r.assumes)] {
             if !v.is_empty() {
                 kv.push((k, names(v)));
             }
@@ -1335,7 +1375,8 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     if !left.is_empty() {
         kv.push(("unchecked", J::Arr(left.iter().map(|b| s(&b.name)).collect())));
     }
-    kv.push(("trusted", J::Arr(vec![])));
+    let named = |b: &Block| obj(vec![("id", s(&b.name)), ("rev", s(crate::edit::rev(b))), ("assume", J::Arr(b.assume.iter().map(|a| s(&a.0)).collect()))]);
+    kv.push(("trusted", J::Arr(blocks.iter().filter(|b| b.trusted()).map(named).collect())));
     // Without a log nobody has vouched for the headers. With one, names are claims or certified.
     let issuer = logged.and_then(|l| l.log.issuer.as_ref());
     let headers = match (logged, issuer) {
@@ -1348,10 +1389,11 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     // The C ABI promises it. Only `rep` looks at it.
     let up = blocks.iter().any(|b| b.body.iter().any(|i| matches!(i.kind, Kind::Rep { .. }))).then_some("direction-flag-clear");
     let null = blocks.iter().any(|b| b.ins.iter().chain(&b.outs).any(|x| matches!(x.ty, Ty::Ptr(_)))).then_some("no-region-holds-address-0");
+    let port = if blocks.iter().any(|b| b.trusted()) { vec!["device-ports-may-be-used", "no-one-else-uses-the-device"] } else { vec![] };
     let cpus = [(Cpu::Avx2, "cpu-has-avx2"), (Cpu::Sha, "cpu-has-sha")].into_iter().filter(|(c, _)| blocks.iter().any(|b| b.cpu.is_some_and(|x| x.0 == *c))).map(|c| c.1);
     let served = sv.is_served().then_some("tenon-serve");
     kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(null).chain(cpus).chain(served).chain([headers]).map(s).collect())));
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(null).chain(cpus).chain(port).chain(served).chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));
     }

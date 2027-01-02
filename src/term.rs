@@ -55,9 +55,9 @@ pub enum N {
     /// Old array, first byte, byte count, new array: the new one inside the
     /// range and the old one outside. `sel` always resolves it, so the solver never sees it.
     Splice(T, T, T, T),
-    /// Memory whose byte `i` is byte `i + k` of another. Only inside `Splice`, as is `Fill`.
+    /// Memory whose byte `i` is byte `i + k` of another. Only inside `Splice`.
     Moved(T, T),
-    /// Memory with the same byte everywhere.
+    /// Memory with the same byte everywhere. Inside `Splice`, or what a port was sent before a block starts.
     Fill(T),
     Sel(T, T),
     // Numbers of any size, which are whole numbers, not bit-vectors. The solver never sees one: `long::written`
@@ -532,10 +532,10 @@ pub fn lshr(a: T, b: T) -> T {
         None => mk(N::Lshr(a, b)),
     }
 }
-/// Is there a `Splice` under these stores?
+/// Is there a `Splice` or a `Fill` under these stores? The solver knows neither.
 fn spliced(m: T) -> bool {
     match node(m) {
-        N::Splice(..) => true,
+        N::Splice(..) | N::Fill(_) => true,
         N::Store(a, ..) => spliced(a),
         _ => false,
     }
