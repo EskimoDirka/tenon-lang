@@ -808,7 +808,7 @@ None of them changes the flags. The result comes first and may be one of the oth
 
 - **`vzeroupper` comes last.** After any instruction above that writes a ymm register, `ret`, `call` and the xmm instructions of section 14 are refused with `E-UPPER` until `vzeroupper` has run, on every way there. Without it, code that follows can be many times slower. So put `movq xmm1, rcx` before the first ymm instruction, let all ways out meet at one `vzeroupper`, and keep it out of loops.
 - `clobber` lists the xmm name, which stands for the whole register: `clobber rcx, xmm0, xmm1, flags`.
-- The other rules of section 14 hold for ymm registers too: junk on entry, forgotten by a loop that writes them, not named in contract lines, secret masks.
+- The other rules of section 14 hold for ymm registers too: junk on entry, forgotten by a loop that writes them, not named in contract lines, secret masks. An xmm instruction leaves junk in the upper half; `vperm2i128` may read such a register if neither digit picks that half: `movdqu xmm0, xmmword [rsi]`, `vperm2i128 ymm0, ymm0, ymm0, 0x00`.
 
 **32-bit numbers.** Loads and stores of a `[u32; n]` go 8 numbers on: `[rdi + rax*4]`, then `add rax, 8`. **Rotate left by 7:** `vpslld ymm2, ymm1, 7` · `vpsrld ymm1, ymm1, 25` · `vpor ymm1, ymm1, ymm2`; in a contract `def low(w) = w & 0xffffffff` and `low(low(w) * 0x100000001 >> 25)`. A sum there is `low(low(v) + low(w))`, because a contract computes with 64 bits.
 

@@ -801,7 +801,11 @@ impl Machine {
             Vector::Vlanes(_, d, ..) if v.zeroing() => (d, V::Wide(0, 0)),
             Vector::Vlanes(op, d, a, b) => (d, fold2(model::vlanes(op, self.wide(a), self.wide(b)))),
             Vector::Vwords(op, d, a, n) => (d, fold2(model::vwords(op, self.wide(a), n))),
-            Vector::Vhalves(d, a, b, n) => (d, fold2(model::vhalves(self.wide(a), self.wide(b), n))),
+            Vector::Vhalves(d, a, b, n) => {
+                // The upper half may be junk if it is not picked. A changed program may pick it all the same.
+                let of = |r: u8| if let V::Vec(_) = self.regs[r as usize] { model::with_upper(self.vec(r), [bv(8, 0); 16]) } else { self.wide(r) };
+                (d, fold2(model::vhalves(of(a), of(b), n)))
+            }
             Vector::Vpmovmskb(d, s) => (d, V::Int(num(model::vpmovmskb(self.wide(s))))),
             Vector::Vzeroupper => {
                 for r in model::XMM0..LOGS {
