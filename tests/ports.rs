@@ -383,6 +383,18 @@ fn a_port_is_public_after_a_call_with_a_secret() {
     refused(&format!("{sec}\n{}", swap(&swap(top, "clobber rdx", "clobber rdx, flags"), "  call sec\n  call sec\n", "  call sec\n  test rax, rax\n  je @end\n@end:\n  call sec\n")), "E-SECRET", "");
 }
 
+/// A callee that is not there is reported, in every block above it, and nothing is said about its ports.
+#[test]
+fn a_missing_callee_is_reported() {
+    let block = |n: &str, calls: &str, stack: u8| {
+        format!("block {n}\n  in rd3fd = st: &[u8; 1]\n  out rd3fd = asked: u64\n  clobber rax, rdx, flags\n  stack {stack}\n  give asked == 1\n{{\n  call {calls}\n  ret\n}}\n")
+    };
+    for src in [block("child", "missing", 8), [block("child", "missing", 8), block("root", "child", 16)].join("\n")] {
+        let all = refusals(&check(&src));
+        assert!(all.iter().any(|p| p.0 == "E-CALL" && p.1.contains("missing")) && all.iter().all(|p| p.0 == "E-CALL"), "{all:?}");
+    }
+}
+
 /// The model of a run, byte for byte.
 #[test]
 fn a_run_on_the_model() {

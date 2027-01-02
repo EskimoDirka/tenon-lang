@@ -1449,7 +1449,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result** (tested, one machine with four cores): the complete cipher for messages of any length is proven in 8 to 11 s, before not in 4 minutes. Wrong code is refused in about 2 s with an example, a wrong line of the contract in 5 to 50 s. The programs in this repository get the same verdicts. 250 checks of them, half with one edit, took 629 s, before 643. Some wrong edits take longer: `http_chunk_size` with `add rdx, 3` for `add rdx, 1` 25 s, before 8 (found by the reviewer).
 - **Found by the reviewer:** if the steps end at a known element, a claim about a stretch still needs induction, so that is tried next. The first version refused such a right program. Test: `a_known_element_does_not_end_the_search`.
 - **Found on the way:** the cipher was proven, but a loop of plain quarter rounds, `tests/programs/quarter_rounds.tn`, was not, because it counts down and its places had two spellings. Planted bugs that no test noticed led to it.
-- **Tests:** `steps_back_miss_no_case`, whose mistakes lie where no test run gets to, `every_narrow_form_is_proven`, `every_index_of_an_element_is_proven`, and 35 planted bugs, all caught.
+- **Tests:** `steps_back_miss_no_case`, whose mistakes lie where no test run gets to, `every_narrow_form_is_proven`, `every_index_of_an_element_is_proven`, and 36 planted bugs, all caught.
 
 ## D145. A run shows every line that a mistake makes false
 

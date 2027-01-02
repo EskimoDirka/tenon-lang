@@ -617,7 +617,12 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
         errs.push(Diag::new("E-TRUSTED", b.line, "nothing in this block needs trust; make it a plain `block`"));
     }
     for x in b.ins.iter().filter(|x| x.reg.0 >= LOGS) {
-        if !b.body.iter().any(|i| regs_written(&i.kind, callees).contains(&x.reg.0)) {
+        // What a missing callee uses is not known, and `E-CALL` has been said about it.
+        let uses = |k: &Kind| match k {
+            Kind::Call(n) if !callees.contains_key(n) => true,
+            _ => regs_written(k, callees).contains(&x.reg.0),
+        };
+        if !b.body.iter().any(|i| uses(&i.kind)) {
             errs.push(Diag::new("E-PORT", x.line, "nothing in this block uses this port; leave out its `in` and `out` lines"));
         }
     }
