@@ -96,6 +96,7 @@ A timeout or an unknown answer is never a pass.
 - [bytes.tn](programs/bytes.tn) is a library that copies, fills, searches, compares and reverses bytes, and inserts one. [bytes_avx2.tn](programs/bytes_avx2.tn) has faster versions of four of them for CPUs with AVX2.
 - [chacha20.tn](programs/chacha20.tn) has ChaCha20, Poly1305 and the two combined (RFC 8439): seal encrypts a message and adds a tag, open checks the tag and only then decrypts. No jump or address depends on the key or the message. Each has a second version for CPUs with AVX2. [Seal and open, with figures](evidence/chacha20poly1305/README.md), [the cipher alone](evidence/chacha20/README.md).
 - [sha256.tn](programs/sha256.tn) is the hash SHA-256 (FIPS 180-4) for a message of any length, in constant time for each length, with a second version for CPUs with SHA instructions. [How to use it, and figures](evidence/sha256/README.md).
+- [list.tn](programs/list.tn) searches and changes linked lists whose links are numbers. [How it is proven, and figures](evidence/lists/README.md).
 - [http.tn](programs/http.tn) reads the request line, headers and chunks of HTTP/1.1 and decides how long the body is, for callers in C. [How to use it, and figures](evidence/http/README.md).
 
 **Proven only if something about a device holds:** [com1.tn](programs/com1.tn) is a driver for the first serial port of a PC. It sets the port up and sends bytes, without an operating system and without interrupts. It does not receive.
@@ -142,7 +143,7 @@ A feature that is only there for speed goes in only if agents do not find everyd
 
 The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
 
-- Whole applications are not possible yet: there are no linked structures, threads, recursion or floating point, and no way to call the operating system. The only device is the serial port of a PC.
+- Whole applications are not possible yet: there are no threads, recursion or floating point, and no way to call the operating system. Linked structures work with numbers as links, not with pointers in memory. The only device is the serial port of a PC.
 - Tenon reports use after free where an allocator's contract says which memory is in use, but not a pointer kept until its block was handed out again. The allocator for blocks of any size looks for room from the start each time, so with many blocks it is much slower than `malloc`.
 - 73 instructions: 45 for whole numbers, jumps and calls, 2 for a device, 5 for vectors of 16 bytes, 14 for vectors of 32 bytes (AVX2), and 7 for SHA-256. Vectors can be searched, compared, shuffled and added, but not multiplied.
 - Some correct programs are refused, because the solver runs out of steps.
