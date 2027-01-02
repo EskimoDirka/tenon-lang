@@ -1,6 +1,6 @@
 # Ghost regions, 2027-01-02
 
-What D169 adds: arrays that only the proof sees. SPEC.md section 19 has the rules, `tests/programs/ghost_list.tn` the list of `programs/list.tn` with its ranks as a ghost.
+What D169 adds: arrays that only the proof sees. SPEC.md section 19 has the rules. `programs/list.tn` has its ranks as a ghost since D171; `bench/list` of the commit before has them in memory.
 
 - **Proven** (L2, Z3 and Bitwuzla): the four list blocks, in about 7 s with Z3 alone and 9 s with both, and the four small ones in `tests/programs/ghosts.tn`.
 - **Tested:** `tests/ghost.rs` (accepted, refused, the same bytes without the `ghost` lines, used from C), `tests/walk.rs` (real runs on made-up lists against what the checker assumes), and 300,000 random steps against the same list in Rust.
@@ -21,4 +21,4 @@ One Intel Xeon at 2.1 GHz, best of 15 rounds, nanoseconds. "Rust" is safe Rust w
 | the same, 1000 | 341 | 3.1 | 3.1 | 1.00 |
 | the same, 100,000 | 37786 | 5.9 | 3.0 | 1.94 |
 
-Each column is one run, so read small differences as noise. The last line varied before too: the code stripped by hand took 2.4 to 4.4 ns.
+Each column is one run, so read small differences as noise. The last line timed only 29 steps and is wrong for the ghost: see `evidence/lists/README.md` for the corrected figures, 1.00 there too.

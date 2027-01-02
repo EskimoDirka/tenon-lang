@@ -10,7 +10,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2]
 WORK = Path("/tmp/sab-ghosts")
-TESTS = ["--test", "ghost", "--test", "walk", "--", "ghost", "headers_with", "mistakes", "calls_pass", "no_instruction", "c_uses", "runs_of_lists", "code_cannot", "a_ghost", "a_loop", "only_a_ghost"]
+TESTS = ["--test", "ghost", "--test", "list", "--test", "walk", "--", "ghost", "headers_with", "mistakes", "calls_pass", "no_instruction", "c_uses", "runs_of_lists", "code_cannot", "a_ghost", "a_loop", "only_a_ghost"]
 BUGS = [
     ("src/symex.rs", "            self.obs.extend(def.into_iter().map(|d| undefined(&g.val, d, &st.facts)));\n", "            let _ = def;\n", "a new content of all elements without a meaning"),
     ("src/symex.rs", "            self.obs.extend(def.into_iter().map(|d| undefined(c, d, &st.facts)));\n        }\n        let (i, v)", "            let _ = def;\n        }\n        let (i, v)", "an element outside the ghost"),

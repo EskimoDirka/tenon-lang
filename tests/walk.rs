@@ -346,11 +346,9 @@ fn runs_of_real_programs_stay_within_the_walk() {
 /// Numbers drawn at random are almost never a list, so the blocks that take one get lists made for them.
 #[test]
 fn runs_of_lists_stay_within_the_walk() {
-    // With the ranks in memory, and with them as a ghost.
-    let files = ["programs/list.tn", "tests/programs/ghost_list.tn"].map(|f| parse(&std::fs::read_to_string(format!("{}/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap());
+    let all = parse(&std::fs::read_to_string(format!("{}/programs/list.tn", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
     let names = ["list_has", "list_push", "list_remove_after", "list_insert_after"];
-    let found = in_parallel(2 * names.len(), |k| {
-        let (all, k) = (&files[k / names.len()], k % names.len());
+    let found = in_parallel(names.len(), |k| {
         let b = all.iter().find(|b| b.name == names[k]).unwrap();
         let mut r = Rng(k as u64);
         let inputs: Vec<Input> = (0..8)
@@ -390,7 +388,7 @@ fn runs_of_lists_stay_within_the_walk() {
                 i
             })
             .collect();
-        compare(b, &flow_of(b, all).unwrap_or_else(|d| panic!("{}", d[0].msg)), &inputs, 8, &mut r, &mut Solver::new().unwrap())
+        compare(b, &flow_of(b, &all).unwrap_or_else(|d| panic!("{}", d[0].msg)), &inputs, 8, &mut r, &mut Solver::new().unwrap())
     });
     assert!(found.iter().all(|n| *n > 10), "{found:?}");
 }

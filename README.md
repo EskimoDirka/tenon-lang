@@ -125,10 +125,11 @@ The goal is to match or beat Rust on small, critical routines. Measured, not pro
 | ChaCha20-Poly1305, AVX2 | the crates with AVX2 | 0.17 to 0.76 up to 4 KB, 1.00 to 1.01 at 64 KB |
 | ChaCha20 alone, AVX2 | `chacha20` with AVX2 | 0.94 to 1.15 up to 256 bytes, 0.96 to 1.04 above |
 | SHA-256, SHA instructions | `sha2` with SHA instructions | 0.98 to 1.07 up to 64 bytes, 1.04 to 1.09 above |
-| Searching a linked list | safe Rust with the same arrays | 0.68 to 1.05 |
-| Adding at the front of a list | the same | 1.33 to 1.46 |
+| Searching a linked list | safe Rust with the same arrays | 0.68 to 1.26 |
+| Adding at the front of a list | the same | 1.33 to 1.67 |
+| Inserting in the middle and removing | the same | 0.98 to 1.00 |
 
-[HTTP](evidence/http/README.md), [ChaCha20-Poly1305](evidence/chacha20poly1305/README.md) and [SHA-256](evidence/sha256/README.md) have the details, also for CPUs without these instructions. [Lists](evidence/lists/README.md) are far slower than in Rust when a node goes into the middle, because the proof needs numbers in memory that all move. Ghost regions, arrays that only the proof sees, [remove that](evidence/ghosts/README.md): 3.0 ns as in Rust, for lists of 10 and of 1000. The library does not use them yet. The byte routines, on one Intel and one AMD machine:
+[HTTP](evidence/http/README.md), [ChaCha20-Poly1305](evidence/chacha20poly1305/README.md) and [SHA-256](evidence/sha256/README.md) have the details, also for CPUs without these instructions. So do [lists](evidence/lists/README.md). The byte routines, on one Intel and one AMD machine:
 
 - At 16 KiB the portable byte search takes up to 6 times as long as Rust's `memchr`. With AVX2 it takes 0.93–1.2 times as long on Intel and 1.33–1.76 times as long on AMD.
 - On the Ryzen 5 7600X, AVX2 speeds up Tenon's 1000-byte copy by 1.38–1.79× and fill by 1.80–1.99×. At 16 KiB both versions take about as long as Rust.
