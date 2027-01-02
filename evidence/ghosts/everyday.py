@@ -1,4 +1,4 @@
-"""Everyday code: prompts, help pages and reports in the old and the new version (D170). usage: everyday.py OLD NEW"""
+"""Everyday code: prompts, help pages and reports in the old and the new version (D170). usage: everyday.py OLD NEW, two checkouts with their own builds"""
 import json, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

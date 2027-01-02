@@ -1750,7 +1750,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Names:** `ghost0` and not `g0`, because that would be taken from names that programs may use already.
 - **Left out:** ghosts as results or for single numbers (a region of one element does that), elements other than `u64`, moving a ghost to another register, and `ghost` lines among the lines that mutation tests change: another proof of the same code is no wrong code.
 - **Measured** (`evidence/ghosts/README.md`): the four list blocks are proven in about 7 s. Insert and remove in the middle take 3.0 ns at 10 and at 1000 nodes, as in safe Rust; with ranks in memory it was 11 and 341 ns.
-- **Waits for:** an agent test, since this is a feature for speed. It is not merged before.
+- **Agent test:** passed, D170.
 
 ## D170. The agent test for ghost regions (the rules were written before its runs)
 
@@ -1761,3 +1761,6 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - The tasks were chosen because their solutions are proven with five Z3 seeds. A fourth, moving a node to the front, was left out before any run: two of its four other seeds gave no answer.
 - The hidden cases compare `next` and the result. They do not look at the ranks, which a caller from C could not see as a ghost; what the contract says about them is proven.
 - The runs stop before 3.5 million tokens, and then what is missing is written here. Order: the first run of everything, then the second. A run is repeated only if the session broke it.
+- **Result, ghosts in use:** passed. 12 of 12 right before and after, with 35 submissions before and 20 after. Tokens: 11 % fewer for the larger model, 6 % fewer for the smaller. The gain is all in `list_put`, where ranks in memory have to be moved by a loop: 25 % and 23 % fewer. In `list_take` the ghost costs 6 and 7 % more, in `list_cut` 7 % fewer and 9 % more: agents read section 19 first. Every program with a ghost has the `ghost` lines that it needs and no more than four.
+- **Result, everyday code:** the prompts of all older tasks, the short reference and the help pages are the same. The comparison of the reports is still running.
+- 1,411,111 tokens in all. One run of the smaller model on the old version made one call of another tool after its program was accepted; it counts.

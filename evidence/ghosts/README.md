@@ -5,7 +5,7 @@ What D169 adds: arrays that only the proof sees. SPEC.md section 19 has the rule
 - **Proven** (L2, Z3 and Bitwuzla): the four list blocks, in about 7 s with Z3 alone and 9 s with both, and the four small ones in `tests/programs/ghosts.tn`.
 - **Tested:** `tests/ghost.rs` (accepted, refused, the same bytes without the `ghost` lines, used from C), `tests/walk.rs` (real runs on made-up lists against what the checker assumes), and 300,000 random steps against the same list in Rust.
 - **Planted bugs:** `python3 evidence/ghosts/sabotage.py` breaks the checker on purpose. All 22 were noticed on 2027-01-02, four of them only after a test was added or the bug planted in a better place. One, a call that leaves ghosts as they were, comes from the review.
-- **Not done:** no fresh agent has used a ghost. That needs a test with a token limit, and the change is not merged before.
+- **Agents** (D170): `claude-opus-5-6` and `claude-haiku-5-5` wrote three list blocks each, twice, with the ranks in memory and as a ghost. All 24 were right. With the ghost they needed 20 submissions instead of 35, and 8 % fewer tokens. `agents.jsonl` has every submission, `memory/` our solutions with ranks in memory, `bench/solutions/tenon/list_*.tn` those with a ghost. `everyday.py OLD NEW` compares what agents read and get for everyday code.
 
 ## Speed
 
