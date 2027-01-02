@@ -10,9 +10,10 @@ one piece and takes about as long as Rust's crate.
 D168: linked lists and trees with numbers as links need nothing new in the
 language (SPEC.md section 18, `programs/list.tn`). D169: ghost regions, so that
 the ranks cost nothing. Its agent test passed (D170). D171: the lists
-use one.
+use one. D172: the checker compares sums of bits by algebra. Next: a CRC-32 that
+takes eight bytes at a time, in a change of its own.
 `programs/sha256.tn` and `programs/chacha20.tn` share their definitions
-(`defs NAME`, D159). No next task is chosen.
+(`defs NAME`, D159).
 [GAPS.md](GAPS.md) lists what is open.
 
 ## Where development stands
