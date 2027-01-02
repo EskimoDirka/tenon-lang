@@ -1389,7 +1389,7 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     // The C ABI promises it. Only `rep` looks at it.
     let up = blocks.iter().any(|b| b.body.iter().any(|i| matches!(i.kind, Kind::Rep { .. }))).then_some("direction-flag-clear");
     let null = blocks.iter().any(|b| b.ins.iter().chain(&b.outs).any(|x| matches!(x.ty, Ty::Ptr(_)))).then_some("no-region-holds-address-0");
-    let ghosts = blocks.iter().any(|b| regions(b).iter().any(|r| r.ghost)).then_some("c-passes-only-data-that-the-blocks-set-up");
+    let ghosts = blocks.iter().any(|b| regions(b).iter().any(|r| r.ghost)).then_some("c-keeps-what-the-blocks-need-of-ghosts");
     let port = if blocks.iter().any(|b| b.trusted()) { vec!["device-ports-may-be-used", "no-one-else-uses-the-device"] } else { vec![] };
     let cpus = [(Cpu::Avx2, "cpu-has-avx2"), (Cpu::Sha, "cpu-has-sha")].into_iter().filter(|(c, _)| blocks.iter().any(|b| b.cpu.is_some_and(|x| x.0 == *c))).map(|c| c.1);
     let served = sv.is_served().then_some("tenon-serve");

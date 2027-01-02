@@ -4,7 +4,7 @@ What D169 adds: arrays that only the proof sees. SPEC.md section 19 has the rule
 
 - **Proven** (L2, Z3 and Bitwuzla): the four list blocks, in about 7 s with Z3 alone and 9 s with both, and the four small ones in `tests/programs/ghosts.tn`.
 - **Tested:** `tests/ghost.rs` (accepted, refused, the same bytes without the `ghost` lines, used from C), `tests/walk.rs` (real runs on made-up lists against what the checker assumes), and 300,000 random steps against the same list in Rust.
-- **Planted bugs:** `python3 evidence/ghosts/sabotage.py` breaks the checker on purpose. All 21 were noticed on 2027-01-02, four of them only after a test was added or the bug planted in a better place.
+- **Planted bugs:** `python3 evidence/ghosts/sabotage.py` breaks the checker on purpose. All 22 were noticed on 2027-01-02, four of them only after a test was added or the bug planted in a better place. One, a call that leaves ghosts as they were, comes from the review.
 - **Not done:** no fresh agent has used a ghost. That needs a test with a token limit, and the change is not merged before.
 
 ## Speed

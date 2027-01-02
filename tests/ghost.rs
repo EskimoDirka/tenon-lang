@@ -208,6 +208,8 @@ fn calls_pass_ghosts_on() {
         // Only the first element is promised.
         (call("  in ghost0 = a: &mut [u64; n]\n", "  give forall i in 0..n: a[i] == old a[i]\n"), "E-GIVE"),
         (call(both, "  give b[0] == 1\n"), "E-GIVE"),
+        // What the callee gives says nothing about the time before. Without a run, only the solver can tell.
+        (call(both, "  give old a[0] == 1\n").replace("need n != 0\n  give forall i in 0..n: d[i] == old d[i]\n  give old", "need n > 1000000\n  give forall i in 0..n: d[i] == old d[i]\n  give old"), "E-GIVE"),
     ]);
 }
 
@@ -238,7 +240,7 @@ fn c_uses_a_list_without_ranks() {
         o.stdout
     };
     let built = run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build"]).arg(Path::new(ROOT).join("tests/programs/ghost_list.tn")).arg(d.join("list")));
-    assert!(String::from_utf8_lossy(&built).contains("\"c-passes-only-data-that-the-blocks-set-up\""));
+    assert!(String::from_utf8_lossy(&built).contains("\"c-keeps-what-the-blocks-need-of-ghosts\""));
     for extra in [&[][..], &["-DTENON_CHECK"]] {
         run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-DGHOST", "-I"]).arg(&d).arg("-o").arg(d.join("main")).arg(Path::new(ROOT).join("tests/list.c")).arg(d.join("list.s")).args(extra));
         assert_eq!(run(&mut Command::new(d.join("main"))), b"all right\n");

@@ -30,6 +30,7 @@ BUGS = [
     ("src/flow.rs", "            Kind::Ghost(g) => through(b.ins", "            Kind::Ghost(g) if false => through(b.ins", "a loop forgets that it changes a ghost"),
     ("src/flow.rs", "                used.into_iter().for_each(|r| s.int(k, r));\n            }\n            Kind::Loop", "                let _ = used;\n            }\n            Kind::Loop", "a `ghost` line reads a register that holds nothing"),
     ("src/flow.rs", "self.bad(\"E-CALL\", format!(\"`{name}` takes the ghost", "(|_: &str, _: String| ())(\"E-CALL\", format!(\"`{name}` takes the ghost", "a call without the ghost that it needs"),
+    ("src/symex.rs", "filter(|(_, r)| r.mutable) {\n            now[k] = arr_var();", "filter(|(_, r)| r.mutable && !r.ghost) {\n            now[k] = arr_var();", "a call leaves the ghosts of the block called as they were"),
     ("src/syntax.rs", "            r if r.0 >= GHOSTS => err(no,", "            r if r.0 >= GHOSTS => Ok(r),\n            r if r.0 > 99 => err(no,", "code names a ghost register"),
     ("src/interp.rs", "                        m.mem[k] = new;", "                        let _ = k;", "a run leaves ghosts as they are"),
     ("src/cabi.rs", " if self.b.ins.iter().any(|i| i.name == *region && i.reg.0 >= LOGS) => return None,", " if false && self.b.ins.iter().any(|i| i.name == *region && i.reg.0 >= LOGS) => return None,", "C is asked for a ghost"),

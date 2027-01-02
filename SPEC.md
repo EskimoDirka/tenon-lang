@@ -975,7 +975,7 @@ block ghost_mark
 - **Calls** go by register, as for other arguments: what a callee takes in `ghost0` is what this block has in `ghost0`. Nothing moves a ghost to another register. A block that calls one with a ghost has one there too, else `E-CALL`.
 - Instructions cannot name `ghost0`, so the code is the same without the `ghost` lines. Like all memory contents, a ghost never supports L0: check an index in code.
 - A ghost may come out in more than one way without `loose`. Everything else must still be fixed, whatever the ghosts are (`C-WEAK`).
-- **From C** a ghost is no argument. The `need` lines about it hold if C passes only data that these blocks set up and that nothing else changed. The report lists `c-passes-only-data-that-the-blocks-set-up` under `assumed`, and `TENON_CHECK` cannot look. If C breaks it, memory safety still holds, but not the rest of the contract, nor that a loop ends.
+- **From C** a ghost is no argument. The `need` lines about it are assumed for every call from C. Tenon does not check that they follow from the blocks called before, even if each of those is proven: one may give `g[0] == 1` where the next needs `g[0] == 2`. To have that proven, write one block that makes the calls. The report lists `c-keeps-what-the-blocks-need-of-ghosts` under `assumed`, and `TENON_CHECK` cannot look. If a line does not hold, memory safety still holds, but not the rest of the contract, nor that a loop ends.
 
 With `rank` as a ghost, `list_insert_after` of section 18 needs no loop, and its contract stays the same:
 

@@ -93,8 +93,9 @@ pub fn assembly(blocks: &[Block], parts: &[Placed]) -> String {
 }
 
 /// What a C caller has to do in place of the `need` lines that it cannot check.
-const GHOSTLY: &str = "\nghost0 to ghost7 exist only in the proof and are no arguments. What the lines about\n\
-    them ask for holds if C hands over only data that these blocks set up and that nothing else changed.\n";
+const GHOSTLY: &str = "\nghost0 to ghost7 exist only in the proof and are no arguments. The `need` lines about\n\
+    them are assumed for every call from C. Nothing checks that they follow from the calls before:\n\
+    to have that proven, make the calls from one block.\n";
 pub fn header(blocks: &[Block]) -> String {
     let mut out = String::from(
         "/* Written by `tenon build`. The caller must keep every `need` line and pass regions\n   \
