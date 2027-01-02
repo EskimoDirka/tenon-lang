@@ -1,0 +1,133 @@
+block crc32_with
+  in rdi = d: &[u8; n]
+  in rsi = n: u64
+  in rdx = t: &[u32; 256]
+  out rax = r: u64
+  clobber rcx, r8, r9, r10, flags
+  stack 0
+  def one(c) = (c >> 1) ^ (c & 1) * 0xedb88320
+  def eight(c) = one(one(one(one(one(one(one(one(c))))))))
+  need forall i in 0..16: t[i] == (i & 1) * 0x1db71064 ^ ((i >> 1) & 1) * 0x3b6e20c8 ^ ((i >> 2) & 1) * 0x76dc4190 ^ ((i >> 3) & 1) * 0xedb88320
+  need forall i in 16..32: t[i] == (i & 1) * 0x77073096 ^ ((i >> 1) & 1) * 0xee0e612c ^ ((i >> 2) & 1) * 0x76dc419 ^ ((i >> 3) & 1) * 0xedb8832
+  need forall i in 32..48: t[i] == (i & 1) * 0x4ac21251 ^ ((i >> 1) & 1) * 0x958424a2 ^ ((i >> 2) & 1) * 0xf0794f05 ^ ((i >> 3) & 1) * 0x3b83984b
+  need forall i in 48..64: t[i] == (i & 1) * 0x191b3141 ^ ((i >> 1) & 1) * 0x32366282 ^ ((i >> 2) & 1) * 0x646cc504 ^ ((i >> 3) & 1) * 0xc8d98a08
+  need forall i in 64..80: t[i] == (i & 1) * 0x1c26a370 ^ ((i >> 1) & 1) * 0x384d46e0 ^ ((i >> 2) & 1) * 0x709a8dc0 ^ ((i >> 3) & 1) * 0xe1351b80
+  need forall i in 80..96: t[i] == (i & 1) * 0x1c26a37 ^ ((i >> 1) & 1) * 0x384d46e ^ ((i >> 2) & 1) * 0x709a8dc ^ ((i >> 3) & 1) * 0xe1351b8
+  need forall i in 96..112: t[i] == (i & 1) * 0x5019579f ^ ((i >> 1) & 1) * 0xa032af3e ^ ((i >> 2) & 1) * 0x9b14583d ^ ((i >> 3) & 1) * 0xed59b63b
+  need forall i in 112..128: t[i] == (i & 1) * 0xb8bc6765 ^ ((i >> 1) & 1) * 0xaa09c88b ^ ((i >> 2) & 1) * 0x8f629757 ^ ((i >> 3) & 1) * 0xc5b428ef
+  need forall i in 128..144: t[i] == (i & 1) * 0x60e09782 ^ ((i >> 1) & 1) * 0xc1c12f04 ^ ((i >> 2) & 1) * 0x58f35849 ^ ((i >> 3) & 1) * 0xb1e6b092
+  need forall i in 144..160: t[i] == (i & 1) * 0x3d6029b0 ^ ((i >> 1) & 1) * 0x7ac05360 ^ ((i >> 2) & 1) * 0xf580a6c0 ^ ((i >> 3) & 1) * 0x30704bc1
+  need forall i in 160..176: t[i] == (i & 1) * 0x3d6029b ^ ((i >> 1) & 1) * 0x7ac0536 ^ ((i >> 2) & 1) * 0xf580a6c ^ ((i >> 3) & 1) * 0x1eb014d8
+  need forall i in 176..192: t[i] == (i & 1) * 0xcb5cd3a5 ^ ((i >> 1) & 1) * 0x4dc8a10b ^ ((i >> 2) & 1) * 0x9b914216 ^ ((i >> 3) & 1) * 0xec53826d
+  need forall i in 192..208: t[i] == (i & 1) * 0x67de9cce ^ ((i >> 1) & 1) * 0xcfbd399c ^ ((i >> 2) & 1) * 0x440b7579 ^ ((i >> 3) & 1) * 0x8816eaf2
+  need forall i in 208..224: t[i] == (i & 1) * 0xa6770bb4 ^ ((i >> 1) & 1) * 0x979f1129 ^ ((i >> 2) & 1) * 0xf44f2413 ^ ((i >> 3) & 1) * 0x33ef4e67
+  need forall i in 224..240: t[i] == (i & 1) * 0x7cbb312b ^ ((i >> 1) & 1) * 0xf9766256 ^ ((i >> 2) & 1) * 0x299dc2ed ^ ((i >> 3) & 1) * 0x533b85da
+  need forall i in 240..256: t[i] == (i & 1) * 0xccaa009e ^ ((i >> 1) & 1) * 0x4225077d ^ ((i >> 2) & 1) * 0x844a0efa ^ ((i >> 3) & 1) * 0xd3e51bb5
+  seq crc[0] = 0xffffffff, crc[k + 1] = eight(crc[k] ^ d[k]), k < n
+  give r == crc[n] ^ 0xffffffff
+{
+  mov eax, -1
+  xor ecx, ecx
+  mov r10, rsi
+  and r10, -8
+  je @rest
+loop @many
+  inv rcx < r10
+  inv r10 <= n
+  inv r10 & 7 == 0
+  inv rcx & 7 == 0
+  inv rax == crc[rcx]
+  inv rax <= 0xffffffff
+  dec r10 - rcx
+  mov r8, qword [rdi + rcx]
+  xor r8, rax
+  mov r9d, r8d
+  and r9d, 15
+  mov eax, dword [rdx + r9*4 + 960]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 896]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 832]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 768]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 704]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 640]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 576]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 512]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 448]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 384]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 320]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 256]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 192]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 128]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 64]
+  shr r8, 4
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4]
+  add rcx, 8
+  cmp rcx, r10
+  jb @many
+@rest:
+  cmp rcx, rsi
+  jae @done
+loop @byte
+  inv rcx < n
+  inv rax == crc[rcx]
+  inv rax <= 0xffffffff
+  dec n - rcx
+  movzx r8d, byte [rdi + rcx]
+  xor r8, rax
+  shr eax, 8
+  mov r9d, r8d
+  and r9d, 15
+  xor eax, dword [rdx + r9*4 + 64]
+  shr r8, 4
+  and r8d, 15
+  xor eax, dword [rdx + r8*4]
+  add rcx, 1
+  cmp rcx, rsi
+  jb @byte
+@done:
+  not eax
+  ret
+}
