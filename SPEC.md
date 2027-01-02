@@ -892,18 +892,18 @@ There are no pointers in memory. A link is a number: nodes are 0 to `n - 1`, `ne
 - `rank[i]` is 0 for a node outside the list. Inside it, ranks differ and fall from each node to the next. So there is no circle, and `dec rank[rcx]` shows that a walk ends.
 - No rank lies between those of two neighbours. So a walk meets every node: at each step all nodes with a higher rank have been seen.
 
-`list_has` from `programs/list.tn`, which also adds, inserts and removes. Its seven `need` lines are the list. The blocks that change it have the same seven as `give` lines, so calls can follow each other.
+`list_has` from `programs/list.tn`, which also adds, inserts and removes. Its seven `need` lines are the list. `rank` is a ghost (section 19): only the proof needs it, so it costs nothing. The blocks that change the list have the same seven as `give` lines, so calls can follow each other.
 
 ```tenon
 block list_has
   in rdi = next: &[u64; n]
-  in rsi = rank: &[u64; n]
-  in rdx = n: u64
-  in rcx = head: u64
-  in r8 = key: &[u64; n]
-  in r9 = want: u64
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = key: &[u64; n]
+  in r8 = want: u64
+  in ghost0 = rank: &[u64; n]
   out rax = r: u64
-  clobber rcx, flags
+  clobber rdx, flags
   stack 0
   need head == MAX || head < n
   need head != MAX => rank[head] != 0
@@ -917,18 +917,18 @@ block list_has
   give r == 0 => forall i in 0..n: rank[i] != 0 => key[i] != want
 {
   xor eax, eax
-  cmp rcx, rdx
+  cmp rdx, rsi
   jae @done
 loop @next
   inv rax == 0
-  inv rcx < n
-  inv rank[rcx] != 0
-  inv forall i in 0..n: rank[i] > rank[rcx] => key[i] != want
-  dec rank[rcx]
-  cmp qword [r8 + rcx*8], r9
+  inv rdx < n
+  inv rank[rdx] != 0
+  inv forall i in 0..n: rank[i] > rank[rdx] => key[i] != want
+  dec rank[rdx]
+  cmp qword [rcx + rdx*8], r8
   je @found
-  mov rcx, qword [rdi + rcx*8]
-  cmp rcx, rdx
+  mov rdx, qword [rdi + rdx*8]
+  cmp rdx, rsi
   jb @next
   ret
 @found:
@@ -939,10 +939,10 @@ loop @next
 ```
 
 - **Keep the fields in arrays of their own,** `next`, `rank`, `key`. With all fields of a node in one array, at `4 * i + 1` and so on, adding and searching were proven, but removing was not.
-- **Ask for the size of each link in code,** `cmp rcx, rdx` and `jb`, before it is used. That it is below `n` stands in memory, and L0 does not rely on that (section 8), else `E-INV` or `E-BOUNDS`. An `inv` line about a link that mentions memory, `rank[rcx] != 0`, stays apart from `rcx < n`.
+- **Ask for the size of each link in code,** `cmp rdx, rsi` and `jb`, before it is used. That it is below `n` stands in memory, and L0 does not rely on that (section 8), else `E-INV` or `E-BOUNDS`. An `inv` line about a link that mentions memory, `rank[rdx] != 0`, stays apart from `rdx < n`.
 - **After a change, name the changed node first.** `list_remove_after` has the line `give forall j in 0..n: rank[j] != 0 && rank[j] < rank[a] => ..` before the same line for all `i`. Without it the proof depended on the solver's seed.
-- **Ranks cost time.** A node in the middle needs a rank between two others, so `list_insert_after` adds 1 to all ranks above it, `n` steps. Adding at the front and removing take a few instructions. As a ghost (section 19) they cost nothing.
-- **A search tree** goes the same way, with two links. Each node has the limits for the keys below it: those of the left child are `low[i]` and `key[i]`. They get closer on the way down, so `dec high[rcx] - low[rcx]`. See `samples/tree_has.tn`.
+- **Keep the ranks in a ghost.** A node in the middle needs a rank between two others, so `list_insert_after` adds 1 to all ranks above it. As a ghost that is one line. In memory it is a loop of `n` steps, so put them there only if the code itself reads them.
+- **A search tree** goes the same way, with two links. Each node has the limits for the keys below it: those of the left child are `low[i]` and `key[i]`. They get closer on the way down, so `dec high[rcx] - low[rcx]`. See `samples/tree_has.tn`, which has them in memory.
 - There is no recursion. A walk over a whole tree keeps its stack in a region.
 
 ## 19. Ghost regions
@@ -977,7 +977,7 @@ block ghost_mark
 - A ghost may come out in more than one way without `loose`. Everything else must still be fixed, whatever the ghosts are (`C-WEAK`).
 - **From C** a ghost is no argument. The `need` lines about it are assumed for every call from C. Tenon does not check that they follow from the blocks called before, even if each of those is proven: one may give `g[0] == 1` where the next needs `g[0] == 2`. To have that proven, write one block that makes the calls. The report lists `c-keeps-what-the-blocks-need-of-ghosts` under `assumed`, and `TENON_CHECK` cannot look. If a line does not hold, memory safety still holds, but not the rest of the contract, nor that a loop ends.
 
-With `rank` as a ghost, `list_insert_after` of section 18 needs no loop, and its contract stays the same:
+`list_insert_after` of section 18 needs no loop:
 
 ```text
   mov rax, qword [rdi + rcx*8]

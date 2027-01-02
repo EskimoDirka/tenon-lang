@@ -96,7 +96,6 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 | `heap_alloc` looks for room from the start of the heap each time. With 1000 blocks in use, taking one and giving one back takes about 0.45 µs, `malloc` 15 ns. Next to the same method in plain Rust it takes 0.65 to 1.6 times as long (D96, one Intel CPU) | Lists of free blocks by size, when a program needs many blocks |
 | `exists` cannot say "there is a block of `n` free units", since that needs a `forall` inside. So `heap_alloc` says what it finds with a sequence, and a caller who must know the exact place has to name each byte of `map` that it relies on (D96, D97) | When a second program needs it |
 | No overlapping copies (D4) | Not planned for v0.1 |
-| `programs/list.tn` still has its ranks in memory (D168), so inserting in the middle takes 38 to 55 µs with 100,000 nodes, in Rust 3 to 4 ns | Ghost regions (D169) remove this, as `tests/programs/ghost_list.tn` shows. The program follows in a change of its own |
 | A rank may not reach 2^64 - 1, so `list_push` and `list_insert_after` need that as a condition, and a caller who adds in a loop has to show it (D168, D169) | True for 2^64 additions, but not proven from the contract alone. Needs a number of nodes that the proof counts |
 | A block cannot hand a ghost on in another register, so one that has two lists can use blocks for one list only on the one in `ghost0` (D169) | A `ghost` line that swaps two. When a program needs it |
 | The mutation test leaves out a changed copy of the code if a `ghost` line in it has no meaning, for instance because the changed code leads its index out of range. Such a copy counts as neither caught nor missed (D169) | Seen by reading the code, not tested. At L2 the check that every result is fixed still finds weak contracts |
@@ -142,6 +141,7 @@ Everything we know Tenon does not do, cannot promise, or has not tested, from mi
 
 | Gap | Closed by |
 |---|---|
+| The ranks of `programs/list.tn` were in memory (D168), so inserting in the middle took 38 to 55 µs with 100,000 nodes, in Rust 3 to 4 ns | D171, a ghost region (D169): 0.98 to 1.00 of Rust's time, `evidence/lists/README.md`. Tests: `tests/list.rs`, `c_uses_a_list_without_ranks` |
 | A condition that is said of several things had to be written out each time | D130, `def name(x) = ...`. Test: `a_use_means_its_text` |
 | A contract line with 25 or more `+`, `-`, `*` in one sum took minutes or never ended, and so did a chain of `def`s that each use the one before twice | D130. Tests: `long_sums_are_read_at_once`, `a_line_has_a_largest_size` |
 | The rule for how long the body of an HTTP request is was up to the caller, and so was finding every header that matters for it | D134, then `http_headers` (D139), which also checks the value of `Host`. Tests: `mistakes_in_the_headers_are_refused`, `heads` in `tests/http.c` |

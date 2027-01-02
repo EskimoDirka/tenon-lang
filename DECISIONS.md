@@ -1764,3 +1764,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result, ghosts in use:** passed. 12 of 12 right before and after, with 35 submissions before and 20 after. Tokens: 11 % fewer for the larger model, 6 % fewer for the smaller. The gain is all in `list_put`, where ranks in memory have to be moved by a loop: 25 % and 23 % fewer. In `list_take` the ghost costs 6 and 7 % more, in `list_cut` 7 % fewer and 9 % more: agents read section 19 first. Every program with a ghost has the `ghost` lines that it needs and no more than four.
 - **Result, everyday code:** the prompts of all older tasks, the short reference and the help pages are the same. Both versions give the same report for each of the 94 files without a ghost, to the letter.
 - 1,411,111 tokens in all. One run of the smaller model on the old version made one call of another tool after its program was accepted; it counts.
+
+## D171. The ranks of `programs/list.tn` become a ghost
+
+- **Question:** how does the library use D169?
+- **Options:** (a) the four blocks take `rank` in `ghost0`, and C no longer passes it; (b) new blocks beside the old ones; (c) keep the ranks in memory, where C could read them.
+- **Choice:** (a). The file is a day old, and nobody else has used it. Ranks that C may read would have to be right in memory, which is what made inserting slow. The `need` and `give` lines say the same as before; only the registers differ. `rank_shift`, the loop that made room for a rank, is gone.
+- **Price:** C has no rank to get wrong, but the `need` lines about ranks are assumed for each call from C (D169). One of them could be checked at run time before, and now cannot: that the node to be added is not in the list yet (`rank[x] == 0`). `TENON_CHECK` no longer sees a node that is added twice (found in the review).
+- **Measured** (`evidence/lists/README.md`): insert and remove in the middle take 3.0 ns at 1000 nodes, before 341, in safe Rust 3.0.
+- **Left:** `samples/tree_has.tn` has its limits in memory. It only searches, so they cost room and no time.

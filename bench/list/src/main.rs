@@ -7,14 +7,14 @@ use std::time::Instant;
 
 global_asm!(include_str!(env!("TENON_S")), options(att_syntax));
 extern "sysv64" {
-    fn list_has(next: *const u64, rank: *const u64, n: u64, head: u64, key: *const u64, want: u64) -> u64;
-    fn list_push(next: *mut u64, rank: *mut u64, n: u64, head: u64, x: u64);
-    fn list_remove_after(next: *mut u64, rank: *mut u64, n: u64, head: u64, a: u64) -> u64;
-    fn list_insert_after(next: *mut u64, rank: *mut u64, n: u64, head: u64, a: u64, x: u64);
+    fn list_has(next: *const u64, n: u64, head: u64, key: *const u64, want: u64) -> u64;
+    fn list_push(next: *mut u64, n: u64, head: u64, x: u64);
+    fn list_remove_after(next: *mut u64, n: u64, head: u64, a: u64) -> u64;
+    fn list_insert_after(next: *mut u64, n: u64, head: u64, a: u64, x: u64);
 }
 const NONE: u64 = u64::MAX;
 
-/// Safe Rust with the same arrays, without ranks.
+/// Safe Rust with the same arrays.
 #[inline(never)]
 fn has(next: &[u64], head: u64, key: &[u64], want: u64) -> bool {
     let mut at = head;
@@ -67,20 +67,19 @@ impl Random {
     }
 }
 /// A list of `len` nodes at places in order or at random, the keys from 0 on.
-fn list(len: usize, shuffled: bool, r: &mut Random) -> (Vec<u64>, Vec<u64>, Vec<u64>, u64) {
+fn list(len: usize, shuffled: bool, r: &mut Random) -> (Vec<u64>, Vec<u64>, u64) {
     let mut place: Vec<u64> = (0..len as u64).collect();
     if shuffled {
         for i in (1..len).rev() {
             place.swap(i, r.next(i as u64 + 1) as usize);
         }
     }
-    let (mut next, mut rank, mut key) = (vec![NONE; len + 1], vec![0; len + 1], vec![0; len + 1]);
+    let (mut next, mut key) = (vec![NONE; len + 1], vec![0; len + 1]);
     for (i, p) in place.iter().enumerate() {
         next[*p as usize] = place.get(i + 1).copied().unwrap_or(NONE);
-        rank[*p as usize] = (len - i) as u64;
         key[*p as usize] = i as u64;
     }
-    (next, rank, key, place[0])
+    (next, key, place[0])
 }
 
 fn time(mut f: impl FnMut(), count: usize) -> f64 {
@@ -97,30 +96,30 @@ fn main() {
     if args[1] == "same" {
         let rounds: u64 = args[2].parse().unwrap();
         let n = 40;
-        let (mut next, mut rank, mut head) = (vec![NONE; n], vec![0u64; n], NONE);
+        let (mut next, mut head) = (vec![NONE; n], NONE);
         let (mut mine, key): (Vec<u64>, Vec<u64>) = (vec![], (0..n as u64).map(|i| i * 7 % 40).collect());
         for _ in 0..rounds {
             let (p, l) = ((&mut next).as_mut_ptr(), n as u64);
             let free = (0..n as u64).find(|i| !mine.contains(i));
             match (r.next(4), free, mine.len()) {
                 (0, Some(x), _) => {
-                    unsafe { list_push(p, rank.as_mut_ptr(), l, head, x) };
+                    unsafe { list_push(p, l, head, x) };
                     head = x;
                     mine.insert(0, x);
                 }
                 (1, Some(x), 1..) => {
                     let a = r.next(mine.len() as u64) as usize;
-                    unsafe { list_insert_after(p, rank.as_mut_ptr(), l, head, mine[a], x) };
+                    unsafe { list_insert_after(p, l, head, mine[a], x) };
                     mine.insert(a + 1, x);
                 }
                 (2, _, 1..) => {
                     let a = r.next(mine.len() as u64) as usize;
-                    let b = unsafe { list_remove_after(p, rank.as_mut_ptr(), l, head, mine[a]) };
+                    let b = unsafe { list_remove_after(p, l, head, mine[a]) };
                     assert_eq!(b, if a + 1 < mine.len() { mine.remove(a + 1) } else { NONE });
                 }
                 _ => {
                     let want = r.next(40);
-                    let found = unsafe { list_has(next.as_ptr(), rank.as_ptr(), l, head, key.as_ptr(), want) };
+                    let found = unsafe { list_has(next.as_ptr(), l, head, key.as_ptr(), want) };
                     assert_eq!(found == 1, mine.iter().any(|i| key[*i as usize] == want));
                 }
             }
@@ -136,7 +135,7 @@ fn main() {
     }
     println!("{:<34} {:>9} {:>9} {:>9} {:>7}", "what", "Tenon ns", "Rust ns", "boxed ns", "ratio");
     for (len, shuffled) in [(10, false), (1000, false), (1000, true), (100_000, false), (100_000, true)] {
-        let (next, rank, key, head) = list(len, shuffled, &mut r);
+        let (next, key, head) = list(len, shuffled, &mut r);
         // Boxes made in the order of their places, as a program that ran for a while would have them.
         let mut boxes: Vec<Option<Box<Node>>> = (0..len).map(|p| Some(Box::new(Node { key: key[p], next: None }))).collect();
         let mut order = vec![head];
@@ -153,7 +152,7 @@ fn main() {
         let count = 2_000_000 / len / if shuffled { 2 } else { 1 } + 1;
         let mut best = [f64::MAX; 3];
         for _ in 0..15 {
-            best[0] = best[0].min(time(|| { black_box(unsafe { list_has(next.as_ptr(), rank.as_ptr(), n, black_box(head), key.as_ptr(), want) }); }, count));
+            best[0] = best[0].min(time(|| { black_box(unsafe { list_has(next.as_ptr(), n, black_box(head), key.as_ptr(), want) }); }, count));
             best[1] = best[1].min(time(|| { black_box(has(&next, black_box(head), &key, want)); }, count));
             best[2] = best[2].min(time(|| { black_box(has_boxed(black_box(&boxed), want)); }, count));
         }
@@ -164,21 +163,19 @@ fn main() {
         }
     }
     for len in [10, 1000, 100_000] {
-        let (mut next, mut rank, _, head) = list(len, false, &mut r);
+        let (mut next, _, head) = list(len, false, &mut r);
         let (n, x) = (next.len() as u64, len as u64);
         let mut best = [f64::MAX; 4];
         for _ in 0..15 {
             best[0] = best[0].min(time(|| unsafe {
                 // At the front, and away again.
-                list_push(next.as_mut_ptr(), rank.as_mut_ptr(), n, black_box(head), x);
-                rank[x as usize] = 0;
+                list_push(next.as_mut_ptr(), n, black_box(head), x);
             }, 100_000));
             best[1] = best[1].min(time(|| push(&mut next, black_box(head), x), 100_000));
-            let count = 3_000_000 / (len + 100);
             best[2] = best[2].min(time(|| unsafe {
-                list_insert_after(next.as_mut_ptr(), rank.as_mut_ptr(), n, head, black_box(len as u64 / 2), x);
-                list_remove_after(next.as_mut_ptr(), rank.as_mut_ptr(), n, head, black_box(len as u64 / 2));
-            }, count));
+                list_insert_after(next.as_mut_ptr(), n, head, black_box(len as u64 / 2), x);
+                list_remove_after(next.as_mut_ptr(), n, head, black_box(len as u64 / 2));
+            }, 100_000));
             best[3] = best[3].min(time(|| {
                 insert_after(&mut next, black_box(len as u64 / 2), x);
                 black_box(remove_after(&mut next, black_box(len as u64 / 2)));

@@ -8,7 +8,7 @@ use tenon::syntax::{parse, print, Kind};
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 fn read(file: &str) -> String {
-    std::fs::read_to_string(Path::new(ROOT).join("tests/programs").join(file)).unwrap()
+    std::fs::read_to_string(Path::new(ROOT).join(if file == "list.tn" { "programs" } else { "tests/programs" }).join(file)).unwrap()
 }
 fn check(src: &str, block: &str) -> (Level, Checked) {
     let scope = Scope { only: Some(&[block]), ..Default::default() };
@@ -30,7 +30,7 @@ fn refused(cases: &[(String, &str)]) {
 
 #[test]
 fn ghosts_are_proven() {
-    let all: Vec<(String, String)> = ["ghosts.tn", "ghost_list.tn"].iter().flat_map(|f| parse(&read(f)).unwrap().into_iter().map(|b| (read(f), b.name))).collect();
+    let all: Vec<(String, String)> = ["ghosts.tn", "list.tn"].iter().flat_map(|f| parse(&read(f)).unwrap().into_iter().map(|b| (read(f), b.name))).collect();
     let bad = in_parallel(all.len(), |i| {
         let (l, c) = check(&all[i].0, &all[i].1);
         (l != Level::Proven).then(|| c.json.to_string())
@@ -40,16 +40,9 @@ fn ghosts_are_proven() {
 
 #[test]
 fn mistakes_in_ghosts_are_refused() {
+    // Those in `programs/list.tn` are in `tests/list.rs`.
     // File, block, from, to. None of them changes the code, or the ghosts are right and the code is not.
     let cases = [
-        ("ghost_list.tn", "list_push", "then 1 else rank[rdx] + 1", "then 1 else rank[rdx]"),
-        ("ghost_list.tn", "list_push", "  ghost rank[rcx] = if rdx == MAX then 1 else rank[rdx] + 1\n", ""),
-        ("ghost_list.tn", "list_push", "  mov qword [rdi + rcx*8], rdx\n", "  mov qword [rdi + rcx*8], rcx\n"),
-        ("ghost_list.tn", "list_remove_after", "  ghost rank[rax] = 0\n", ""),
-        ("ghost_list.tn", "list_remove_after", "  ghost rank[rax] = 0\n", "  ghost rank[rcx] = 0\n"),
-        ("ghost_list.tn", "list_insert_after", "rank[i] >= rank[r8]", "rank[i] > rank[r8]"),
-        ("ghost_list.tn", "list_insert_after", "  ghost rank[r8] = rank[rcx]\n", ""),
-        ("ghost_list.tn", "list_insert_after", "  mov qword [rdi + rcx*8], r8\n", ""),
         ("ghosts.tn", "ghost_empty", "rank[i] = 0", "rank[i] = i"),
         // `old` is the entry, and the value is read before any element changes.
         ("ghosts.tn", "ghost_shift", "rank[i - 1]\n  ret", "rank[i]\n  ret"),
@@ -216,7 +209,7 @@ fn calls_pass_ghosts_on() {
 /// The same bytes with and without the `ghost` lines, and C sees no ghost.
 #[test]
 fn no_instruction_comes_from_a_ghost() {
-    for f in ["ghosts.tn", "ghost_list.tn"] {
+    for f in ["ghosts.tn", "list.tn"] {
         let with = parse(&read(f)).unwrap();
         let mut without = with.clone();
         without.iter_mut().for_each(|b| b.body.retain(|i| !matches!(i.kind, Kind::Ghost(_))));
@@ -239,10 +232,10 @@ fn c_uses_a_list_without_ranks() {
         assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         o.stdout
     };
-    let built = run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build"]).arg(Path::new(ROOT).join("tests/programs/ghost_list.tn")).arg(d.join("list")));
+    let built = run(Command::new(env!("CARGO_BIN_EXE_tenon")).args(["build"]).arg(Path::new(ROOT).join("programs/list.tn")).arg(d.join("list")));
     assert!(String::from_utf8_lossy(&built).contains("\"c-keeps-what-the-blocks-need-of-ghosts\""));
     for extra in [&[][..], &["-DTENON_CHECK"]] {
-        run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-DGHOST", "-I"]).arg(&d).arg("-o").arg(d.join("main")).arg(Path::new(ROOT).join("tests/list.c")).arg(d.join("list.s")).args(extra));
+        run(Command::new("cc").args(["-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&d).arg("-o").arg(d.join("main")).arg(Path::new(ROOT).join("tests/list.c")).arg(d.join("list.s")).args(extra));
         assert_eq!(run(&mut Command::new(d.join("main"))), b"all right\n");
     }
     std::fs::remove_dir_all(&d).unwrap();
