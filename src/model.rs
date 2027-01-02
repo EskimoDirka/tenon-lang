@@ -9,12 +9,19 @@ use crate::term::*;
 pub const REGS: [&str; 16] = [
     "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
-/// Registers are numbered: 0 to 15 as in `REGS`, then `xmm0` to `xmm15`, then the device logs.
-pub const ALL_REGS: usize = 48;
+/// Registers are numbered: 0 to 15 as in `REGS`, then `xmm0` to `xmm15`, then the device logs,
+/// then `ghost0` to `ghost7`.
+pub const ALL_REGS: usize = 56;
 /// The first device log. These are no registers of the CPU and no instruction can name one. Each stands for the bytes
 /// that went through one port in one direction, and holds a pointer to the place of the next one.
 /// The ports are those of the first serial port of a PC, and no others: two logs for each, read and then write.
 pub const LOGS: u8 = 32;
+/// The first of the ghost registers `ghost0` to `ghost7`. They are no registers of the CPU either, and no instruction can name one.
+/// Each holds the start of a region that only contract lines and `ghost` lines can see.
+pub const GHOSTS: u8 = 48;
+pub fn is_log(r: u8) -> bool {
+    (LOGS..GHOSTS).contains(&r)
+}
 pub const PORTS: std::ops::Range<u16> = 0x3f8..0x400;
 /// The log of this port and direction, if a block may use the port at all.
 pub fn log_of(port: u64, write: bool) -> Option<u8> {
@@ -28,7 +35,7 @@ pub fn port_of(log: u8) -> (u16, bool) {
 /// Only 0 may go through this log. Port 0x3f9 switches the interrupts of the serial port on, and those are not allowed.
 /// While the speed is set it takes the upper half of the divisor, which is 0 from 450 baud on.
 pub fn only_zero(log: u8) -> bool {
-    log >= LOGS && port_of(log) == (0x3f9, true)
+    is_log(log) && port_of(log) == (0x3f9, true)
 }
 pub const NO_INTERRUPTS: &str = "only 0 may be written to port 0x3f9, since anything else can switch on interrupts, which are not allowed";
 pub const XMM0: u8 = 16;

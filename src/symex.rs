@@ -134,6 +134,8 @@ pub fn entry(b: &Block) -> Entry {
     // Regions lie in mapped memory, so a length times its element size stays far below 2^64.
     let mut facts: Vec<Fact> = rs
         .iter()
+        // A ghost lies nowhere, so its length says nothing.
+        .filter(|r| !r.ghost)
         .map(|r| Fact::new(Formula::plain(ule(len_term(&r.len, &names), b64(model::MAX_REGION / r.elem as u64)))))
         .collect();
     facts.extend(pointers.into_iter().map(|(k, v)| Fact::new(Formula::plain(pointer_fits(v, len_term(&rs[k].len, &names))))));
@@ -244,7 +246,7 @@ impl Exec<'_> {
         match st.regs[r.0 as usize] {
             Val::Int(v) => low(v, r.1),
             // How many bytes went through the port since entry.
-            Val::Ptr(_, at) if r.0 >= LOGS => at,
+            Val::Ptr(_, at) if model::is_log(r.0) => at,
             _ => panic!("flow analysis let something else be read as a number"),
         }
     }
@@ -430,11 +432,39 @@ impl Exec<'_> {
                     st.regs[log as usize] = Val::Ptr(r, add(at, b64(1)));
                 }
                 Kind::Vector(v) => self.vector(&mut st, v, line),
+                Kind::Ghost(g) => self.ghost(&mut st, g, line),
             }
             i += 1;
         }
     }
 
+    /// Nothing but the contents of a ghost region changes. What is asked for here is no part of L0, and what
+    /// follows from it speaks of memory, so L0 cannot use it.
+    fn ghost(&mut self, st: &mut State, g: &Ghost, line: usize) {
+        let k = self.e.regions.iter().position(|r| r.name == g.region).expect("`resolve` finds the region");
+        if let Some((v, ..)) = &g.all {
+            let new = arr_var();
+            self.labels.insert(new, format!("{}@{line}", g.region));
+            let reg = |r| zx(64, self.int(st, r));
+            let (is, def) = self.cx(st, &self.e.names, &reg).every(v, k, new, &g.val.e);
+            self.obs.extend(def.into_iter().map(|d| undefined(&g.val, d, &st.facts)));
+            let is = Fact::new(is);
+            st.facts.push(Fact { mem: true, ..is });
+            st.mem[k] = new;
+            return;
+        }
+        // Reading the element asks for the place to be inside.
+        let place = Clause { e: Expr::Elem { old: false, region: g.region.clone(), ix: Box::new(g.ix.e.clone()) }, line };
+        for c in [&place, &g.val] {
+            let (_, def) = self.measure(st, &c.e);
+            self.obs.extend(def.into_iter().map(|d| undefined(c, d, &st.facts)));
+        }
+        let (i, v) = (self.measure(st, &g.ix.e).0, self.measure(st, &g.val.e).0);
+        st.mem[k] = store_n(st.mem[k], elem_off(i, 8), v);
+        if !st.cands.contains(&i) {
+            st.cands.push(i);
+        }
+    }
     fn ins(&mut self, st: &mut State, x: &Ins, line: usize) {
         let w = x.width();
         if let (Op::Test, Opnd::Reg((r, 64)), true) = (x.op, x.dst, x.dst == x.src) {
@@ -692,7 +722,9 @@ impl Exec<'_> {
         for (r, (p, off)) in rs.iter().zip(&at) {
             let n = len_term(&r.len, &names);
             let len = elem_off(n, r.elem);
-            let goal = conj(ule(n, b64(model::MAX_REGION / r.elem as u64)), model::range_fits(*off, len, self.e.bytes[*p]));
+            // For a ghost this is no room in memory: it has the length of a region that is, and that one is asked about here too.
+            let small = if r.ghost { bool(true) } else { ule(n, b64(model::MAX_REGION / r.elem as u64)) };
+            let goal = conj(small, model::range_fits(*off, len, self.e.bytes[*p]));
             let m = format!("the bytes that `{name}` takes as `{}` can leave `{}`", r.name, self.e.regions[*p].name);
             self.ob(st, true, bad(m), Formula::plain(goal), &show);
             st.facts.push(Fact::new(Formula::plain(goal)));
@@ -751,7 +783,7 @@ impl Exec<'_> {
         for o in &c.outs {
             let v = var(64);
             // The callee's part of a log began at our place in it.
-            let log = c.ins.iter().filter(|x| matches!(x.ty, Ty::Region { .. })).position(|x| x.reg.0 >= LOGS && x.reg == o.reg);
+            let log = c.ins.iter().filter(|x| matches!(x.ty, Ty::Region { .. })).position(|x| model::is_log(x.reg.0) && x.reg == o.reg);
             st.regs[o.reg.0 as usize] = match points_into(&rs, &o.ty) {
                 None if log.is_some() => {
                     let (p, from) = at[log.unwrap()];

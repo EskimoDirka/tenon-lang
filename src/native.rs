@@ -162,7 +162,7 @@ pub fn patient<X>(mut f: impl FnMut() -> std::io::Result<X>) -> std::io::Result<
 }
 
 pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
-    assert!(b.ins.iter().all(|x| x.reg.0 < crate::model::LOGS), "this block needs a device");
+    assert!(b.ins.iter().all(|x| !crate::model::is_log(x.reg.0)), "this block needs a device");
     let code = Map::code(&image(&link(b, callees)));
     let rs = regions(b);
     let mem: Vec<Guarded> = input.mem.iter().map(|m| Guarded::new(m, end)).collect();
@@ -170,6 +170,10 @@ pub fn run(b: &Block, callees: &Callees, input: &Input, end: bool) -> Outcome {
     let mut regs = Regs { r: [0; 16].map(|_: u64| rng.next()), flags: 0x202, x: [0; 16].map(|_: u64| (rng.next() as u128) << 64 | rng.next() as u128) };
     let (mut p, mut n) = (0, 0);
     for x in &b.ins {
+        if x.reg.0 >= crate::model::GHOSTS {
+            p += 1;
+            continue;
+        }
         let r = &mut regs.r[x.reg.0 as usize];
         match &x.ty {
             Ty::Int(w) => {

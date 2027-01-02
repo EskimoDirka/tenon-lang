@@ -941,6 +941,49 @@ loop @next
 - **Keep the fields in arrays of their own,** `next`, `rank`, `key`. With all fields of a node in one array, at `4 * i + 1` and so on, adding and searching were proven, but removing was not.
 - **Ask for the size of each link in code,** `cmp rcx, rdx` and `jb`, before it is used. That it is below `n` stands in memory, and L0 does not rely on that (section 8), else `E-INV` or `E-BOUNDS`. An `inv` line about a link that mentions memory, `rank[rcx] != 0`, stays apart from `rcx < n`.
 - **After a change, name the changed node first.** `list_remove_after` has the line `give forall j in 0..n: rank[j] != 0 && rank[j] < rank[a] => ..` before the same line for all `i`. Without it the proof depended on the solver's seed.
-- **Ranks cost time.** A node in the middle needs a rank between two others, so `list_insert_after` adds 1 to all ranks above it, `n` steps. Adding at the front and removing take a few instructions.
+- **Ranks cost time.** A node in the middle needs a rank between two others, so `list_insert_after` adds 1 to all ranks above it, `n` steps. Adding at the front and removing take a few instructions. As a ghost (section 19) they cost nothing.
 - **A search tree** goes the same way, with two links. Each node has the limits for the keys below it: those of the left child are `low[i]` and `key[i]`. They get closer on the way down, so `dec high[rcx] - low[rcx]`. See `samples/tree_has.tn`.
 - There is no recursion. A walk over a whole tree keeps its stack in a region.
+
+## 19. Ghost regions
+
+A region that only contract lines and `ghost` lines can see. It is no memory, and no instruction comes from it. Use it for what a proof has to know and the code does not, such as the ranks of section 18: they no longer have to be stored or moved.
+
+```tenon
+block ghost_mark
+  in rdi = d: &mut [u64; n]
+  in rsi = n: u64
+  in rdx = k: u64
+  in ghost0 = used: &mut [u64; n]
+  clobber none
+  stack 0
+  need k < n
+  need used[k] == 0
+  give used[k] == 1
+  give forall i in 0..n: i != k => used[i] == old used[i]
+  give forall i in 0..n: d[i] == (if i == k then 0 else old d[i])
+{
+  mov qword [rdi + rdx*8], 0
+  ghost used[rdx] = 1
+  ret
+}
+```
+
+- `in ghost0 = NAME: &mut [u64; N]`, or `&` if it does not change. There are eight, `ghost0` to `ghost7`. Elements are `u64`. N is a number or also the length of a region in memory. It is never an `out`.
+- `ghost NAME[BITS] = EXPR` changes one element. `ghost forall i in 0..N: NAME[i] = EXPR` changes all of them at once; to keep some, write `if .. then .. else NAME[i]`. The right side is a number and speaks of everything, registers too, as it is before this line; `old` is the entry, as in `inv`. It must make sense (section 6) and the element must exist, else `C-UNDEF`.
+- Contract lines read a ghost like any region. `inv`, `dec`, `need`, `give` and the rule of a `live` line may. A loop forgets the ghosts that it changes.
+- **Calls** go by register, as for other arguments: what a callee takes in `ghost0` is what this block has in `ghost0`. Nothing moves a ghost to another register. A block that calls one with a ghost has one there too, else `E-CALL`.
+- Instructions cannot name `ghost0`, so the code is the same without the `ghost` lines. Like all memory contents, a ghost never supports L0: check an index in code.
+- A ghost may come out in more than one way without `loose`. Everything else must still be fixed, whatever the ghosts are (`C-WEAK`).
+- **From C** a ghost is no argument. The `need` lines about it hold if C passes only data that these blocks set up and that nothing else changed. The report lists `c-passes-only-data-that-the-blocks-set-up` under `assumed`, and `TENON_CHECK` cannot look. If C breaks it, memory safety still holds, but not the rest of the contract, nor that a loop ends.
+
+With `rank` as a ghost, `list_insert_after` of section 18 needs no loop, and its contract stays the same:
+
+```text
+  mov rax, qword [rdi + rcx*8]
+  mov qword [rdi + r8*8], rax
+  mov qword [rdi + rcx*8], r8
+  ghost rank[r8] = rank[rcx]
+  ghost forall i in 0..n: rank[i] = if i != r8 && rank[i] >= rank[r8] then rank[i] + 1 else rank[i]
+  ret
+```

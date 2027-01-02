@@ -8,7 +8,7 @@ use tenon::contract::regions;
 use tenon::interp::{allowed, run, Input};
 use tenon::json::{self, J};
 use tenon::keys::{Identity, TRUST_FILE};
-use tenon::model::{log_of, port_of, ALL_REGS, LOGS, PORTS};
+use tenon::model::{log_of, port_of, GHOSTS, LOGS, PORTS};
 use tenon::solve::Solver;
 use tenon::syntax::*;
 use tenon::{cabi, encode};
@@ -411,7 +411,7 @@ fn a_run_on_the_model() {
 
 #[test]
 fn names_numbers_and_bytes() {
-    assert_eq!(LOGS as usize + 2 * PORTS.len(), ALL_REGS);
+    assert_eq!(LOGS as usize + 2 * PORTS.len(), GHOSTS as usize);
     for p in 0..=0xffffu64 {
         for write in [false, true] {
             let log = log_of(p, write);

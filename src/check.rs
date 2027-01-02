@@ -860,7 +860,7 @@ fn one_result(b: &Block, e: &Entry, loose: &[&Loose], [(na, ma), (nb, mb)]: [Sid
     for o in b.outs.iter().filter(|o| !all_loose(&o.name)) {
         goals.push((o.name.clone(), Formula::plain(eq(na[&o.name], nb[&o.name]))));
     }
-    for (k, r) in e.regions.iter().enumerate().filter(|(_, r)| r.mutable && !all_loose(&r.name)) {
+    for (k, r) in e.regions.iter().enumerate().filter(|(_, r)| r.mutable && !r.ghost && !all_loose(&r.name)) {
         // The elements of a short region one by one: what is fixed helps to show the next.
         let each: Vec<Option<u64>> = match r.len {
             Len::Num(n) if n <= SHORT_REGION => (0..n).map(Some).collect(),
@@ -1389,11 +1389,12 @@ pub fn check_part(src: &str, scope: &Scope, logged: Option<&Logged>, opts: &Opts
     // The C ABI promises it. Only `rep` looks at it.
     let up = blocks.iter().any(|b| b.body.iter().any(|i| matches!(i.kind, Kind::Rep { .. }))).then_some("direction-flag-clear");
     let null = blocks.iter().any(|b| b.ins.iter().chain(&b.outs).any(|x| matches!(x.ty, Ty::Ptr(_)))).then_some("no-region-holds-address-0");
+    let ghosts = blocks.iter().any(|b| regions(b).iter().any(|r| r.ghost)).then_some("c-passes-only-data-that-the-blocks-set-up");
     let port = if blocks.iter().any(|b| b.trusted()) { vec!["device-ports-may-be-used", "no-one-else-uses-the-device"] } else { vec![] };
     let cpus = [(Cpu::Avx2, "cpu-has-avx2"), (Cpu::Sha, "cpu-has-sha")].into_iter().filter(|(c, _)| blocks.iter().any(|b| b.cpu.is_some_and(|x| x.0 == *c))).map(|c| c.1);
     let served = sv.is_served().then_some("tenon-serve");
     kv.push(("solvers", J::Arr(sv.names().into_iter().map(s).collect())));
-    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(null).chain(cpus).chain(port).chain(served).chain([headers]).map(s).collect())));
+    kv.push(("assumed", J::Arr(TRUSTED_PARTS.into_iter().chain(timing).chain(up).chain(null).chain(ghosts).chain(cpus).chain(port).chain(served).chain([headers]).map(s).collect())));
     if let Some(i) = issuer {
         kv.push(("issuer", s(i)));
     }

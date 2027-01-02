@@ -271,7 +271,7 @@ pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
             Kind::Port { .. } => 1,
             Kind::Call(_) => 5,
             Kind::Ret => 1,
-            Kind::Label(_) | Kind::Loop { .. } => 0,
+            Kind::Label(_) | Kind::Loop { .. } | Kind::Ghost(_) => 0,
         };
         let mut at = vec![0i64];
         for i in 0..n {
@@ -284,7 +284,7 @@ pub fn assemble(b: &Block) -> Vec<Vec<u8>> {
                 Kind::Ins(x) => encode(x),
                 Kind::Vector(v) => vector(v),
                 Kind::Ret => vec![0xc3],
-                Kind::Label(_) | Kind::Loop { .. } => vec![],
+                Kind::Label(_) | Kind::Loop { .. } | Kind::Ghost(_) => vec![],
                 Kind::Rep { copy } => vec![0xf3, if *copy { 0xa4 } else { 0xaa }],
                 Kind::Port { write, .. } => vec![if *write { 0xee } else { 0xec }],
                 Kind::Push(r) => stack_op(0x50, *r),

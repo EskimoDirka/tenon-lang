@@ -92,6 +92,9 @@ pub fn assembly(blocks: &[Block], parts: &[Placed]) -> String {
     out + "\t.section\t.note.GNU-stack,\"\",@progbits\n"
 }
 
+/// What a C caller has to do in place of the `need` lines that it cannot check.
+const GHOSTLY: &str = "\nghost0 to ghost7 exist only in the proof and are no arguments. What the lines about\n\
+    them ask for holds if C hands over only data that these blocks set up and that nothing else changed.\n";
 pub fn header(blocks: &[Block]) -> String {
     let mut out = String::from(
         "/* Written by `tenon build`. The caller must keep every `need` line and pass regions\n   \
@@ -110,7 +113,8 @@ pub fn header(blocks: &[Block]) -> String {
     for b in blocks {
         if let Ok(p) = prototype(b) {
             let taken: String = crate::check::granted(b, blocks).iter().map(|g| format!("\nProven only if this holds, which Tenon cannot check: {g}\n")).collect();
-            out += &format!("\n/*\n{}{}*/\n{p}\n", print_header(b).replace("*/", "* /"), taken.replace("*/", "* /"));
+            let ghosts = if regions(b).iter().any(|r| r.ghost) { GHOSTLY } else { "" };
+            out += &format!("\n/*\n{}{}{ghosts}*/\n{p}\n", print_header(b).replace("*/", "* /"), taken.replace("*/", "* /"));
         }
     }
     out += "\n#ifdef TENON_CHECK\n";
@@ -149,6 +153,7 @@ impl Values<'_> {
             },
             Expr::Call { is, .. } => x(is)?,
             // On entry, `old` is now.
+            Expr::Elem { region, .. } if self.b.ins.iter().any(|i| i.name == *region && i.reg.0 >= LOGS) => return None,
             Expr::Elem { region, ix, .. } => format!("(uint64_t){}[{}]", c_name(region), x(ix)?),
             Expr::Bin(op, a, b) => {
                 let (a, b) = (x(a)?, x(b)?);
@@ -225,7 +230,7 @@ fn checked(b: &Block) -> String {
         need(test.into(), &format!("cpu {}", c.word()));
     }
     // The room for what goes through a port: no memory, but the proof counts on its length.
-    for r in &logs {
+    for r in logs.iter().filter(|r| !r.ghost) {
         need(format!("{} <= UINT64_C({})", len(&r.len), crate::model::MAX_REGION), &format!("{} has at most 2^56 elements", r.name));
     }
     for (k, r) in rs.iter().enumerate() {

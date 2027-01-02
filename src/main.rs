@@ -542,7 +542,7 @@ fn run(file: &str, block: &str, args: &[&str]) {
         die("these inputs do not satisfy every `need` line");
     }
     linked(&b, &f);
-    if b.ins.iter().any(|x| x.reg.0 >= tenon::model::LOGS) {
+    if b.ins.iter().any(|x| tenon::model::is_log(x.reg.0)) {
         die("this block talks to a device, which no program may do under an operating system; `--trace` steps through it on the model");
     }
     if let Some((c, _)) = b.cpu.filter(|c| !c.0.here()) {
@@ -560,14 +560,14 @@ fn run(file: &str, block: &str, args: &[&str]) {
                 (o.name.clone(), out(o).map_or(J::Null, J::Num))
             });
             kv.push(("out", J::Obj(outs.collect())));
-            let m = rs.iter().zip(&mem).filter(|x| x.0.mutable).map(|(r, m)| (r.name.clone(), s(hex(m))));
+            let m = rs.iter().zip(&mem).filter(|x| x.0.mutable && !x.0.ghost).map(|(r, m)| (r.name.clone(), s(hex(m))));
             kv.push(("mem", J::Obj(m.collect())));
             // Compare with the interpreter, which also evaluates the contract.
             let modelled = if interp::cheap(&input) { interp::run(&b, &f, &input) } else { None };
             let same = match modelled {
                 Some(Ok(d)) => {
                     let outs = d.outs.iter().zip(&b.outs);
-                    d.mem == mem
+                    rs.iter().zip(d.mem.iter().zip(&mem)).all(|(r, (a, b))| r.ghost || a == b)
                         && outs.into_iter().all(|(x, o)| Some(x.1) == out(o))
                 }
                 // Too large to interpret: say nothing rather than guess.

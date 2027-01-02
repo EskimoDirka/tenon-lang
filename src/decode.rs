@@ -359,7 +359,7 @@ pub fn confirm(blocks: &[&Block], parts: &[Placed]) -> Result<(), Diag> {
         let mut items = vec![];
         for it in &b.body {
             items.push(at as i64);
-            if !matches!(it.kind, Kind::Label(_) | Kind::Loop { .. }) {
+            if !matches!(it.kind, Kind::Label(_) | Kind::Loop { .. } | Kind::Ghost(_)) {
                 let bad = || Diag::new("E-INTERNAL", it.line, format!("the bytes for `{}` do not read back; this is a Tenon bug", print_kind(&it.kind)));
                 let (code, n) = decode(&image[at..]).ok_or_else(bad)?;
                 at += n;
@@ -372,7 +372,7 @@ pub fn confirm(blocks: &[&Block], parts: &[Placed]) -> Result<(), Diag> {
     for (b, items) in blocks.iter().zip(&starts) {
         let label = |l: &str| b.body.iter().position(|i| matches!(&i.kind, Kind::Label(n) | Kind::Loop { name: n, .. } if n == l)).map(|k| items[k]);
         let block = |n: &str| blocks.iter().position(|b| b.name == n).map(|k| starts[k][0]);
-        for it in b.body.iter().filter(|i| !matches!(i.kind, Kind::Label(_) | Kind::Loop { .. })) {
+        for it in b.body.iter().filter(|i| !matches!(i.kind, Kind::Label(_) | Kind::Loop { .. } | Kind::Ghost(_))) {
             let (code, end, bad) = read.next().unwrap();
             let same = match (&it.kind, &code) {
                 (Kind::Jcc(c, l), Code::Jcc(d, far)) => c == d && label(l) == Some(end + far),
