@@ -276,9 +276,8 @@ fn files() -> Vec<String> {
 #[test]
 fn runs_of_real_programs_stay_within_the_walk() {
     let mut blocks: Vec<(Block, Vec<Block>)> = files().iter().filter_map(|t| parse(t).ok()).flat_map(|all| all.clone().into_iter().map(move |b| (b, all.clone()))).collect();
-    // The 64 rounds of SHA-256 without a loop are in the library and in a test program, and take 10 minutes each time.
-    let mut seen = std::collections::HashSet::new();
-    blocks.retain(|(b, _)| b.name != "sha256_block_sha" || seen.insert(format!("{:?}", b.body.iter().map(|i| &i.kind).collect::<Vec<_>>())));
+    // It has the instructions of `sha256_block_sha` and `sha256_schedule_sha` in `tests/programs`, and would take half an hour.
+    blocks.retain(|(b, _)| b.name != "sha256_turn_sha");
     let found = in_parallel(blocks.len(), |k| {
         let (b, all) = &blocks[k];
         let Ok(flow) = flow_of(b, all) else { return 0 };
