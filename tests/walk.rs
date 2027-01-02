@@ -171,13 +171,7 @@ fn closer(facts: Vec<T>, long: bool) -> Vec<Vec<T>> {
         // First as they are. The same with each known number put in says what rounds of a cipher the solver would
         // otherwise have to undo.
         let known = settled(facts.clone());
-        // After a loop whose counter is gone, it is the numbers that the counter is compared with that are worth trying.
-        let counts: HashSet<T> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Seq(_, i) = node(t) { Some(i) } else { None }).flat_map(nodes).filter(|t| matches!(node(*t), N::Var(64, _))).collect();
-        let mut ends: Vec<(T, T)> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Ult(a, b) | N::Eq(a, b) = node(t) { Some([(a, b), (b, a)]) } else { None }).flatten().filter(|(t, v)| counts.contains(t) && as_const(*v).is_some()).collect();
-        ends.sort();
-        ends.dedup();
-        let tried = ends.into_iter().flat_map(|(t, v)| settled(facts.iter().copied().chain([eq(t, v)]).collect())).collect::<Vec<_>>();
-        return [facts].into_iter().chain(known).chain(tried).collect();
+        return [facts].into_iter().chain(known).collect();
     }
     let mut places: Vec<T> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Seq(_, i) = node(t) { Some(i) } else { None }).filter(|i| matches!(node(*i), N::Var(..))).collect();
     places.sort();
@@ -187,6 +181,16 @@ fn closer(facts: Vec<T>, long: bool) -> Vec<Vec<T>> {
         all.extend((0..8).flat_map(|k| settled(facts.iter().copied().chain([eq(i, b64(k))]).collect())));
     }
     all
+}
+/// The facts with each counter of a loop put at each number that it is compared with. After a loop whose counter is gone,
+/// the solver does not find it on its own. These are many, so only for a place where nothing else fits.
+fn ended(facts: Vec<T>) -> impl Iterator<Item = Vec<T>> {
+    let all: HashSet<T> = facts.iter().flat_map(|f| nodes(*f)).collect();
+    let counts: HashSet<T> = all.iter().filter_map(|t| if let N::Seq(_, i) = node(*t) { Some(i) } else { None }).flat_map(nodes).filter(|t| matches!(node(*t), N::Var(64, _))).collect();
+    let mut ends: Vec<(T, T)> = all.iter().filter_map(|t| if let N::Ult(a, b) | N::Eq(a, b) = node(*t) { Some([(a, b), (b, a)]) } else { None }).flatten().filter(|(t, v)| counts.contains(t) && as_const(*v).is_some()).collect();
+    ends.sort();
+    ends.dedup();
+    ends.into_iter().flat_map(move |(t, v)| settled(facts.iter().copied().chain([eq(t, v)]).collect()))
 }
 /// Values for the two or three unknowns of a remainder that make its parts these numbers: the numbers themselves, in some order.
 fn fitting(parts: &[(T, T)]) -> Option<Vec<(T, T)>> {
@@ -292,7 +296,17 @@ fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, s
             let ways = known.entry(at).or_insert_with(|| symex::arrivals(b, flow, &e, at).ok().map(|x| x.0));
             let Some(ways) = ways else { return found };
             // An answer that ran out of steps is no answer.
-            let fits = ways.iter().any(|w| agree(&e, w, &real, i, b.long).is_some_and(|m| closer(m, b.long).iter().any(|m| matches!(sv.sat(m, &[]), Verdict::Refuted(_)))));
+            let ways: Vec<Vec<T>> = ways.iter().filter_map(|w| agree(&e, w, &real, i, b.long)).collect();
+            // A short try at every version first: one may take 40 s where the next takes a tenth of a second.
+            // With long numbers a short try is too short for all of them.
+            let whole = sv.most;
+            let mut fit = |m: &[T], most: u64| {
+                sv.most = most;
+                matches!(sv.sat(m, &[]), Verdict::Refuted(_))
+            };
+            let mut all: Vec<Option<Vec<Vec<T>>>> = vec![None; ways.len()];
+            let fits = [if b.long { whole } else { whole / 20 }, whole].iter().any(|n| ways.iter().zip(&mut all).any(|(m, c)| c.get_or_insert_with(|| closer(m.clone(), b.long)).iter().any(|m| fit(m, *n)))) || ways.iter().any(|m| ended(m.clone()).any(|m| fit(&m, whole)));
+            sv.most = whole;
             assert!(fits, "no state of the walk fits this run, before line {} on {i:?}\n{}", steps[k].line, print_block(b));
             found += 1;
         }
