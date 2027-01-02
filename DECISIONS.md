@@ -1676,7 +1676,8 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Interrupts:** the chip has a switch for them, port 0x3f9. Tenon refuses to write anything but 0 there, as it refuses an access out of bounds. The same port takes the upper half of the speed divisor, which is 0 from 450 baud on, so nothing useful is lost.
 - **Not in the contract:** in which order two different ports were used. One log for all ports would say it, but every contract would have to speak of positions in it. The approver reads the order; the blocks are short.
 - **Short reference:** unchanged. `tenon help 10` has it all, and `E-TRUSTED` and `E-PORT` lead there. So nothing that agents read for everyday code is different, and by D160 no agent test is needed.
-- **Tests:** `tests/ports.rs`; planted bugs in `evidence/ports/sabotage.py`. `tests/com1/run.sh` runs the driver on a PC emulated by QEMU 8.2 and compares every byte.
+- **The driver**, `programs/com1.tn`: `com1_start` sets the port to 115200 baud, 8 bits, no parity, 1 stop bit; `com1_try` sends one byte if the chip is ready; `com1_send`, a plain block, sends many and stops after a given number of tries, so it always ends. The reviewer compared the first two with the manual ([PC16550D](https://pdos.csail.mit.edu/6.828/2018/readings/hardware/PC16550D.pdf)). It sent the first version of `com1_try` back because the sentence about the chip was wrong if `com1_start` runs a second time: that empties the chip's buffer.
+- **Tests:** `tests/com1.rs` for the driver. `tests/ports.rs`; planted bugs in `evidence/ports/sabotage.py`. `tests/com1/run.sh` runs the driver on a PC emulated by QEMU 8.2 and compares every byte.
 
 ## D163. SHA-256 about as fast as Rust, without a new language feature
 

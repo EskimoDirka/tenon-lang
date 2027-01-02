@@ -12,7 +12,7 @@ use tenon::check::in_parallel;
 use tenon::flow::Flow;
 use tenon::interp::{self, Input, Rng, Step, V};
 use tenon::long::written;
-use tenon::model::Flags;
+use tenon::model::{Flags, LOGS};
 use tenon::solve::{conjuncts, Solver, Verdict};
 use tenon::symex::{self, Entry, State, Val};
 use tenon::syntax::*;
@@ -207,6 +207,30 @@ fn nodes(t: T) -> Vec<T> {
     all
 }
 
+/// How far this step moves each port's log. A trace lists only the registers of the CPU, so it does not say.
+fn logged(kind: &Kind, flow: &Flow, real: &Real) -> Vec<(u8, u64)> {
+    let name = match kind {
+        Kind::Port { log, .. } => return vec![(*log, 1)],
+        Kind::Call(name) => name,
+        _ => return vec![],
+    };
+    let c = &flow.callees[name].b;
+    if c.ins.iter().all(|x| x.reg.0 < LOGS) {
+        return vec![];
+    }
+    // The callee on its own, with what this run hands to it.
+    let mut i = Input { ints: vec![], mem: vec![] };
+    for x in &c.ins {
+        match (&x.ty, real.regs[&x.reg.0]) {
+            (Ty::Int(w), V::Int(v)) => i.ints.push((x.name.clone(), v & mask(*w))),
+            (Ty::Region { len: Len::Num(n), elem: 1, .. }, V::Ptr(m, at)) => i.mem.push(real.mem[m][at as usize..][..*n as usize].to_vec()),
+            _ => panic!("`{name}` uses a port and takes something that this test cannot hand over yet"),
+        }
+    }
+    let done = interp::run(c, &flow_of(c, &[]).unwrap_or_else(|d| panic!("{}", d[0].msg)), &i).unwrap().unwrap_or_else(|f| panic!("{}", f.code));
+    c.ins.iter().filter(|x| x.reg.0 >= LOGS).map(|x| if let V::Ptr(_, at) = done.regs[x.reg.0 as usize] { (x.reg.0, at) } else { panic!() }).collect()
+}
+
 /// Compare one block on these inputs, at up to `most` places of each run. How many states were found.
 fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, sv: &mut Solver) -> usize {
     let e = symex::entry(b);
@@ -240,6 +264,11 @@ fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, s
             // The state before step `k`, where the walk has passed every label and loop head on the way.
             if k > 0 {
                 let s = &steps[k - 1];
+                let kind = &b.body.iter().find(|x| x.line == s.line).unwrap().kind;
+                for (log, n) in logged(kind, flow, &real) {
+                    let Some(V::Ptr(_, at)) = real.regs.get_mut(&log) else { panic!() };
+                    *at += n;
+                }
                 real.regs.extend(s.regs.iter().copied());
                 real.flags = s.flags.unwrap_or(real.flags);
                 for (m, from, bytes) in &s.mem {
