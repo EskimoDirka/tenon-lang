@@ -171,7 +171,13 @@ fn closer(facts: Vec<T>, long: bool) -> Vec<Vec<T>> {
         // First as they are. The same with each known number put in says what rounds of a cipher the solver would
         // otherwise have to undo.
         let known = settled(facts.clone());
-        return [facts].into_iter().chain(known).collect();
+        // After a loop whose counter is gone, it is the numbers that the counter is compared with that are worth trying.
+        let counts: HashSet<T> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Seq(_, i) = node(t) { Some(i) } else { None }).flat_map(nodes).filter(|t| matches!(node(*t), N::Var(64, _))).collect();
+        let mut ends: Vec<(T, T)> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Ult(a, b) | N::Eq(a, b) = node(t) { Some([(a, b), (b, a)]) } else { None }).flatten().filter(|(t, v)| counts.contains(t) && as_const(*v).is_some()).collect();
+        ends.sort();
+        ends.dedup();
+        let tried = ends.into_iter().flat_map(|(t, v)| settled(facts.iter().copied().chain([eq(t, v)]).collect())).collect::<Vec<_>>();
+        return [facts].into_iter().chain(known).chain(tried).collect();
     }
     let mut places: Vec<T> = facts.iter().flat_map(|f| nodes(*f)).filter_map(|t| if let N::Seq(_, i) = node(t) { Some(i) } else { None }).filter(|i| matches!(node(*i), N::Var(..))).collect();
     places.sort();
