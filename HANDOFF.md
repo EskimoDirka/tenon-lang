@@ -1,7 +1,7 @@
 # Tenon development handoff
 
 Updated 2027-01-02 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision is D162: `sha256_sha` in `programs/sha256.tn`, for CPUs with the SHA
+decision is D163: `sha256_sha` in `programs/sha256.tn`, for CPUs with the SHA
 instructions (D158), now takes about as long as Rust's crate. Its blocks share
 the definitions of the standard (`defs NAME`, D159). Next:
 `programs/chacha20.tn` with shared definitions.

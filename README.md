@@ -2,11 +2,25 @@
 
 Tenon is a typed, verified assembly language for x86-64, written by AI agents for AI agents. You write real machine instructions together with a contract that says what the code must do. The tool proves that the code keeps the contract and stays inside its memory, or refuses it and shows an input that breaks it. It never adds, removes, reorders or replaces an instruction.
 
-The long-term goal is whole applications. Tenon is not there yet. Today it is for small, critical routines: parsers, checksums, arithmetic on big numbers, hot loops. Programs in other languages can call them through C.
+Today it is for small, critical routines: parsers, encryption, checksums, arithmetic on big numbers, hot loops. Programs in other languages can call them through C.
 
 **Status: an early research project (v0.1 in progress). Do not rely on it in production.** The language still changes. AI agents wrote the compiler, the contracts, the proofs and these documents. A person sets the goals and the trust rules. No outside expert has audited it.
 
 The name: a tenon is the part of a wood joint cut to fit its slot exactly, so the joint holds without nails.
+
+## Goals, and where they stand
+
+When two goals conflict, the one higher up wins.
+
+| Goal | Today |
+|---|---|
+| **Soundness:** never accept an unsafe program as safe | The first rule for every change. The checker is tested, reviewed and signed by a second agent, not proven. Reviews have found holes, and there may be more |
+| **Control of the machine:** each instruction is the one that was written, with memory safety and a stated level of proof | Done for the 71 instructions that Tenon knows. Others are refused. A proof about the encoded bytes is planned, not built |
+| **Agents get programs right,** in few tries and with few tokens | They mostly do, but C and Rust take fewer tokens in our benchmark ([below](#do-agents-write-better-code-in-it)) |
+| **Fast feedback:** an answer in under 1 second after an edit | Reached for small blocks. Hard blocks take seconds, the slowest about 2 minutes |
+| **Speed:** match or beat Rust on small, critical routines | Reached for some, close for others ([below](#speed)) |
+
+In the long term, agents should be able to build whole applications with Tenon. That is not possible today.
 
 ## Example
 
@@ -88,7 +102,7 @@ A timeout or an unknown answer is never a pass.
 
 - Our model of the instructions. The tests compare it with real processors, and have passed on Intel and on AMD.
 - Our encoder. The tests compare it with `iced-x86` and `objdump`.
-- Our checker, about 10,000 lines of Rust with the rest of the tool. Both solvers get their questions from it, so a mistake there can fool both. We plant bugs in it on purpose to see that the tests notice, and a second agent must review and sign each change to it. These reviews have found real holes that the tests had missed.
+- Our checker, about 16,000 lines of Rust with the rest of the tool. Both solvers get their questions from it, so a mistake there can fool both. We plant bugs in it on purpose to see that the tests notice, and a second agent must review and sign each change to it. These reviews have found real holes that the tests had missed.
 - The solvers, the Rust compiler, the assembler and linker, the operating system and the CPU.
 - The caller. C code that calls a block must pass valid memory and keep every `need` line. Nothing checks that.
 
@@ -96,16 +110,26 @@ A proof also cannot tell that a contract asks for the wrong thing. Tenon refuses
 
 ## Speed
 
-Measured on one Intel and one AMD machine, not proven, and mixed:
+The goal is to match or beat Rust on small, critical routines. Measured, not proven, and mixed. The time of Tenon divided by the time of Rust, so below 1 Tenon is faster. The first three are from one Intel machine:
+
+| Routine | Compared with | Tenon / Rust |
+|---|---|---|
+| Reading the head of an HTTP request | `httparse` | 0.93 to 1.28 |
+| ChaCha20-Poly1305, AVX2 | the crates with AVX2 | 0.17 to 0.84 up to 4 KB, 1.12 at 64 KB |
+| SHA-256, SHA instructions | `sha2` with SHA instructions | 1.2 to 1.4 up to 64 bytes, 1.02 to 1.06 at 64 KB |
+
+[HTTP](evidence/http/README.md), [ChaCha20-Poly1305](evidence/chacha20poly1305/README.md) and [SHA-256](evidence/sha256/README.md) have the details, also for CPUs without these instructions. The byte routines, on one Intel and one AMD machine:
 
 - At 16 KiB the portable byte search takes up to 6 times as long as Rust's `memchr`. With AVX2 it takes 0.93–1.2 times as long on Intel and 1.33–1.76 times as long on AMD.
 - On the Ryzen 5 7600X, AVX2 speeds up Tenon's 1000-byte copy by 1.38–1.79× and fill by 1.80–1.99×. At 16 KiB both versions take about as long as Rust.
 
-The method and all numbers are in [evidence/speed/](evidence/speed/README.md).
+The method and all numbers of the byte routines are in [evidence/speed/](evidence/speed/README.md).
 
 ## Do agents write better code in it?
 
 On success, not shown so far. In our benchmark of small tasks, agents got 45 of 48 right in Tenon. In C and Rust they got 32 of 32 right, with far fewer tokens, but nothing proves those results. Against [Zero](https://github.com/vercel-labs/zerolang), the closest project, there was no clear difference when Zero proves only memory safety. When both had to prove the whole result, agents did better in Tenon, in a small test with Zero's experimental prover. We wrote the tasks and both guides ourselves. See [evidence/milestone4/](evidence/milestone4/README.md).
+
+A feature that is only there for speed goes in only if agents do not find everyday Tenon harder with it. So each group of new instructions had a test of its own. In the two latest, for vector arithmetic and for the SHA instructions, agents wrote 60 of 60 programs right each time. These tests are small, and compare Tenon only with itself. Two features for shorter contracts, definitions with parameters and definitions that blocks share, did no harm but saved no tokens. See [evidence/speed/](evidence/speed/README.md#does-rep-make-everyday-tenon-harder-to-write).
 
 ## Known gaps
 
@@ -113,9 +137,9 @@ The main ones. [GAPS.md](GAPS.md) lists every gap we know, with the plan for it.
 
 - Whole applications are not possible yet: there are no linked structures, threads, recursion, hardware access or floating point, and no way to call the operating system.
 - Tenon reports use after free where an allocator's contract says which memory is in use, but not a pointer kept until its block was handed out again. The allocator for blocks of any size looks for room from the start each time, so with many blocks it is much slower than `malloc`.
-- 49 instructions. Vectors only 16 bytes wide, and only for moving, searching and comparing.
+- 71 instructions: 45 for whole numbers, jumps and calls, 5 for vectors of 16 bytes, 14 for vectors of 32 bytes (AVX2), and 7 for SHA-256. Vectors can be searched, compared, shuffled and added, but not multiplied.
 - Some correct programs are refused, because the solver runs out of steps.
-- Hard blocks take 5 to 12 seconds to check, and some wrong ones much longer. Small blocks take under a second.
+- Small blocks take under a second to check. Hard ones take 5 to 40 seconds, and the slowest, one step of SHA-256, about 2 minutes. Some wrong versions take minutes too, and a few had no answer after 15.
 - `secret` keeps chosen data out of jumps and addresses. It does not cover speculation or power use, and it relies on the CPU for equal instruction timing.
 
 If Tenon accepts a program that breaks its contract or its memory bounds, that is the most serious kind of bug. Please report it with the program and the input.

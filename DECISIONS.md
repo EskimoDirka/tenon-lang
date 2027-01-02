@@ -1656,7 +1656,7 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Figures:** `evidence/sha256/README.md`. 2 to 4 times faster than before, 1.2 times the time of Rust's crate on long messages and up to 1.9 times on the shortest.
 - **Tests:** the C program runs with both versions, 8 more mistakes are refused, and 100,000 random messages are compared with the crate.
 
-## D162. SHA-256 about as fast as Rust, without a new language feature
+## D163. SHA-256 about as fast as Rust, without a new language feature
 
 - **Question:** `sha256_sha` took 1.2 to 1.9 times as long as Rust's crate with the same instructions. Does it need contracts that can name `xmm` registers, or constant data, or is there another way?
 - **Measured first:** versions of the finished code, changed by hand and not proven, against the crate. Three things cost the most, none of them a limit of the language. (1) All 64 words of the schedule came first, then the rounds, so the CPU filled up with rounds that wait for each other. (2) The constants and the first state were written 4 or 8 bytes at a time and read 16 at a time, and the CPU has to wait for that. (3) The last block of a message was made word by word.
