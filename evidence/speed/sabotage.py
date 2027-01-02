@@ -222,6 +222,10 @@ BUGS = [
     ("src/solve.rs", """        self.left = self.left.map(|n| n.saturating_sub(1));
         let t =""", """        let t =""", LIMIT, "limit: questions are free"),
     ("src/solve.rs", "if self.text.len() > LARGEST {", "if self.text.len() > LARGEST / 4 {", LONG, "limit: a question is cut off and asked all the same"),
+    ("src/solve.rs", "self.left.is_some() && self.large {", "false {", LIMIT, "limit: a long open question is followed by others"),
+    ("src/solve.rs", "self.left.is_some() && self.large {", "self.left.is_some() {", LIMIT, "limit: a short open question ends it too"),
+    ("src/solve.rs", "(LARGE..=LARGEST).contains(&text.len())", "text.len() >= LARGE", LIMIT, "limit: a question that was not asked ends it too"),
+    ("src/solve.rs", "if matches!(v, Verdict::Unknown(_)) && self.left.is_some() && self.large {", "if self.left.is_some() && self.large {", LIMIT, "limit: a long question with an answer ends it too"),
     ("src/check.rs", "let brief = !l0 && obs.iter().any(|o| !o.l0 && shown(&seen, o).is_some());", "let brief = !l0;", AVX, "limit: also where no run has shown a mistake"),
     ("src/check.rs", 'if brief && p.d.code == "E-UNKNOWN" {', "if brief {", ["--test", "language", "does_not_hide"], "limit: claims that the solver refutes are left open too"),
     ("src/check.rs", "if ran.is_some() && sv.left.is_none() => {}", "if ran.is_some() => {}", ["--test", "broken_library", "borrow"], "limit: an open claim takes the example of another"),

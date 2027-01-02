@@ -1688,3 +1688,12 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **The contract** of `sha256_sha` is the same as before. Its helpers have new names, as their contracts differ.
 - **What the proofs wanted:** in `sha256_turn_sha` the lines about the schedule have to stand before those about the rounds: then the block is proven in half a minute, else not in five. In `sha256_step_sha` four lines stand twice, once with `work[0] == near[0] =>` before them. Without these the checker does not find that the callee's sequence is its own (GAPS.md).
 - **Figures:** `evidence/sha256/README.md`.
+
+## D164. A long question without an answer is the last one about its claim
+
+- **Question:** a run shows a wrong register at the end of `sha256_turn_sha` at once, but the answer took over 10 minutes. D155 leaves 8 questions for each other claim, and here two of them, with 190 and 240 KB of text, took 8 s and then 2 minutes, where the processor time ran out.
+- **Options:** (a) a limit on the length of these questions: of 48 that were longer than 100 KB in 134 wrong versions of the library, the solver answered 28, mostly within a second, and these answers would be lost; (b) less processor time: then a slower machine gives another report; (c) after the first question of over 100 KB that stays open, no more about this claim.
+- **Choice:** (c). Long questions are still asked, and only one of them can be slow for each claim. It applies only where D155 does: a run has shown a mistake, and the block is refused in any case.
+- **Measured:** the mistake is refused in 27 to 37 s. Of 434 random wrong versions of the library, the samples and the test programs (one or two for each block and seed, without the three slowest blocks), 7 leave a long question open, and all 7 get the same report as before, with the same repairs and the same open lines. The others ask the same questions as before. The reviewer tried 114 more, mostly of SHA-256. The limit acted in 8: 6 got the same verdict and level, and 2 got an answer in 10 and 15 s where there was none after 400 s. An error that only a later question would have shown can move to `undecided`: one `E-GIVE` of a wrong `sha256_schedule` did.
+- **Soundness:** as in D155, it can only turn an answer into "unknown".
+- **Tests:** `a_limit_ends_after_a_long_open_question`, the mistake itself in `tests/sha256.rs`, and four planted bugs in `evidence/speed/sabotage.py`.
