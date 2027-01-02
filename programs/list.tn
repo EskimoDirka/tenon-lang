@@ -114,34 +114,6 @@ block list_remove_after
   ret
 }
 
-block rank_shift
-  in rsi = rank: &mut [u64; n]
-  in rdx = n: u64
-  in r10 = t: u64
-  clobber rax, flags
-  stack 0
-  need forall i in 0..n: rank[i] < MAX
-  give forall i in 0..n: rank[i] == (if old rank[i] >= t then old rank[i] + 1 else old rank[i])
-{
-  test rdx, rdx
-  je @done
-  xor eax, eax
-loop @next
-  inv rax < n
-  inv forall i in 0..rax: rank[i] == (if old rank[i] >= t then old rank[i] + 1 else old rank[i])
-  inv forall i in rax..n: rank[i] == old rank[i]
-  dec n - rax
-  cmp qword [rsi + rax*8], r10
-  jb @skip
-  add qword [rsi + rax*8], 1
-@skip:
-  add rax, 1
-  cmp rax, rdx
-  jne @next
-@done:
-  ret
-}
-
 block list_insert_after
   in rdi = next: &mut [u64; n]
   in rsi = n: u64
