@@ -1,10 +1,12 @@
 # Tenon development handoff
 
 Updated 2027-01-02 UTC. Start with [AGENTS.md](AGENTS.md). The newest
-decision is D163: `sha256_sha` in `programs/sha256.tn`, for CPUs with the SHA
-instructions (D158), now takes about as long as Rust's crate. Its blocks share
-the definitions of the standard (`defs NAME`, D159), and so do those of
-`programs/chacha20.tn`. No next task is chosen.
+decisions: D162, trusted blocks that may use the ports of a device, and a first
+driver, [programs/com1.tn](programs/com1.tn); D163, `sha256_sha` now takes about
+as long as Rust's crate with the SHA instructions; D164, a long question without
+an answer ends the work on a claim that a run has already shown to be false.
+`programs/sha256.tn` and `programs/chacha20.tn` share their definitions
+(`defs NAME`, D159). No next task is chosen.
 [GAPS.md](GAPS.md) lists what is open.
 
 ## Where development stands
