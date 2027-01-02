@@ -128,7 +128,7 @@ The goal is to match or beat Rust on small, critical routines. Measured, not pro
 | Searching a linked list | safe Rust with the same arrays | 0.68 to 1.05 |
 | Adding at the front of a list | the same | 1.33 to 1.46 |
 
-[HTTP](evidence/http/README.md), [ChaCha20-Poly1305](evidence/chacha20poly1305/README.md) and [SHA-256](evidence/sha256/README.md) have the details, also for CPUs without these instructions. [Lists](evidence/lists/README.md) are far slower than in Rust when a node goes into the middle, because the proof needs numbers in memory that all move. The byte routines, on one Intel and one AMD machine:
+[HTTP](evidence/http/README.md), [ChaCha20-Poly1305](evidence/chacha20poly1305/README.md) and [SHA-256](evidence/sha256/README.md) have the details, also for CPUs without these instructions. [Lists](evidence/lists/README.md) are far slower than in Rust when a node goes into the middle, because the proof needs numbers in memory that all move. Ghost regions, arrays that only the proof sees, [remove that](evidence/ghosts/README.md): 3.0 ns as in Rust, for lists of 10 and of 1000. The library does not use them yet. The byte routines, on one Intel and one AMD machine:
 
 - At 16 KiB the portable byte search takes up to 6 times as long as Rust's `memchr`. With AVX2 it takes 0.93–1.2 times as long on Intel and 1.33–1.76 times as long on AMD.
 - On the Ryzen 5 7600X, AVX2 speeds up Tenon's 1000-byte copy by 1.38–1.79× and fill by 1.80–1.99×. At 16 KiB both versions take about as long as Rust.
@@ -139,7 +139,7 @@ The method and all numbers of the byte routines are in [evidence/speed/](evidenc
 
 On success, not shown so far. In our benchmark of small tasks, agents got 45 of 48 right in Tenon. In C and Rust they got 32 of 32 right, with far fewer tokens, but nothing proves those results. Against [Zero](https://github.com/vercel-labs/zerolang), the closest project, there was no clear difference when Zero proves only memory safety. When both had to prove the whole result, agents did better in Tenon, in a small test with Zero's experimental prover. We wrote the tasks and both guides ourselves. See [evidence/milestone4/](evidence/milestone4/README.md).
 
-A feature that is only there for speed goes in only if agents do not find everyday Tenon harder with it. So each group of new instructions had a test of its own. In the two latest, for vector arithmetic and for the SHA instructions, agents wrote 60 of 60 programs right each time. These tests are small, and compare Tenon only with itself. Two features for shorter contracts, definitions with parameters and definitions that blocks share, did no harm but saved no tokens. See [evidence/speed/](evidence/speed/README.md#does-rep-make-everyday-tenon-harder-to-write).
+A feature that is only there for speed goes in only if agents do not find everyday Tenon harder with it. So each group of new instructions had a test of its own. In two of them, for vector arithmetic and for the SHA instructions, agents wrote 60 of 60 programs right each time. In the one after them, for ghost regions, it was 24 of 24, and the new feature took fewer attempts than the old way. These tests are small, and compare Tenon only with itself. Two features for shorter contracts, definitions with parameters and definitions that blocks share, did no harm but saved no tokens. See [evidence/speed/](evidence/speed/README.md#does-rep-make-everyday-tenon-harder-to-write).
 
 ## Known gaps
 

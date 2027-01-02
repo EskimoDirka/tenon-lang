@@ -115,6 +115,8 @@ class Tenon(Lang):
     def interface(self, task):
         out = [f"block {task.id}"]
         for p, reg in zip(task.params, REGS):
+            if p.name == task.ghost and self.ghosts():
+                reg = "ghost0"
             if p.elem:
                 out.append(f"  in {reg} = {p.name}: &{'mut ' if p.mut else ''}[u{8 * p.elem}; {p.count}]")
             else:
@@ -123,12 +125,18 @@ class Tenon(Lang):
             out.append(f"  out rax = {task.ret}: " + (f"ptr {task.points}" if task.points else "u64"))
         return out, [f"  need {n}" for n in task.needs]
 
+    def ghosts(self):
+        """Whether this version has ghost regions."""
+        return "\n## 19. Ghost regions" in (ROOT / "SPEC.md").read_text()
+
     def start(self, task):
         a, b = self.interface(task)
         lib = [t.split("\n{")[0] + "\n{ .. }\n" for t in self.library(task)]
         if task.shared:
             lib = [s.rstrip("\n") + "\n" for s in self.sets(task)] + lib
             return "\n".join(a) + "\n\nThe file has these lines already. Use them if they help, but leave them out of what you submit:\n\n" + "\n".join(lib)
+        if task.gives:
+            b = b + [f"  give {g}" for g in task.gives] + ["  (your other `give` lines)"]
         more = "\nThese blocks stand behind yours in the file. Call them, but leave them out of what you submit:\n\n" + "\n".join(lib) if lib else ""
         return "\n".join(a + (["  (your clobber and stack lines)"] + b if b else [])) + "\n" + more
 
@@ -186,6 +194,8 @@ class Tenon(Lang):
             return False, "the `in` and `out` lines must be the given ones"
         if [x.strip() for x in got[1]] != [x.strip() for x in needs]:
             return False, f"the `need` lines of `{task.id}` must be exactly the given ones ({len(needs)})"
+        if left := [g for g in task.gives if f"give {g}" not in {x.strip() for x in lines}]:
+            return False, f"`{task.id}` must have the given line `give {left[0]}`"
         lib = self.library(task)
         names = [x.split("\n")[0][6:] for x in lib]
         if twice := [n for n in names if re.search(rf"^block {n}$", text, re.M)]:

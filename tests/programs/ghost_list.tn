@@ -1,0 +1,153 @@
+block list_has
+  in rdi = next: &[u64; n]
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = key: &[u64; n]
+  in r8 = want: u64
+  in ghost0 = rank: &[u64; n]
+  out rax = r: u64
+  clobber rdx, flags
+  stack 0
+  need head == MAX || head < n
+  need head != MAX => rank[head] != 0
+  need forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+  give r <= 1
+  give r == 1 => exists i in 0..n: rank[i] != 0 && key[i] == want
+  give r == 0 => forall i in 0..n: rank[i] != 0 => key[i] != want
+{
+  xor eax, eax
+  cmp rdx, rsi
+  jae @done
+loop @next
+  inv rax == 0
+  inv rdx < n
+  inv rank[rdx] != 0
+  inv forall i in 0..n: rank[i] > rank[rdx] => key[i] != want
+  dec rank[rdx]
+  cmp qword [rcx + rdx*8], r8
+  je @found
+  mov rdx, qword [rdi + rdx*8]
+  cmp rdx, rsi
+  jb @next
+  ret
+@found:
+  mov eax, 1
+@done:
+  ret
+}
+
+block list_push
+  in rdi = next: &mut [u64; n]
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = x: u64
+  in ghost0 = rank: &mut [u64; n]
+  clobber none
+  stack 0
+  need head == MAX || head < n
+  need head != MAX => rank[head] != 0
+  need forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+  need head != MAX => rank[head] < MAX
+  need x < n
+  need rank[x] == 0
+  give forall i in 0..n: next[i] == (if i == x then head else old next[i])
+  give rank[x] == (if head == MAX then 1 else old rank[head] + 1)
+  give forall i in 0..n: i != x => rank[i] == old rank[i]
+  give rank[x] != 0
+  give forall i in 0..n: rank[i] != 0 => rank[i] <= rank[x]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+{
+  mov qword [rdi + rcx*8], rdx
+  ghost rank[rcx] = if rdx == MAX then 1 else rank[rdx] + 1
+  ret
+}
+
+block list_remove_after
+  in rdi = next: &mut [u64; n]
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = a: u64
+  in ghost0 = rank: &mut [u64; n]
+  out rax = b: u64
+  clobber r8, flags
+  stack 0
+  need head == MAX || head < n
+  need head != MAX => rank[head] != 0
+  need forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+  need a < n
+  need rank[a] != 0
+  give b == old next[a]
+  give b < n || b == MAX
+  give forall i in 0..n: next[i] == (if b != MAX && i == a then old next[b] else old next[i])
+  give forall i in 0..n: rank[i] == (if b != MAX && i == b then 0 else old rank[i])
+  give head == MAX || head < n
+  give head != MAX => rank[head] != 0
+  give forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  give forall j in 0..n: rank[j] != 0 && rank[j] < rank[a] => next[a] != MAX && rank[j] <= rank[next[a]]
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+{
+  mov rax, qword [rdi + rcx*8]
+  cmp rax, rsi
+  jae @done
+  mov r8, qword [rdi + rax*8]
+  mov qword [rdi + rcx*8], r8
+  ghost rank[rax] = 0
+@done:
+  ret
+}
+
+block list_insert_after
+  in rdi = next: &mut [u64; n]
+  in rsi = n: u64
+  in rdx = head: u64
+  in rcx = a: u64
+  in r8 = x: u64
+  in ghost0 = rank: &mut [u64; n]
+  clobber rax
+  stack 0
+  need head == MAX || head < n
+  need head != MAX => rank[head] != 0
+  need forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+  need a < n && x < n
+  need rank[a] != 0 && rank[x] == 0
+  need forall i in 0..n: rank[i] < MAX
+  give forall i in 0..n: next[i] == (if i == a then x else if i == x then old next[a] else old next[i])
+  give rank[x] == old rank[a]
+  give forall i in 0..n: i != x => rank[i] == (if old rank[i] >= old rank[a] then old rank[i] + 1 else old rank[i])
+  give head == MAX || head < n
+  give head != MAX => rank[head] != 0
+  give forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+{
+  mov rax, qword [rdi + rcx*8]
+  mov qword [rdi + r8*8], rax
+  mov qword [rdi + rcx*8], r8
+  ghost rank[r8] = rank[rcx]
+  ghost forall i in 0..n: rank[i] = if i != r8 && rank[i] >= rank[r8] then rank[i] + 1 else rank[i]
+  ret
+}

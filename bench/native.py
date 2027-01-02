@@ -108,7 +108,7 @@ def child():
             if task.ret and ret != want_ret:
                 problem = {"what": "return value", "got": ret, "want": want_ret}
             for p in task.params:
-                if not p.elem or problem:
+                if not p.elem or problem or p.name == task.ghost:
                     continue
                 _, base, room = arena[p.name]
                 off, n = where[p.name], len(c[p.name])

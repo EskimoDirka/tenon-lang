@@ -1,0 +1,70 @@
+block ghost_empty
+  in rsi = next: &[u64; n]
+  in rdi = n: u64
+  in ghost0 = rank: &mut [u64; n]
+  clobber none
+  stack 0
+  need n != 0
+  give forall i in 0..n: rank[i] == 0
+{
+  ghost forall i in 0..n: rank[i] = 0
+  ret
+}
+
+block ghost_shift
+  in rsi = next: &[u64; n]
+  in rdi = n: u64
+  in rdx = k: u64
+  in ghost1 = rank: &mut [u64; n]
+  clobber none
+  stack 0
+  give forall i in 0..n: rank[i] == (if i == 0 then k else if i == 1 then old rank[0] else old rank[i - 1])
+{
+  ghost forall i in 0..n: rank[i] = if i == 0 then rdx else rank[i - 1]
+  ret
+}
+
+block ghost_trail
+  in rsi = d: &[u64; n]
+  in rdi = n: u64
+  in ghost0 = seen: &mut [u64; n]
+  out rax = x: u64
+  clobber rcx, flags
+  stack 0
+  seq z[0] = 0, z[i + 1] = z[i] ^ d[i], i < n
+  give x == z[n]
+  give forall i in 0..n: seen[i] == z[i]
+{
+  xor eax, eax
+  xor ecx, ecx
+  test rdi, rdi
+  je @done
+loop @next
+  inv rcx < n
+  inv rax == z[rcx]
+  inv forall i in 0..rcx: seen[i] == z[i]
+  dec n - rcx
+  ghost seen[rcx] = rax
+  xor rax, qword [rsi + rcx*8]
+  add rcx, 1
+  cmp rcx, rdi
+  ghost seen[rcx - 1] = seen[rcx - 1]
+  jb @next
+@done:
+  ret
+}
+
+block ghost_twice
+  in rsi = next: &[u64; n]
+  in rdi = n: u64
+  in rdx = k: u64
+  in ghost1 = rank: &mut [u64; n]
+  clobber none
+  stack 8
+  need n >= 2
+  give forall i in 0..n: rank[i] == (if i <= 1 then k else old rank[i - 2])
+{
+  call ghost_shift
+  call ghost_shift
+  ret
+}

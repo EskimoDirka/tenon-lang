@@ -3,7 +3,7 @@
 //!
 //! TRUSTED: `resolve` and `Cx`.
 use crate::long::*;
-use crate::model::LOGS;
+use crate::model::{is_log, GHOSTS, LOGS};
 use crate::syntax::*;
 use crate::term::*;
 use crate::Diag;
@@ -37,13 +37,15 @@ pub struct Region {
     pub len: Len,
     /// What the block writes to a port. All zeros on entry.
     pub sent: bool,
+    /// No memory: only contract lines and `ghost` lines can see it.
+    pub ghost: bool,
 }
 pub fn regions(b: &Block) -> Vec<Region> {
     b.ins
         .iter()
         .filter_map(|x| match &x.ty {
             Ty::Region { mutable, elem, len } => {
-                Some(Region { name: x.name.clone(), mutable: *mutable, elem: *elem, len: len.clone(), sent: *mutable && x.reg.0 >= LOGS })
+                Some(Region { name: x.name.clone(), mutable: *mutable, elem: *elem, len: len.clone(), sent: *mutable && is_log(x.reg.0), ghost: x.reg.0 >= GHOSTS })
             }
             _ => None,
         })
@@ -52,7 +54,7 @@ pub fn regions(b: &Block) -> Vec<Region> {
 
 /// Names of the regions that stand for what goes through a port: for reading, or for writing.
 pub fn logs(b: &Block, write: bool) -> Vec<&str> {
-    let is = |x: &&Bind| x.reg.0 >= LOGS && crate::model::port_of(x.reg.0).1 == write;
+    let is = |x: &&Bind| is_log(x.reg.0) && crate::model::port_of(x.reg.0).1 == write;
     b.ins.iter().filter(is).map(|x| x.name.as_str()).collect()
 }
 
@@ -364,7 +366,20 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
             if list[..i].iter().any(|y| y.reg.0 == x.reg.0) {
                 return bad(x.line, format!("{r} appears twice in `{what}` lines"));
             }
-            if x.reg.0 >= LOGS {
+            if x.reg.0 >= GHOSTS {
+                // No address says how long it can be, so the proof may take nothing for granted about that. What is the
+                // length of memory too is known to be small enough that no offset into the ghost wraps.
+                let real = |n: &str| b.ins.iter().any(|y| y.reg.0 < LOGS && matches!(&y.ty, Ty::Region { len: Len::Name(m), .. } if m == n));
+                let fits = match &x.ty {
+                    Ty::Region { elem: 8, len: Len::Num(n), .. } => *n <= crate::model::MAX_REGION / 8,
+                    Ty::Region { elem: 8, len: Len::Name(n), .. } => real(n),
+                    _ => false,
+                };
+                if what == "out" || !fits {
+                    return bad(x.line, format!("a ghost is a region of u64 and only an `in`: `in {r} = NAME: &mut [u64; N]`, where N is a number or also the length of a region in memory"));
+                }
+            }
+            if is_log(x.reg.0) {
                 let (write, place) = (crate::model::port_of(x.reg.0).1, &x.ty);
                 let (region, count) = (if write { "&mut [u8; N]" } else { "&[u8; N]" }, format!("out {r} = NAME: u64"));
                 let fits = match what {
@@ -443,6 +458,9 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         if !rs.regions.iter().any(|r| r.name == l.region) {
             return bad(l.line, format!("`{}` is not a region", l.region));
         }
+        if rs.regions.iter().any(|r| r.ghost && r.name == l.region) {
+            return bad(l.line, format!("`{}` is a ghost, and no code touches it", l.region));
+        }
         if b.live[..i].iter().any(|k| k.region == l.region) {
             return bad(l.line, format!("`{}` already has a `live` line; join the two with `&&`", l.region));
         }
@@ -482,6 +500,9 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         if !region && !(out && l.range.is_none()) {
             return bad(l.line, format!("`{}` must be an `out` name or a `&mut` region; only a region takes a range", l.name));
         }
+        if rs.regions.iter().any(|r| r.ghost && r.name == l.name) {
+            return bad(l.line, format!("`{}` is a ghost, which may always differ; leave this line out", l.name));
+        }
         // Two spellings of the same freedom would be two forms of one contract.
         if b.loose[..i].iter().any(|k| k.name == l.name && (k.range.is_none() || l.range.is_none() || k.range == l.range)) {
             return bad(l.line, format!("`{}` is already loose", l.name));
@@ -496,7 +517,7 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
             return bad(*line, format!("`{n}` is not an `in` name"));
         };
         if x.reg.0 >= LOGS {
-            return bad(*line, format!("`{n}` is what goes through a port, and that cannot be secret"));
+            return bad(*line, format!("`{n}` is no data of the code, and that cannot be secret"));
         }
         if matches!(x.ty, Ty::Ptr(_)) {
             return bad(*line, format!("`{n}` is a pointer, and an address cannot be secret"));
@@ -508,7 +529,7 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
     for (i, (n, line)) in b.reveal.iter().enumerate() {
         let out = b.outs.iter().any(|o| o.name == *n);
         if b.ins.iter().chain(&b.outs).any(|x| x.name == *n && x.reg.0 >= LOGS) {
-            return bad(*line, format!("`{n}` is what goes through a port, and that is never secret"));
+            return bad(*line, format!("`{n}` is no data of the code, and that is never secret"));
         }
         if !out && !b.ins.iter().any(|x| x.name == *n && matches!(x.ty, Ty::Region { mutable: true, .. })) {
             return bad(*line, format!("`{n}` must be an `out` name or a `&mut` region"));
@@ -527,6 +548,31 @@ pub fn resolve(b: &Block) -> Result<(), Diag> {
         if let Kind::Loop { inv, dec, .. } = &i.kind {
             lines(&mut rs, Place::Inv, inv.iter().collect(), Sort::Bool)?;
             lines(&mut rs, Place::Inv, vec![dec], Sort::Int)?;
+        }
+        if let Kind::Ghost(g) = &i.kind {
+            match rs.regions.iter().find(|r| r.name == g.region) {
+                Some(r) if r.ghost && r.mutable => {}
+                Some(r) if r.ghost => return Err(Diag::new("E-WRITE", i.line, format!("`{}` is a read-only ghost; its `in` line needs `&mut`", g.region))),
+                _ => return bad(i.line, format!("`{}` is not a ghost region; `ghost` lines change only what `in ghost0 = NAME: &mut [u64; N]` names", g.region)),
+            }
+            if let Some((v, lo, hi)) = &g.all {
+                let len = match &rs.regions.iter().find(|r| r.name == g.region).unwrap().len {
+                    Len::Num(n) => Expr::Num(*n),
+                    Len::Name(n) => Expr::Name(n.clone()),
+                };
+                if *lo != Expr::Num(0) || *hi != len || g.ix.e != Expr::Name(v.clone()) {
+                    return bad(i.line, format!("this form sets every element: `ghost forall {v} in 0..{}: {}[{v}] = VALUE`; use `if` to keep some as they were", print_expr(&len), g.region));
+                }
+                if taken(b, v) {
+                    return bad(i.line, format!("`{v}` is already a name"));
+                }
+                rs.bound.push(v.clone());
+            }
+            for c in [&g.ix, &g.val] {
+                (rs.place, rs.line) = (Place::Inv, c.line);
+                rs.want(&c.e, Sort::Int)?;
+            }
+            rs.bound.clear();
         }
     }
     Ok(())
@@ -734,6 +780,18 @@ impl Cx<'_> {
         let mut s = St::default();
         let t = self.val(e, &mut s);
         (t, s.defined)
+    }
+    /// After `ghost forall`: the new contents of ghost `k`, and when they make sense.
+    pub fn every(&self, name: &str, k: usize, new: T, val: &Expr) -> (Formula, Vec<Formula>) {
+        let (mut s, x) = (St::default(), var(64));
+        let range = ult(x, len_term(&self.regions[k].len, self.names));
+        s.vars.push(x);
+        s.idx.push(x);
+        s.bound.push((name.into(), x));
+        s.guard.push(range);
+        let v = self.val(val, &mut s);
+        let m = implies(range, eq(load(new, elem_off(x, 8), 8), v));
+        (Formula { vars: s.vars, m, idx: s.idx }, s.defined)
     }
     /// The definition of a sequence, and when it makes sense. The step must do so for every
     /// index below the end and whatever the elements before may be.
@@ -1061,6 +1119,23 @@ impl World<'_> {
     pub fn int(&self, e: &Expr) -> Result<u64, NoValue> {
         self.ev(e, &mut vec![], false)
     }
+    /// What this `ghost` line makes of its region, or why it has no meaning here.
+    pub fn ghost(&self, g: &Ghost) -> Result<Vec<u8>, NoValue> {
+        let k = self.regions.iter().position(|r| r.name == g.region).ok_or(Undefined)?;
+        let mut new = self.now[k].clone();
+        let n = new.len() as u64 / 8;
+        let places = if g.all.is_some() { 0..n } else { 0..1 };
+        for i in places {
+            let mut bound: Vec<(String, u64)> = g.all.iter().map(|a| (a.0.clone(), i)).collect();
+            let at = self.ev(&g.ix.e, &mut bound, false)?;
+            let v = self.ev(&g.val.e, &mut bound, false)?;
+            if at >= n {
+                return Err(Undefined);
+            }
+            new[at as usize * 8..][..8].copy_from_slice(&v.to_le_bytes());
+        }
+        Ok(new)
+    }
     /// All bytes of element `i` of a sequence.
     fn long_element(&self, q: &Seq, i: u64) -> Result<Vec<u8>, NoValue> {
         let parts = (0..q.size).map(|j| self.seq(q, i, j)).collect::<Result<Vec<u64>, _>>()?;
@@ -1347,7 +1422,7 @@ pub fn compare(b: &Block, rs: &[Region], ints: &[(String, u64)], entry: &[Vec<u8
             note(&p.0, None);
         }
     }
-    for (k, r) in rs.iter().enumerate() {
+    for (k, r) in rs.iter().enumerate().filter(|x| !x.1.ghost) {
         let n = r.elem as usize;
         for (i, (p, q)) in x.mem[k].chunks(n).zip(y.mem[k].chunks(n)).enumerate() {
             if p != q {

@@ -213,7 +213,8 @@ fn mutants(b: &Block, flow: &Flow) -> Vec<Mutant> {
                 let push = matches!(it.kind, Kind::Push(_));
                 put(i, vec![if push { Kind::Push(other) } else { Kind::Pop(other) }]);
             }
-            Kind::Label(_) | Kind::Loop { .. } => {}
+            // Another `ghost` line would be another proof of the same code.
+            Kind::Label(_) | Kind::Loop { .. } | Kind::Ghost(_) => {}
         }
     }
     out
@@ -323,7 +324,7 @@ pub fn score(b: &Block, flow: &Flow, small: &[Input], generated: &[Input]) -> Op
                 attempt(&outs, &was.mem);
             }
         }
-        for (k, _) in rs.iter().enumerate().filter(|r| r.1.mutable) {
+        for (k, _) in rs.iter().enumerate().filter(|r| r.1.mutable && !r.1.ghost) {
             for at in 0..was.mem[k].len().min(16) {
                 for bit in [1, 0x80] {
                     let mut mem = was.mem.clone();

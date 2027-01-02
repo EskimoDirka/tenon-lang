@@ -1,7 +1,7 @@
 //! Text to tree and back. `print` gives the one canonical form (SPEC section 9).
 //!
 //! TRUSTED: what is checked is the tree, so a wrong parse would check the wrong program.
-use crate::model::{log_of, port_of, Cond, Op, LOGS, REGS, XMM0, YMM};
+use crate::model::{log_of, port_of, Cond, Op, ALL_REGS, GHOSTS, LOGS, REGS, XMM0, YMM};
 use crate::term::mask;
 use crate::Diag;
 
@@ -311,6 +311,16 @@ pub enum Kind {
     Ret,
     Label(String),
     Loop { name: String, inv: Vec<Clause>, dec: Clause },
+    Ghost(Ghost),
+}
+/// `ghost REGION[IX] = VAL`, which changes one element of a ghost region, or `ghost forall VAR in LO..HI: REGION[VAR] = VAL`,
+/// which changes all of them at once. `VAL` speaks of everything as it was before this line. No instruction comes from it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Ghost {
+    pub all: Option<(String, Expr, Expr)>,
+    pub region: String,
+    pub ix: Clause,
+    pub val: Clause,
 }
 impl Kind {
     /// What `in` and `out` do with the log of their port: move one byte between al and its next place.
@@ -457,6 +467,9 @@ pub fn reg(name: &str) -> Option<Reg> {
             return Some((log_of(u64::from_str_radix(p, 16).ok()?, write)?, 64));
         }
     }
+    if let Some(k) = (GHOSTS..ALL_REGS as u8).find(|r| name.strip_prefix("ghost") == Some((r - GHOSTS).to_string().as_str())) {
+        return Some((k, 64));
+    }
     for (kind, w) in [("xmm", 128), ("ymm", YMM)] {
         if let Some(n) = name.strip_prefix(kind) {
             let r = (XMM0..LOGS).find(|r| (r - XMM0).to_string() == n)?;
@@ -473,6 +486,9 @@ pub fn reg(name: &str) -> Option<Reg> {
     (i >= 8).then_some((i as u8, w))
 }
 pub fn reg_name((r, w): Reg) -> String {
+    if r >= GHOSTS {
+        return format!("ghost{}", r - GHOSTS);
+    }
     if r >= LOGS {
         let (port, write) = port_of(r);
         return format!("{}{port:03x}", if write { "wr" } else { "rd" });
@@ -625,6 +641,7 @@ impl Line {
     fn reg(&mut self) -> R<Reg> {
         let no = self.no;
         match self.reg_or_log()? {
+            r if r.0 >= GHOSTS => err(no, format!("`{0}` is no register of the CPU, it only names a ghost region in an `in` line; to change one, write `ghost NAME[i] = VALUE`", reg_name(r))),
             r if r.0 >= LOGS => err(no, format!("`{0}` stands for what went through a port; only `in`, `out`, `inv` and `dec` lines can name it", reg_name(r))),
             r => Ok(r),
         }
@@ -642,6 +659,25 @@ impl Line {
         } else {
             self.fail("end of line")
         }
+    }
+
+    /// After the word `ghost`.
+    fn ghost(&mut self) -> R<Ghost> {
+        let mut all = None;
+        if self.eat("forall") {
+            let var = self.name()?;
+            self.want("in")?;
+            let lo = self.bits()?;
+            self.want("..")?;
+            all = Some((var, lo, self.bits()?));
+            self.want(":")?;
+        }
+        let region = self.name()?;
+        self.want("[")?;
+        let ix = Clause { e: self.bits()?, line: self.no };
+        self.want("]")?;
+        self.want("=")?;
+        Ok(Ghost { all, region, ix, val: Clause { e: self.expr()?, line: self.no } })
     }
 
     // ---- contract expressions, SPEC section 6 ----
@@ -775,6 +811,9 @@ impl Line {
                     self.at += 1;
                     if (XMM0..LOGS).contains(&r.0) {
                         return err(self.no, "a contract line cannot name a vector register");
+                    }
+                    if r.0 >= GHOSTS {
+                        return err(self.no, format!("a contract line names a ghost region and not `{}`: `NAME[i]`", reg_name(r)));
                     }
                     return Ok(Expr::Reg(r));
                 }
@@ -1437,6 +1476,8 @@ fn block(it: &mut std::iter::Peekable<std::vec::IntoIter<Line>>, sets: &[&Defs])
                 return err(l.no, "a loop needs at least one `inv`");
             }
             Kind::Loop { name, inv, dec: Clause { e: l.expr()?, line: l.no } }
+        } else if l.eat("ghost") {
+            Kind::Ghost(l.ghost()?)
         } else {
             match l.ins()? {
                 Kind::Port { write, .. } => {
@@ -1547,9 +1588,10 @@ fn contract_lines(b: &mut Block) -> Vec<(&mut Expr, usize)> {
     let mut all: Vec<(&mut Expr, usize)> = b.live.iter_mut().map(|l| (&mut l.rule, l.line)).collect();
     all.extend(b.seqs.iter_mut().flat_map(|q| [(&mut q.first, q.line), (&mut q.step, q.line), (&mut q.end, q.line)]));
     all.extend(b.loose.iter_mut().flat_map(|l| l.range.iter_mut().flat_map(|(lo, hi)| [lo, hi]).map(|e| (e, l.line))));
-    let loops = b.body.iter_mut().filter_map(|i| match &mut i.kind {
-        Kind::Loop { inv, dec, .. } => Some(inv.iter_mut().chain([dec])),
-        _ => None,
+    let loops = b.body.iter_mut().map(|i| match &mut i.kind {
+        Kind::Loop { inv, dec, .. } => inv.iter_mut().chain([dec]).collect(),
+        Kind::Ghost(g) => vec![&mut g.ix, &mut g.val],
+        _ => vec![],
     });
     all.extend(b.need.iter_mut().chain(&mut b.give).chain(loops.flatten()).map(|c| (&mut c.e, c.line)));
     all
@@ -1822,7 +1864,12 @@ pub fn print_kind(k: &Kind) -> String {
         Kind::Ret => "ret".into(),
         Kind::Label(n) => format!("@{n}:"),
         Kind::Loop { name, .. } => format!("loop @{name}"),
+        Kind::Ghost(g) => print_ghost(g),
     }
+}
+fn print_ghost(g: &Ghost) -> String {
+    let all = g.all.as_ref().map_or(String::new(), |(v, lo, hi)| format!("forall {v} in {}..{}: ", at_level(lo, 4), at_level(hi, 4)));
+    format!("ghost {all}{}[{}] = {}", g.region, at_level(&g.ix.e, 4), print_expr(&g.val.e))
 }
 fn print_bind(k: &str, b: &Bind) -> String {
     let int = |w: u8| format!("u{w}");

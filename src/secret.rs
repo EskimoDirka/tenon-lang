@@ -113,7 +113,7 @@ impl Walk<'_> {
         let mut any = false;
         let mut written = vec![];
         for x in &c.b.ins {
-            // What goes through a port is never secret, nor is how much: the callee was refused otherwise.
+            // A ghost is no data of the code. What goes through a port is never secret, nor is how much: the callee was refused otherwise.
             if x.reg.0 >= LOGS {
                 continue;
             }
@@ -242,7 +242,7 @@ impl Walk<'_> {
             }
             Kind::Jcc(..) if t.flags => self.bad("this jump depends on a secret".into()),
             Kind::Ret => self.wiped(t),
-            Kind::Label(_) | Kind::Loop { .. } | Kind::Jcc(..) | Kind::Jmp(_) => {}
+            Kind::Label(_) | Kind::Loop { .. } | Kind::Ghost(_) | Kind::Jcc(..) | Kind::Jmp(_) => {}
         }
     }
 }

@@ -445,6 +445,19 @@ fn enter(
                 let V::Ptr(r, at) = m.regs[log as usize] else { return None };
                 m.regs[log as usize] = V::Ptr(r, at + 1);
             }
+            // Also without `proofs`: the `give` lines speak of what it does.
+            Kind::Ghost(g) => {
+                let reg = |r: Reg| m.int(r);
+                let w = World { b, regions: &rs, ints: &get, reg: &reg, now: &m.mem, entry: &input.mem, seqs };
+                let k = rs.iter().position(|r| r.name == g.region).expect("`resolve` finds the region");
+                match w.ghost(g) {
+                    Ok(new) => {
+                        *fuel = fuel.saturating_sub(if g.all.is_some() { new.len() / 8 } else { 0 });
+                        m.mem[k] = new;
+                    }
+                    Err(_) => return fail(&m, "C-UNDEF", line, None, None),
+                }
+            }
             Kind::Loop { .. } if !proofs => m.flags = Flags::default(),
             Kind::Loop { inv, dec, .. } => {
                 let (mut skipped, mut wrong) = (false, vec![]);
@@ -558,7 +571,7 @@ impl Machine {
     pub fn int(&self, r: Reg) -> Option<u64> {
         match self.regs[r.0 as usize] {
             V::Int(v) => Some(low(v, r.1)),
-            V::Ptr(_, at) if r.0 >= LOGS => Some(at),
+            V::Ptr(_, at) if model::is_log(r.0) => Some(at),
             _ => None,
         }
     }

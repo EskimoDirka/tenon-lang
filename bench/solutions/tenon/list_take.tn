@@ -1,0 +1,32 @@
+block list_take
+  in rdi = next: &[u64; n]
+  in rsi = n: u64
+  in rdx = head: u64
+  in ghost0 = rank: &mut [u64; n]
+  out rax = r: u64
+  clobber flags
+  stack 0
+  need head == MAX || head < n
+  need head != MAX => rank[head] != 0
+  need forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+  give r == (if head == MAX then MAX else next[head])
+  give r == MAX || r < n
+  give r != MAX => rank[r] != 0
+  give forall i in 0..n: rank[i] != 0 => r != MAX && rank[i] <= rank[r]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  give forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  give forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+{
+  mov rax, rdx
+  cmp rdx, rsi
+  jae @done
+  mov rax, qword [rdi + rdx*8]
+  ghost rank[rdx] = 0
+@done:
+  ret
+}

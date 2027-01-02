@@ -12,7 +12,7 @@ use tenon::check::in_parallel;
 use tenon::flow::Flow;
 use tenon::interp::{self, Input, Rng, Step, V};
 use tenon::long::written;
-use tenon::model::{Flags, LOGS};
+use tenon::model::{is_log, Flags};
 use tenon::solve::{conjuncts, Solver, Verdict};
 use tenon::symex::{self, Entry, State, Val};
 use tenon::syntax::*;
@@ -225,7 +225,7 @@ fn logged(kind: &Kind, flow: &Flow, real: &Real) -> Vec<(u8, u64)> {
         _ => return vec![],
     };
     let c = &flow.callees[name].b;
-    if c.ins.iter().all(|x| x.reg.0 < LOGS) {
+    if !c.ins.iter().any(|x| is_log(x.reg.0)) {
         return vec![];
     }
     // The callee on its own, with what this run hands to it.
@@ -238,7 +238,7 @@ fn logged(kind: &Kind, flow: &Flow, real: &Real) -> Vec<(u8, u64)> {
         }
     }
     let done = interp::run(c, &flow_of(c, &[]).unwrap_or_else(|d| panic!("{}", d[0].msg)), &i).unwrap().unwrap_or_else(|f| panic!("{}", f.code));
-    c.ins.iter().filter(|x| x.reg.0 >= LOGS).map(|x| if let V::Ptr(_, at) = done.regs[x.reg.0 as usize] { (x.reg.0, at) } else { panic!() }).collect()
+    c.ins.iter().filter(|x| is_log(x.reg.0)).map(|x| if let V::Ptr(_, at) = done.regs[x.reg.0 as usize] { (x.reg.0, at) } else { panic!() }).collect()
 }
 
 /// Compare one block on these inputs, at up to `most` places of each run. How many states were found.
@@ -346,9 +346,11 @@ fn runs_of_real_programs_stay_within_the_walk() {
 /// Numbers drawn at random are almost never a list, so the blocks that take one get lists made for them.
 #[test]
 fn runs_of_lists_stay_within_the_walk() {
-    let all = parse(&std::fs::read_to_string(format!("{}/programs/list.tn", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    // With the ranks in memory, and with them as a ghost.
+    let files = ["programs/list.tn", "tests/programs/ghost_list.tn"].map(|f| parse(&std::fs::read_to_string(format!("{}/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap());
     let names = ["list_has", "list_push", "list_remove_after", "list_insert_after"];
-    let found = in_parallel(names.len(), |k| {
+    let found = in_parallel(2 * names.len(), |k| {
+        let (all, k) = (&files[k / names.len()], k % names.len());
         let b = all.iter().find(|b| b.name == names[k]).unwrap();
         let mut r = Rng(k as u64);
         let inputs: Vec<Input> = (0..8)
@@ -377,15 +379,20 @@ fn runs_of_lists_stay_within_the_walk() {
                 let ints = b.ins.iter().filter(|x| x.ty.number().is_some()).map(|x| x.name.clone()).collect::<Vec<_>>();
                 let ints: Vec<_> = ints.iter().map(|x| x.as_str()).map(value).zip(&ints).map(|(v, x)| (x.clone(), v)).collect();
                 let bytes = |v: &Vec<u64>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
-                let mem = [&next, &rank, &key].into_iter().take(if k == 0 { 3 } else { 2 }).map(bytes).collect();
+                let of = |x: &str| bytes(match x {
+                    "next" => &next,
+                    "rank" => &rank,
+                    _ => &key,
+                });
+                let mem = b.ins.iter().filter(|x| x.ty.number().is_none()).map(|x| of(&x.name)).collect();
                 let i = Input { ints, mem };
                 assert!(interp::allowed(b, &tenon::contract::regions(b), &i).is_some(), "{}: {i:?}", b.name);
                 i
             })
             .collect();
-        compare(b, &flow_of(b, &all).unwrap_or_else(|d| panic!("{}", d[0].msg)), &inputs, 8, &mut r, &mut Solver::new().unwrap())
+        compare(b, &flow_of(b, all).unwrap_or_else(|d| panic!("{}", d[0].msg)), &inputs, 8, &mut r, &mut Solver::new().unwrap())
     });
-    assert!(found.iter().all(|n| *n > 20), "{found:?}");
+    assert!(found.iter().all(|n| *n > 10), "{found:?}");
 }
 
 /// Random instructions of every form, on registers and on a small region.

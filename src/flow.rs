@@ -3,7 +3,7 @@
 //! TRUSTED.
 use crate::calls::{regs_written, Callees};
 use crate::contract::{points_into, regions, regs_in, Region};
-use crate::model::{log_of, Op, ALL_REGS, LOGS, RAX, RCX, RDI, RDX, RSI, RSP, XMM0, YMM, ZF};
+use crate::model::{is_log, log_of, Op, ALL_REGS, GHOSTS, LOGS, RAX, RCX, RDI, RDX, RSI, RSP, XMM0, YMM, ZF};
 use crate::syntax::*;
 use crate::Diag;
 use std::collections::BTreeSet;
@@ -347,6 +347,9 @@ impl Step<'_> {
         for x in &c.b.ins {
             let r = reg_name(x.reg);
             match (&x.ty, k.regs[x.reg.0 as usize]) {
+                (_, Know::Int(_)) if x.reg.0 >= GHOSTS => {
+                    self.bad("E-CALL", format!("`{name}` takes the ghost `{}` in {r}, and this block has to have one there too: `in {r} = NAME: &mut [u64; N]`", x.name))
+                }
                 (_, Know::Int(_)) if x.reg.0 >= LOGS => {
                     self.bad("E-PORT", format!("`{name}` uses a port, and this block has to say so too: `in {r}` and `out {r}`"))
                 }
@@ -505,7 +508,7 @@ impl Step<'_> {
             Kind::Rep { copy } => self.rep(k, *copy),
             Kind::Port { log, .. } => self.port(k, i, *log),
             Kind::Loop { .. } => k.flags = 0,
-            Kind::Label(_) | Kind::Jcc(..) | Kind::Jmp(_) | Kind::Ret => {}
+            Kind::Label(_) | Kind::Jcc(..) | Kind::Jmp(_) | Kind::Ret | Kind::Ghost(_) => {}
         }
     }
 }
@@ -583,6 +586,11 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
                 }
             }
             Kind::Jcc(c, _) => s.flags(k, c.reads()),
+            Kind::Ghost(g) => {
+                let mut used = vec![];
+                [&g.ix, &g.val].into_iter().for_each(|c| regs_in(&c.e, &mut used));
+                used.into_iter().for_each(|r| s.int(k, r));
+            }
             Kind::Loop { inv, dec, .. } => {
                 for c in inv.iter().chain([dec]) {
                     s.line = c.line;
@@ -626,7 +634,7 @@ pub fn analyze(b: &Block, callees: &Callees) -> Result<Flow, Vec<Diag>> {
     if b.trusted() && !b.body.iter().any(|i| matches!(i.kind, Kind::Port { .. })) {
         errs.push(Diag::new("E-TRUSTED", b.line, "nothing in this block needs trust; make it a plain `block`"));
     }
-    for x in b.ins.iter().filter(|x| x.reg.0 >= LOGS) {
+    for x in b.ins.iter().filter(|x| is_log(x.reg.0)) {
         // What a missing callee uses is not known, and `E-CALL` has been said about it.
         let uses = |k: &Kind| match k {
             Kind::Call(n) if !callees.contains_key(n) => true,
@@ -672,6 +680,7 @@ fn writes(b: &Block, callees: &Callees, at: &[Kinds], h: usize, end: usize) -> L
             }
             Kind::Rep { .. } => through(RDI),
             Kind::Port { write: true, log } => through(*log),
+            Kind::Ghost(g) => through(b.ins.iter().find(|x| x.name == g.region).expect("`resolve` finds the region").reg.0),
             Kind::Vector(Vector::Store(m, _) | Vector::Vstore(m, _)) => through(m.base),
             Kind::Push(_) => {
                 info.slots.insert(at[i].stack.len());
