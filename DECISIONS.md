@@ -1727,3 +1727,14 @@ Also trusted: the Rust compiler, the `sha2` and `libc` crates, the operating sys
 - **Result:** 0.99 times the crate's time at 4 KB and 64 KB on one Intel machine, before 1.18. Figures in `evidence/chacha20/README.md`.
 - **Cost:** the library takes longer to check, see GAPS.md.
 - **Left out:** the old loop is gone. It was shorter, but nothing needs it now.
+
+## D168. Lists and trees with links that are numbers, and no new language for them
+
+- **Question:** whole applications need linked structures. What has to be added first?
+- **Options:** (a) nothing: links are indices, and contracts say what holds at each node and its neighbour; (b) the same with *ghost* arrays, which only contracts can see and which cost nothing at run time; (c) pointers stored in memory, with a type that keeps them valid; (d) a proof object for each node that says who owns it, as in Verus.
+- **Choice:** (a) now. It needs no change to the checker. (b) is the next step if it is worth it; it changes trusted code and needs an agent test, so a limit from Ron.
+- **Prior art:** "Predictable Verification using Intrinsic Definitions" (arXiv 2404.04515) proves 42 operations with such local rules, up to red-black trees, with ghost fields. The idea of a rank that falls is theirs too.
+- **Proven:** `programs/list.tn` (search, add, insert, remove) with both solvers and four other Z3 seeds, in about 5 s together, and the search in a tree (`samples/tree_has.tn`) in 4 s. Both searches are complete: 0 means that no node has the key.
+- **What the measurement says** (`evidence/lists/README.md`): following a link by number, with its bounds check, is as fast as safe Rust with the same arrays, and faster than Rust's boxes in random order. So nothing speaks for (c) on speed. Ranks in memory cost little at the front of a list, and make an insertion in the middle take time in proportion to the array. That speaks for (b).
+- **Against (a):** the seven lines of the list stand in each block, twice where it changes the list, since a `def` may not have a `forall`. C can pass six arguments, so a tree with its limits cannot be called from C.
+- **Recursion** waits until a real program needs it.

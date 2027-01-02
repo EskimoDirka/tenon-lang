@@ -1,0 +1,51 @@
+block tree_has
+  in rdi = left: &[u64; n]
+  in rsi = right: &[u64; n]
+  in r8 = key: &[u64; n]
+  in r9 = on: &[u64; n]
+  in r10 = low: &[u64; n]
+  in r11 = high: &[u64; n]
+  in rdx = n: u64
+  in rcx = root: u64
+  in rbx = want: u64
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  need forall i in 0..n: on[i] == 1 => root < n
+  need root < n => on[root] == 1
+  need forall i in 0..n: on[i] == 1 => low[root] < key[i] && key[i] < high[root]
+  need forall i in 0..n: on[i] == 1 => low[i] < key[i] && key[i] < high[i]
+  need forall i in 0..n: on[i] == 1 && left[i] < n => on[left[i]] == 1 && low[left[i]] == low[i] && high[left[i]] == key[i]
+  need forall i in 0..n: on[i] == 1 && right[i] < n => on[right[i]] == 1 && low[right[i]] == key[i] && high[right[i]] == high[i]
+  need forall i in 0..n: forall j in 0..n: on[i] == 1 && on[j] == 1 && low[i] < key[j] && key[j] < key[i] => left[i] < n
+  need forall i in 0..n: forall j in 0..n: on[i] == 1 && on[j] == 1 && key[i] < key[j] && key[j] < high[i] => right[i] < n
+  give r <= 1
+  give r == 1 => exists i in 0..n: on[i] == 1 && key[i] == want
+  give r == 0 => forall i in 0..n: on[i] == 1 => key[i] != want
+{
+  xor eax, eax
+  cmp rcx, rdx
+  jae @done
+loop @next
+  inv rax == 0
+  inv rcx < n
+  inv on[rcx] == 1
+  inv forall i in 0..n: on[i] == 1 && key[i] == want => low[rcx] < want && want < high[rcx]
+  dec high[rcx] - low[rcx]
+  cmp qword [r8 + rcx*8], rbx
+  je @found
+  ja @left
+  mov rcx, qword [rsi + rcx*8]
+  cmp rcx, rdx
+  jb @next
+  ret
+@left:
+  mov rcx, qword [rdi + rcx*8]
+  cmp rcx, rdx
+  jb @next
+  ret
+@found:
+  mov eax, 1
+@done:
+  ret
+}

@@ -884,3 +884,63 @@ None of them changes the flags.
 - **Four more words**, with `W[t - 16]` and on in `xmm3`, then `xmm4`, `xmm5` and `xmm6`: `sha256msg1 xmm3, xmm4` · `pshufd xmm7, xmm6, 0xe4` · `palignr xmm7, xmm5, 4` · `paddd xmm3, xmm7` · `sha256msg2 xmm3, xmm6`. Then `xmm3` holds `W[t..t + 4]`.
 - **The words of a message** are big-endian: load 16 bytes and `pshufb` them by the bytes 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, which two `mov`, two `movq` and `punpcklqdq` put into a register.
 - A loop forgets the registers that it writes, so at its head the state lies in memory, and `inv` says what it is there.
+
+## 18. Lists and trees
+
+There are no pointers in memory. A link is a number: nodes are 0 to `n - 1`, `next[i]` is the node after `i`, and `MAX` ends the list. No new rule is needed for that, only a way to say that the links form a list. Say it **for each node and its neighbour**, with one more number per node:
+
+- `rank[i]` is 0 for a node outside the list. Inside it, ranks differ and fall from each node to the next. So there is no circle, and `dec rank[rcx]` shows that a walk ends.
+- No rank lies between those of two neighbours. So a walk meets every node: at each step all nodes with a higher rank have been seen.
+
+`list_has` from `programs/list.tn`, which also adds, inserts and removes. Its seven `need` lines are the list. The blocks that change it have the same seven as `give` lines, so calls can follow each other.
+
+```tenon
+block list_has
+  in rdi = next: &[u64; n]
+  in rsi = rank: &[u64; n]
+  in rdx = n: u64
+  in rcx = head: u64
+  in r8 = key: &[u64; n]
+  in r9 = want: u64
+  out rax = r: u64
+  clobber rcx, flags
+  stack 0
+  need head == MAX || head < n
+  need head != MAX => rank[head] != 0
+  need forall i in 0..n: rank[i] != 0 => head != MAX && rank[i] <= rank[head]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] < rank[i]
+  need forall i in 0..n: rank[i] != 0 && next[i] != MAX => next[i] < n && rank[next[i]] != 0
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] != 0 && rank[j] < rank[i] => next[i] != MAX && rank[j] <= rank[next[i]]
+  need forall i in 0..n: forall j in 0..n: rank[i] != 0 && rank[j] == rank[i] => i == j
+  give r <= 1
+  give r == 1 => exists i in 0..n: rank[i] != 0 && key[i] == want
+  give r == 0 => forall i in 0..n: rank[i] != 0 => key[i] != want
+{
+  xor eax, eax
+  cmp rcx, rdx
+  jae @done
+loop @next
+  inv rax == 0
+  inv rcx < n
+  inv rank[rcx] != 0
+  inv forall i in 0..n: rank[i] > rank[rcx] => key[i] != want
+  dec rank[rcx]
+  cmp qword [r8 + rcx*8], r9
+  je @found
+  mov rcx, qword [rdi + rcx*8]
+  cmp rcx, rdx
+  jb @next
+  ret
+@found:
+  mov eax, 1
+@done:
+  ret
+}
+```
+
+- **Keep the fields in arrays of their own,** `next`, `rank`, `key`. With all fields of a node in one array, at `4 * i + 1` and so on, adding and searching were proven, but removing was not.
+- **Ask for the size of each link in code,** `cmp rcx, rdx` and `jb`, before it is used. That it is below `n` stands in memory, and L0 does not rely on that (section 8), else `E-INV` or `E-BOUNDS`. An `inv` line about a link that mentions memory, `rank[rcx] != 0`, stays apart from `rcx < n`.
+- **After a change, name the changed node first.** `list_remove_after` has the line `give forall j in 0..n: rank[j] != 0 && rank[j] < rank[a] => ..` before the same line for all `i`. Without it the proof depended on the solver's seed.
+- **Ranks cost time.** A node in the middle needs a rank between two others, so `list_insert_after` adds 1 to all ranks above it, `n` steps. Adding at the front and removing take a few instructions.
+- **A search tree** goes the same way, with two links. Each node has the limits for the keys below it: those of the left child are `low[i]` and `key[i]`. They get closer on the way down, so `dec high[rcx] - low[rcx]`. See `samples/tree_has.tn`.
+- There is no recursion. A walk over a whole tree keeps its stack in a region.

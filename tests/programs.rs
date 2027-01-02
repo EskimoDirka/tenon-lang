@@ -722,6 +722,7 @@ fn spec_examples() {
         ("find_byte", None), // with vectors
         ("arena_alloc", None), // and a block that uses it
         ("find_byte_32", None), // with 32-byte registers
+        ("list_has", None), // links that are numbers
     ];
     assert_eq!(programs.len(), want.len());
     for (p, (name, code)) in programs.iter().zip(want) {

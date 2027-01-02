@@ -182,6 +182,16 @@ fn closer(facts: Vec<T>, long: bool) -> Vec<Vec<T>> {
     }
     all
 }
+/// The facts with each counter of a loop put at each number that it is compared with. After a loop whose counter is gone,
+/// the solver does not find it on its own. These are many, so only for a place where nothing else fits.
+fn ended(facts: Vec<T>) -> impl Iterator<Item = Vec<T>> {
+    let all: HashSet<T> = facts.iter().flat_map(|f| nodes(*f)).collect();
+    let counts: HashSet<T> = all.iter().filter_map(|t| if let N::Seq(_, i) = node(*t) { Some(i) } else { None }).flat_map(nodes).filter(|t| matches!(node(*t), N::Var(64, _))).collect();
+    let mut ends: Vec<(T, T)> = all.iter().filter_map(|t| if let N::Ult(a, b) | N::Eq(a, b) = node(*t) { Some([(a, b), (b, a)]) } else { None }).flatten().filter(|(t, v)| counts.contains(t) && as_const(*v).is_some()).collect();
+    ends.sort();
+    ends.dedup();
+    ends.into_iter().flat_map(move |(t, v)| settled(facts.iter().copied().chain([eq(t, v)]).collect()))
+}
 /// Values for the two or three unknowns of a remainder that make its parts these numbers: the numbers themselves, in some order.
 fn fitting(parts: &[(T, T)]) -> Option<Vec<(T, T)>> {
     let vars: Vec<T> = nodes(parts[0].0).into_iter().filter(|t| matches!(node(*t), N::Var(64, _))).collect();
@@ -286,7 +296,17 @@ fn compare(b: &Block, flow: &Flow, inputs: &[Input], most: usize, r: &mut Rng, s
             let ways = known.entry(at).or_insert_with(|| symex::arrivals(b, flow, &e, at).ok().map(|x| x.0));
             let Some(ways) = ways else { return found };
             // An answer that ran out of steps is no answer.
-            let fits = ways.iter().any(|w| agree(&e, w, &real, i, b.long).is_some_and(|m| closer(m, b.long).iter().any(|m| matches!(sv.sat(m, &[]), Verdict::Refuted(_)))));
+            let ways: Vec<Vec<T>> = ways.iter().filter_map(|w| agree(&e, w, &real, i, b.long)).collect();
+            // A short try at every version first: one may take 40 s where the next takes a tenth of a second.
+            // With long numbers a short try is too short for all of them.
+            let whole = sv.most;
+            let mut fit = |m: &[T], most: u64| {
+                sv.most = most;
+                matches!(sv.sat(m, &[]), Verdict::Refuted(_))
+            };
+            let mut all: Vec<Option<Vec<Vec<T>>>> = vec![None; ways.len()];
+            let fits = [if b.long { whole } else { whole / 20 }, whole].iter().any(|n| ways.iter().zip(&mut all).any(|(m, c)| c.get_or_insert_with(|| closer(m.clone(), b.long)).iter().any(|m| fit(m, *n)))) || ways.iter().any(|m| ended(m.clone()).any(|m| fit(&m, whole)));
+            sv.most = whole;
             assert!(fits, "no state of the walk fits this run, before line {} on {i:?}\n{}", steps[k].line, print_block(b));
             found += 1;
         }
@@ -321,6 +341,51 @@ fn runs_of_real_programs_stay_within_the_walk() {
     });
     println!("{} states of {} blocks", found.iter().sum::<usize>(), found.iter().filter(|n| **n > 0).count());
     assert!(found.iter().sum::<usize>() > 2000 && found.iter().filter(|n| **n > 0).count() > 30, "{found:?}");
+}
+
+/// Numbers drawn at random are almost never a list, so the blocks that take one get lists made for them.
+#[test]
+fn runs_of_lists_stay_within_the_walk() {
+    let all = parse(&std::fs::read_to_string(format!("{}/programs/list.tn", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    let names = ["list_has", "list_push", "list_remove_after", "list_insert_after"];
+    let found = in_parallel(names.len(), |k| {
+        let b = all.iter().find(|b| b.name == names[k]).unwrap();
+        let mut r = Rng(k as u64);
+        let inputs: Vec<Input> = (0..8)
+            .map(|t| {
+                // The first `len` of these nodes are the list, in this order.
+                let n = 2 + t % 4;
+                let len = if t == 0 && k < 2 { 0 } else { 1 + r.next() as usize % (n - 1) };
+                let mut order: Vec<usize> = (0..n).collect();
+                (1..n).for_each(|i| order.swap(i, r.next() as usize % (i + 1)));
+                let (mut next, mut rank) = (vec![u64::MAX; n], vec![0; n]);
+                for i in 0..len {
+                    rank[order[i]] = (len - i) as u64 * 3;
+                    if i + 1 < len {
+                        next[order[i]] = order[i + 1] as u64;
+                    }
+                }
+                let key: Vec<u64> = (0..n).map(|_| r.next() % 4).collect();
+                let value = |x: &str| match x {
+                    "n" => n as u64,
+                    "head" => if len > 0 { order[0] as u64 } else { u64::MAX },
+                    "want" => r.next() % 4,
+                    "a" => order[r.next() as usize % len] as u64,
+                    "x" => order[len] as u64,
+                    _ => panic!("{x}"),
+                };
+                let ints = b.ins.iter().filter(|x| x.ty.number().is_some()).map(|x| x.name.clone()).collect::<Vec<_>>();
+                let ints: Vec<_> = ints.iter().map(|x| x.as_str()).map(value).zip(&ints).map(|(v, x)| (x.clone(), v)).collect();
+                let bytes = |v: &Vec<u64>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+                let mem = [&next, &rank, &key].into_iter().take(if k == 0 { 3 } else { 2 }).map(bytes).collect();
+                let i = Input { ints, mem };
+                assert!(interp::allowed(b, &tenon::contract::regions(b), &i).is_some(), "{}: {i:?}", b.name);
+                i
+            })
+            .collect();
+        compare(b, &flow_of(b, &all).unwrap_or_else(|d| panic!("{}", d[0].msg)), &inputs, 8, &mut r, &mut Solver::new().unwrap())
+    });
+    assert!(found.iter().all(|n| *n > 20), "{found:?}");
 }
 
 /// Random instructions of every form, on registers and on a small region.

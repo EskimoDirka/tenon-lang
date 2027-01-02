@@ -7,6 +7,9 @@ takes about as long as Rust's crate with the SHA instructions; D164, a long ques
 an answer ends the work on a claim that a run has already shown to be false.
 D166 and D167: the AVX2 cipher has its twenty rounds in
 one piece and takes about as long as Rust's crate.
+D168: linked lists and trees with numbers as links need nothing new in the
+language (SPEC.md section 18, `programs/list.tn`). Next would be ghost arrays
+for the ranks, which needs a limit from Ron for an agent test.
 `programs/sha256.tn` and `programs/chacha20.tn` share their definitions
 (`defs NAME`, D159). No next task is chosen.
 [GAPS.md](GAPS.md) lists what is open.
